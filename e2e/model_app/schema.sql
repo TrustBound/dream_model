@@ -149,5 +149,6 @@ create table oddities (
   spans int4multirange,
   amounts nummultirange,
   periods tstzmultirange,
-  float_spans float_multirange
+  float_spans float_multirange,
+  places place[]
 );

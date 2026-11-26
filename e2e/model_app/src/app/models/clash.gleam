@@ -10,14 +10,16 @@ import dream_postgres/client.{
 import gleam/dynamic/decode.{type Decoder, at, optional, string}
 import gleam/option.{type Option}
 
-/// The tables that the functions of this module read and write, and the
-/// fingerprint of their schema when dream_model generated the module. Give
-/// it to `client.check_schema` when the application starts, to stop with a
-/// clear message when the schema changed after the generation.
+/// The tables that the functions of this module read and write, the
+/// types that they use, and the fingerprint of their schema when dream_model
+/// generated the module. Give it to `client.check_schema` when the
+/// application starts, to stop with a clear message when the schema changed
+/// after the generation.
 pub const schema_fingerprint =
   SchemaFingerprint(
     module: "app/models/clash",
     tables: [],
+    types: [],
     hash: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   )
 

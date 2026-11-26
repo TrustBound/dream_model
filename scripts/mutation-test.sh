@@ -724,8 +724,8 @@ mutant "types: array elements: optional decoder" "16" "$gleam_type" \
   "$gt_tests"
 
 mutant "types: array parameter: nullable elements by default" "16" "$gleam_type" \
-  '    False -> encoder_text(element, nullable_elements)' \
-  '    False -> "client.nullable(" <> encoder_text(element, nullable_elements) <> ", _)"' \
+  '    False -> encoder_text_in(element, nullable_elements, prefix)' \
+  '    False -> "client.nullable(" <> encoder_text_in(element, nullable_elements, prefix) <> ", _)"' \
   "$gt_tests"
 
 mutant "types: array parameter: Option type by default" "16" "$gleam_type" \
@@ -813,6 +813,95 @@ mutant "types: extension: matched by the type name only" "16" "$gleam_type" \
   'facts.extension == extension && name == type_name && facts.send == send' \
   'name == type_name' \
   "$gt_tests"
+
+mutant "types: composite value: fields in reverse order" "16" "$database_types" \
+  '      let values =
+        list.map(definition.fields, fn(field) {' \
+  '      let values =
+        list.map(list.reverse(definition.fields), fn(field) {' \
+  "test/dream_model/generator/database_types_test.gleam"
+
+mutant "types: composite value: own functions with the module" "16" "$gleam_type" \
+  'encoder_text_in(gleam_type, True, "")' \
+  'encoder_text_in(gleam_type, True, types_alias <> ".")' \
+  "$gt_tests test/dream_model/generator/database_types_test.gleam"
+
+mutant "types: composite value: array elements not nullable" "16" "$gleam_type" \
+  'encoder_text_in(gleam_type, True, "")' \
+  'encoder_text_in(gleam_type, False, "")' \
+  "$gt_tests test/dream_model/generator/database_types_test.gleam"
+
+mutant "types: composite domain parameter accepted" "16" "$gleam_type" \
+  '"d", Ok("c") -> Ok(facts.display_name)' \
+  '"d", Ok("c") -> Error(Nil)' \
+  "test/dream_model/generator/query_test.gleam"
+
+mutant "types: composite domain in an array accepted" "16" "$gleam_type" \
+  '|> find_map(composite_domain(types, _))' \
+  '|> find_map(fn(_) { Error(Nil) })' \
+  "test/dream_model/generator/query_test.gleam"
+
+mutant "types: range: no finite_range" "16" "$gleam_type" \
+  '        Ok(bound) ->
+          finite("client.finite_range", range_of(bound), column_literal)' \
+  '        Ok(bound) -> range_of(bound)' \
+  "$gt_tests"
+
+mutant "types: multirange: no finite_range" "16" "$gleam_type" \
+  '          <> finite("client.finite_range", range_of(bound), column_literal)' \
+  '          <> range_of(bound)' \
+  "$gt_tests"
+
+mutant "types: range: timestamp without finite_range" "16" "$gleam_type" \
+  'TimestampType -> Ok("client.timestamp_decoder()")' \
+  'TimestampType -> Error(Nil)' \
+  "$gt_tests"
+
+mutant "types: range: timestamptz without finite_range" "16" "$gleam_type" \
+  'TimestampWithTimeZoneType -> Ok("client.timestamp_with_time_zone_decoder()")' \
+  'TimestampWithTimeZoneType -> Error(Nil)' \
+  "$gt_tests"
+
+mutant "types: range: date without finite_range" "16" "$gleam_type" \
+  'DateType -> Ok("client.calendar_date_decoder()")' \
+  'DateType -> Error(Nil)' \
+  "$gt_tests"
+
+mutant "fingerprint types: no types of the tree" "16" "$rules" \
+  'let own = list.map(type_fields, get_integer(value, _))' \
+  'let own = []' \
+  "test/dream_model/generator/query_test.gleam"
+
+mutant "fingerprint types: no cast types in the query" "16" "$generator_query" \
+  '      analysis.types,
+    ])' \
+  '    ])' \
+  "test/dream_model/generator/query_test.gleam"
+
+mutant "fingerprint types: only enums and composites" "16" "$gleam_type" \
+  'const fingerprint_kinds = ["e", "c", "r", "m"]' \
+  'const fingerprint_kinds = ["e", "c"]' \
+  "$gt_tests"
+
+mutant "fingerprint types: pg_catalog types listed" "16" "$gleam_type" \
+  'contains(fingerprint_kinds, facts.kind) && facts.schema != "pg_catalog"' \
+  'contains(fingerprint_kinds, facts.kind)' \
+  "$gt_tests"
+
+mutant "fingerprint types: no inner types" "16" "$gleam_type" \
+  '|> flat_map(fingerprint_type(types, _))' \
+  '|> flat_map(fn(_) { [] })' \
+  "$gt_tests"
+
+mutant "fingerprint types: model hash without types" "16" "$command" \
+  '        model.fingerprint_types(unit),' \
+  '        [],' \
+  "test/dream_model/e2e_test.gleam"
+
+mutant "fingerprint types: database_types hash without types" "16" "$command" \
+  '          database_types.fingerprint_types(own),' \
+  '          [],' \
+  "test/dream_model/e2e_test.gleam"
 
 # --- Running ----------------------------------------------------------------
 

@@ -136,7 +136,7 @@ Each enum that a model uses is a custom type in the module `database_types`. dre
 
 The type has one constructor for each label, in the order of the database. The module also has a function that gives the label of a value, a function that gives the value of a label, the value function of a parameter and the decoder of a column:
 
-### The enum mood <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/database_types.gleam#L448-L483"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The enum mood <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/database_types.gleam#L469-L504"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 /// The enum mood of the database.
@@ -210,7 +210,7 @@ dream_model stops, with the file and the reason, when a label gives no Gleam nam
 
 Each composite type that a model reads is a record in `database_types`. Each field is an `Option`, because PostgreSQL cannot forbid NULL in a field of a composite type. The row type of a table, as in `select u from users u`, gets the same form. A field can be any supported type, also an enum, an array or another composite type:
 
-### The composite type place <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/database_types.gleam#L537-L558"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The composite type place <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/database_types.gleam#L558-L591"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 /// The composite type place of the database. Each field is an `Option`, because PostgreSQL cannot forbid NULL in a field of a composite type.
@@ -223,6 +223,18 @@ pub type Place {
     spot: Option(Point),
     amount: Option(String),
   )
+}
+
+/// Returns the parameter value of a value of Place: each field in the order of the composite type place, and NULL for a field that is `None`.
+pub fn place(value: Place) -> Value {
+  composite([
+    nullable(text, value.name),
+    nullable(address, value.home),
+    nullable(mood, value.feeling),
+    nullable(array(nullable(text, _), _), value.tags),
+    nullable(point, value.spot),
+    nullable(numeric_text, value.amount),
+  ])
 }
 
 /// Decodes a column of the composite type place.
@@ -245,9 +257,13 @@ The end-to-end app reads a composite type with NULL fields, a NULL composite val
 | oddity.composites: Ok(Composites(Some(Address(None, None, None)), None, Some([Some(Address(Some("a"), None, Some("z"))), None]), Some(Place(Some("cafe"), Some(Address(Some("Elm"), None, None)), Some(Sad), Some([]), Some(Point(0.0, 0.0)), Some("0.10"))), Some([]), Some(Address(Some("x"), None, None))))
 ```
 
-dream_model cannot send a composite value yet, so it refuses a composite parameter, also in an array or a range. Take each field as a parameter, and make the value in the SQL:
+A composite parameter takes the record. The value function of the type, for example `place` above, sends each field in the order of the type, and NULL for a field that is `None`. A composite type in a composite type and an array of composite values also work as parameters.
 
-`the parameter $1 has the Gleam type database_types.Address, which holds a composite type, and dream_model cannot send a composite value; take each field as a parameter and make the value in the SQL, for example row($1, $2)::my_type`
+dream_postgres sends a composite value only with the type of the composite itself, so dream_model refuses a parameter of a domain over a composite type, also in an array:
+
+`the parameter $1 has the type home_address, or holds it, which is a domain over a composite type, and dream_postgres cannot send a value of such a domain; cast the parameter to the composite type in the SQL, for example $1::my_type`
+
+Cast the parameter to the composite type, for example `$13::address`. PostgreSQL then makes the domain value from the composite value.
 
 An anonymous `record`, as in `select row(1, 'a')`, has no field names and no fixed field types, so dream_model refuses it:
 
@@ -257,7 +273,7 @@ An anonymous `record`, as in `select row(1, 'a')`, has no field names and no fix
 
 A range is a `client.Range(T)` of its subtype, with a `client.Bound(T)` on each side: `Unbounded`, `Inclusive(value)` or `Exclusive(value)`. The value `empty` is `EmptyRange`. This works for the six built-in ranges and for a range that the app creates. A multirange is a `List(client.Range(T))`.
 
-### The value functions of the ranges <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample.gleam#L349-L355"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The value functions of the ranges <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample.gleam#L360-L366"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
   |> parameter(nullable(range(client.int, _), during))
@@ -275,7 +291,7 @@ PostgreSQL makes a discrete range canonical, so `Range(Unbounded, Inclusive(9_00
 
 `interval`, `inet`, `cidr`, `macaddr`, `macaddr8`, the geometric types, `tsvector`, `tsquery`, `timetz`, `bit`, `varbit` and `tid` each have a type of `dream_postgres/client`:
 
-### The type of a typed_sample row <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample.gleam#L78-L123"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The type of a typed_sample row <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample.gleam#L87-L132"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 /// A row of typed.sql.
@@ -328,7 +344,7 @@ pub type TypedSample {
 
 The end-to-end app writes a value of each type and reads it back. It also sends each edge value of `edges.sql` back through a parameter, for example the nil and the max uuid, `-178000000 years`, `0.0.0.0/0`, an empty `tsvector`, an empty bit string, the smallest `money` and the largest `pg_lsn`, and compares the result:
 
-### Each edge value through a parameter <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/expected_output.txt#L76"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### Each edge value through a parameter <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/expected_output.txt#L77"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```text
 | each edge through a parameter: True
@@ -354,7 +370,7 @@ An extension type has a different OID in each database. dream_model finds it by 
 
 A key of an `hstore` value can have no value, which is `None`. A column gives such a key as `None`, and `client.hstore` sends a `None` value as NULL.
 
-### An hstore value with no value <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/expected_output.txt#L79-L80"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### An hstore value with no value <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/expected_output.txt#L80-L81"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```text
 | oddity.null_value_pairs: Ok(dict.from_list([#("a", None), #("b", Some("x"))]))
@@ -378,7 +394,7 @@ This applies to a result column, to a parameter, to an element of an array, to a
 select $1::numeric as exact
 ```
 
-### The generated function <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample.gleam#L152-L171"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The generated function <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample.gleam#L161-L180"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 /// Generated from echo_amount.sql.
@@ -431,7 +447,7 @@ A `numeric[]` parameter is a `List(String)`. The driver sends the exact text of 
 select $1::numeric[] as amounts
 ```
 
-### The generated function of the array <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample.gleam#L173-L185"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The generated function of the array <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample.gleam#L182-L194"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 /// Generated from echo_amounts.sql.
@@ -459,7 +475,7 @@ pub fn echo_amounts(
 
 PostgreSQL never forbids a NULL element in an array. A NOT NULL constraint on an array column forbids only a NULL array. So each element of a result `List` is an `Option`. An array column that can be NULL is `Option(List(Option(T)))`.
 
-### Read an array <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample.gleam#L435"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### Read an array <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample.gleam#L448"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
   use tags <- field(21, optional(list(optional(string))))
@@ -467,7 +483,7 @@ PostgreSQL never forbids a NULL element in an array. A NOT NULL constraint on an
 
 A parameter comes from the app, and the app knows if its list holds a NULL. So an array parameter is a `List(T)` by default. The `-- nullable elements:` hint makes it a `List(Option(T))`. In `insert.sql`, `tags` has the hint and `scores` does not:
 
-### Send two arrays <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample.gleam#L259-L260"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### Send two arrays <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample.gleam#L268-L269"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
   |> parameter(nullable(array(nullable(text, _), _), tags))
@@ -492,7 +508,7 @@ To get a result `List(String)`, promise that the elements are never NULL with th
 select tags from samples where id = $1
 ```
 
-### The generated function of the promise <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample.gleam#L364-L382"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The generated function of the promise <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample.gleam#L377-L395"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 /// Generated from tags.sql.
@@ -538,12 +554,13 @@ A `timestamp`, `timestamptz` or `date` column can hold `'infinity'` and `'-infin
 | sample.get of an infinite date: failed sample.get: the column day holds infinity, which the Gleam type Date cannot hold (cause: UnexpectedResultType)
 ```
 
-An infinite bound of a range also fails the decoder, but the message does not name the column yet:
+An infinite bound of a range of `timestamp`, `timestamptz` or `date` values also fails the decoder, also in a multirange. The generated decoder reads such a range with `client.finite_range`, so the message names the column:
 
-### An infinite bound of a range <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/expected_output.txt#L74"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### An infinite bound of a range <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/expected_output.txt#L74-L75"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```text
-| oddity.infinite_days: failed oddity.infinite_days: a row did not decode: expected Atom, found Array at 0 (cause: UnexpectedResultType)
+| oddity.infinite_days: failed oddity.infinite_days: the column days holds a range bound of infinity, which the Gleam type Range cannot hold (cause: UnexpectedResultType)
+| oddity.infinite_periods: failed oddity.infinite_periods: the column periods holds a range bound of infinity, which the Gleam type Range cannot hold (cause: UnexpectedResultType)
 ```
 
 If a column can hold infinity, change the query. Skip the infinite rows with `isfinite`:

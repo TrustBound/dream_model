@@ -16,7 +16,7 @@ import dream_postgres/client.{
   type TsQuery, type TsVector, type Uuid, SchemaFingerprint, array, bit_string,
   bit_string_decoder, box, box_decoder, broken_promise, bytea, calendar_date,
   calendar_date_decoder, calendar_time_of_day, calendar_time_of_day_decoder,
-  circle, circle_decoder, execute, finite_date, finite_interval,
+  circle, circle_decoder, execute, finite_date, finite_interval, finite_range,
   finite_timestamp, infinite_value, interval, interval_decoder, ip_network,
   ip_network_decoder, json, json_decoder, line, line_decoder, line_segment,
   line_segment_decoder, mac_address, mac_address_decoder, more_than_one_row,
@@ -34,15 +34,24 @@ import gleam/dynamic/decode.{
 import gleam/option.{type Option}
 import gleam/result.{map_error, replace}
 
-/// The tables that the functions of this module read and write, and the
-/// fingerprint of their schema when dream_model generated the module. Give
-/// it to `client.check_schema` when the application starts, to stop with a
-/// clear message when the schema changed after the generation.
+/// The tables that the functions of this module read and write, the
+/// types that they use, and the fingerprint of their schema when dream_model
+/// generated the module. Give it to `client.check_schema` when the
+/// application starts, to stop with a clear message when the schema changed
+/// after the generation.
 pub const schema_fingerprint =
   SchemaFingerprint(
     module: "app/models/sample",
     tables: ["public.samples"],
-    hash: "be2f27d6692287301cc46ec0f9020814842d452de03bbd7e342e9feddcc07e55",
+    types: [
+      "public.address",
+      "public.float_range",
+      "public.invite_role",
+      "public.membership_role",
+      "public.mood",
+      "public.place",
+    ],
+    hash: "f44d235d9525f01804f3ee211dd9d08444880149b632bfccd6f4bc0dc5922452",
   )
 
 /// A row of get.sql.
@@ -306,6 +315,8 @@ pub fn set_typed(
   invite: Option(InviteRole),
   membership: Option(MembershipRole),
   ranges: Option(List(Range(Int))),
+  home: Option(Address),
+  place: Option(Place),
 ) -> Result(Nil, Error(SampleCause)) {
   "update samples set
   span = $2, address = $3, network = $4, mac = $5, mac8 = $6, location = $7,
@@ -315,7 +326,7 @@ pub fn set_typed(
   markup = $23, json_path = $24, letter = $25, tree = $26, tree_query = $27,
   tree_text = $28, during = $29, big_during = $30, amount_range = $31,
   days = $32, period = $33, period_zone = $34, floats = $35, moods = $36,
-  invite = $37, membership = $38, ranges = $39
+  invite = $37, membership = $38, ranges = $39, home = $40, place = $41
 where id = $1"
   |> query
   |> parameter(client.int(id))
@@ -357,6 +368,8 @@ where id = $1"
   |> parameter(nullable(invite_role, invite))
   |> parameter(nullable(membership_role, membership))
   |> parameter(nullable(array(range(client.int, _), _), ranges))
+  |> parameter(nullable(database_types.address, home))
+  |> parameter(nullable(database_types.place, place))
   |> execute(db)
   |> no_rows("sample.set_typed", [])
 }
@@ -497,20 +510,18 @@ fn typed_sample_decoder() -> Decoder(TypedSample) {
   use amount_range <- field(30, optional(range_decoder(numeric_text_decoder())))
   use days <- field(
     31,
-    optional(range_decoder(finite_date(calendar_date_decoder(), "days"))),
+    optional(finite_range(range_decoder(calendar_date_decoder()), "days")),
   )
   use period <- field(
     32,
-    optional(range_decoder(finite_timestamp(timestamp_decoder(), "period"))),
+    optional(finite_range(range_decoder(timestamp_decoder()), "period")),
   )
   use period_zone <- field(
     33,
-    optional(
-      range_decoder(finite_timestamp(
-        timestamp_with_time_zone_decoder(),
-        "period_zone",
-      )),
-    ),
+    optional(finite_range(
+      range_decoder(timestamp_with_time_zone_decoder()),
+      "period_zone",
+    )),
   )
   use floats <- field(34, optional(range_decoder(decode.float)))
   use home <- field(35, optional(address_decoder()))

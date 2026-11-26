@@ -2,7 +2,7 @@
 
 import dream_model/generator/gleam_type.{
   EnumDefinition, EnumType, IntType, ListType, NumericType, RangeType,
-  StringType,
+  StringType, parameter_type_text,
 }
 import dream_model/generator/query.{
   type Problem, type Query, Argument, Field, Model, NoOutput, Problem, Query,
@@ -101,6 +101,7 @@ fn success_tests(version: Int) {
             arguments: [Argument("id", IntType, False, False)],
             unique: [],
             relations: ["public.users"],
+            types: [],
           ),
         ),
       )
@@ -131,6 +132,44 @@ fn success_tests(version: Int) {
         ),
       )
       |> or_fail_with("Expected the arguments and the unique constraint")
+    }),
+    it("takes a composite parameter and an array of one", fn() {
+      // Act
+      let found =
+        analyze(
+          version,
+          "homes.sql",
+          "-- returns: none\n-- params: home, places, id\nupdate samples\nset home = $1, place = ($2::place[])[1] where id = $3",
+        )
+
+      // Assert
+      found
+      |> result.map(fn(described) {
+        list.map(described.arguments, fn(argument) {
+          parameter_type_text(argument.gleam_type, False)
+        })
+      })
+      |> should
+      |> be_equal(
+        Ok(["database_types.Address", "List(database_types.Place)", "Int"]),
+      )
+      |> or_fail_with("Expected the composite parameters")
+    }),
+    it("names the types of the fingerprint, also a type only in a cast", fn() {
+      // Act
+      let found =
+        analyze(
+          version,
+          "moods.sql",
+          "-- returns: one\n-- params: label, floats\nselect count(*) as total from users\nwhere 'happy'::mood = $1::text::mood and $2::float_range is not null\nand (select during from samples limit 1) is not null",
+        )
+
+      // Assert
+      found
+      |> result.map(fn(described) { described.types })
+      |> should
+      |> be_equal(Ok(["public.float_range", "public.mood"]))
+      |> or_fail_with("Expected the enum and the range of the casts")
     }),
     it("returns the only column of one with no type name", fn() {
       // Act
@@ -342,26 +381,26 @@ fn refusal_tests(version: Int) {
       ],
     ),
     #(
-      "refuses a composite parameter, which dream_model cannot send",
+      "refuses a parameter of a domain over a composite type",
       "home.sql",
-      "-- returns: none\n-- params: home, id\nupdate samples\nset home = $1 where id = $2",
+      "-- returns: none\n-- params: home, id\nupdate oddities\nset home = $1 where id = $2",
       [
         problem(
           "home.sql",
           4,
-          "the parameter $1 has the Gleam type database_types.Address, which holds a composite type, and dream_model cannot send a composite value; take each field as a parameter and make the value in the SQL, for example row($1, $2)::my_type",
+          "the parameter $1 has the type home_address, or holds it, which is a domain over a composite type, and dream_postgres cannot send a value of such a domain; cast the parameter to the composite type in the SQL, for example $1::my_type",
         ),
       ],
     ),
     #(
-      "refuses an array of a composite type as a parameter",
+      "refuses an array of a domain over a composite type as a parameter",
       "homes.sql",
-      "-- returns: one\n-- params: homes\nselect $1::address[] as homes",
+      "-- returns: one\n-- params: homes\nselect $1::home_address[] as homes",
       [
         problem(
           "homes.sql",
           3,
-          "the parameter $1 has the Gleam type List(database_types.Address), which holds a composite type, and dream_model cannot send a composite value; take each field as a parameter and make the value in the SQL, for example row($1, $2)::my_type",
+          "the parameter $1 has the type home_address, or holds it, which is a domain over a composite type, and dream_postgres cannot send a value of such a domain; cast the parameter to the composite type in the SQL, for example $1::my_type",
         ),
       ],
     ),

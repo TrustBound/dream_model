@@ -73,7 +73,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   inside the binary value.
 - A `timestamp`, `timestamptz` or `date` value of `infinity` or
   `-infinity` gives a `Failed` that names the function, the column
-  and the Gleam type.
+  and the Gleam type. An infinite bound of a range or a multirange of
+  these types gives a `Failed` that names the column too
+  (`client.finite_range`).
 - Full PostgreSQL type support. Each type has a Gleam type, a decoder
   and a value function of `dream_postgres/client` 2.1.0:
   - `uuid` is `client.Uuid`, `json` and `jsonb` are `client.Json`,
@@ -95,8 +97,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     constructor another type has gets the type name before it, and the
     command prints a note. A label with no Gleam name stops the
     generator. A composite type is a record whose fields are each an
-    `Option`. A composite parameter and an anonymous `record` are
-    refused, with the reason.
+    `Option`. The module has the value function of each composite type,
+    which sends the fields in order with `client.composite`, also for a
+    composite type in a composite type and an array of composite values.
+    A parameter of a domain over a composite type is refused, because
+    dream_postgres sends a composite value only with the composite type.
+    An anonymous `record` is refused, with the reason.
   - The extension types `citext`, `hstore`, `ltree`, `lquery` and
     `ltxtquery` are matched by the name of the extension and the type, in
     any schema. A type with such a name that no extension owns is
@@ -112,7 +118,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `varchar(10)` column, is stored straight: it is `Option` when the column
   accepts NULL.
 - `schema_fingerprint` in each module, for `client.check_schema` of
-  dream_postgres at start-up.
+  dream_postgres at start-up. It lists the tables and the types of the
+  module: each enum, composite type, range and multirange that its
+  queries use, also a type that a query names only in a cast, such as
+  `$1::mood`. A change to one of these types changes the fingerprint.
 - The settings `database_url_variable` and `models` in
   `[tools.dream_model]` of `gleam.toml`.
 - Support for PostgreSQL 16, 17, 18 and 19.

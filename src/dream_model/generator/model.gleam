@@ -1169,20 +1169,35 @@ fn helper_call(unit: Unit, found: Query) -> String {
 // --- The fingerprint -------------------------------------------------------
 
 fn render_fingerprint(unit: Unit, hash: String) -> String {
-  let tables =
-    flat_map(unit.queries, fn(found) { found.relations })
-    |> unique
-    |> sort(compare)
-    |> list.map(string_literal)
-  "/// The tables that the functions of this module read and write, and the
-/// fingerprint of their schema when dream_model generated the module. Give
-/// it to `client.check_schema` when the application starts, to stop with a
-/// clear message when the schema changed after the generation.
+  let tables = list.map(fingerprint_tables(unit), string_literal)
+  let types = list.map(fingerprint_types(unit), string_literal)
+  "/// The tables that the functions of this module read and write, the
+/// types that they use, and the fingerprint of their schema when dream_model
+/// generated the module. Give it to `client.check_schema` when the
+/// application starts, to stop with a clear message when the schema changed
+/// after the generation.
 pub const schema_fingerprint = client.SchemaFingerprint(
   module: " <> string_literal(unit.model.module) <> ",
   tables: [" <> join(tables, ", ") <> "],
+  types: [" <> join(types, ", ") <> "],
   hash: " <> string_literal(hash) <> ",
 )"
+}
+
+/// Returns the tables of the schema fingerprint of a model module: each
+/// relation of its queries, sorted.
+pub fn fingerprint_tables(unit: Unit) -> List(String) {
+  flat_map(unit.queries, fn(found) { found.relations })
+  |> unique
+  |> sort(compare)
+}
+
+/// Returns the types of the schema fingerprint of a model module: each
+/// enum, composite type, range and multirange that its queries use, sorted.
+pub fn fingerprint_types(unit: Unit) -> List(String) {
+  flat_map(unit.queries, fn(found) { found.types })
+  |> unique
+  |> sort(compare)
 }
 
 // --- Helpers ---------------------------------------------------------------

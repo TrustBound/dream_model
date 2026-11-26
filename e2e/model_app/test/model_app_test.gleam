@@ -5,10 +5,10 @@
 
 import app/controllers/user_controller.{create}
 import app/models/database_types.{
-  type Mood, Happy, InviteRoleOwner, Label1, Label100, Member,
-  MembershipRoleOwner, Sad, many_labels_from_string, many_labels_to_string,
-  membership_role_to_string, mood_from_string, mood_to_string,
-  odd_label_to_string,
+  type Mood, Address, Happy, InviteRoleOwner, Label1, Label100, Member,
+  MembershipRoleOwner, Place, Sad, many_labels_from_string,
+  many_labels_to_string, membership_role_to_string, mood_from_string,
+  mood_to_string, odd_label_to_string,
 }
 import app/models/oddity
 import app/models/post.{authors, by_user, publish, titles, total}
@@ -428,11 +428,16 @@ fn check_typed(db: Connection) -> Nil {
       Some(InviteRoleOwner),
       Some(Member),
       Some([Range(Inclusive(1), Inclusive(3)), EmptyRange]),
+      Some(Address(Some("Main St"), Some("Springfield"), None)),
+      Some(Place(
+        Some("cafe"),
+        Some(Address(Some("Elm"), None, Some("12345"))),
+        Some(Happy),
+        Some([Some("a"), None]),
+        Some(Point(1.0, 2.0)),
+        Some("1.50"),
+      )),
     ),
-  )
-  run(
-    db,
-    "update samples set home = row('Main St', 'Springfield', null)::address, place = row('cafe', row('Elm', null, '12345')::address, 'happy', '{a,NULL}', '(1,2)', 1.50)::place where id = 1",
   )
   show("sample.typed", typed(db, 1))
   show(
@@ -462,6 +467,8 @@ fn check_typed(db: Connection) -> Nil {
       None,
       None,
       Some(IpNetwork(Ipv4(10, 0, 0, 1), 8)),
+      None,
+      None,
       None,
       None,
       None,
@@ -562,6 +569,11 @@ fn check_oddities(db: Connection) -> Nil {
   )
   show("oddity.composites", oddity.composites(db))
   show_error("oddity.infinite_days", oddity.infinite_days(db), oddity_cause)
+  show_error(
+    "oddity.infinite_periods",
+    oddity.infinite_periods(db),
+    oddity_cause,
+  )
   let assert Ok(edges) = oddity.edges(db)
   show("oddity.edges", edges)
   show(
@@ -626,6 +638,18 @@ fn check_oddities(db: Connection) -> Nil {
       Some([Range(Exclusive("0.10"), Inclusive("0.20"))]),
       Some([EmptyRange]),
       Some([Range(Inclusive(-1.5), Exclusive(1.5))]),
+      Some(Address(Some("1 Main"), None, Some("z"))),
+      Some([
+        Place(
+          Some("park"),
+          Some(Address(None, Some("Elm"), None)),
+          None,
+          Some([None, Some("b")]),
+          None,
+          Some("0.5"),
+        ),
+        Place(None, None, Some(Sad), None, None, None),
+      ]),
     ),
   )
   show("oddity.get", oddity.get(db, 1))
@@ -646,6 +670,8 @@ fn check_oddities(db: Connection) -> Nil {
       None,
       None,
       None,
+      None,
+      None,
     ),
     oddity_cause,
   )
@@ -659,6 +685,8 @@ fn check_oddities(db: Connection) -> Nil {
       None,
       Interval(months: 12, days: 0, microseconds: 0),
       Range(Inclusive(1), Exclusive(2)),
+      None,
+      None,
       None,
       None,
       None,

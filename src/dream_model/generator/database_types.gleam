@@ -9,7 +9,9 @@
 ////   (`mood`) and the decoder of a column (`mood_decoder`).
 //// - A composite type is a record with one field for each field of the
 ////   type, each an `Option`: PostgreSQL cannot forbid NULL in a field of a
-////   composite type. The module has its decoder (`address_decoder`).
+////   composite type. The module has the value function of a parameter
+////   (`address`), which sends the fields in order with
+////   `client.composite`, and the decoder of a column (`address_decoder`).
 ////
 //// The constructors of every type share one module. A label whose
 //// constructor another type of the module also has gets the type name
@@ -17,7 +19,7 @@
 
 import dream_model/generator/gleam_type.{
   type Generated, GeneratedEnum, GeneratedRecord, function_base, label_variant,
-  local_decoder_text, local_type_text,
+  local_decoder_text, local_encoder_text, local_type_text,
 }
 import dream_model/generator/model.{
   type Unit, reserved_type_names, string_literal, types_folder,
@@ -32,7 +34,7 @@ import gleam/list.{
 import gleam/option.{None, Some}
 import gleam/order
 import gleam/result
-import gleam/string.{compare, join}
+import gleam/string.{compare, concat, join}
 
 /// The module of the types of one folder of models.
 pub type TypesModule {
@@ -133,6 +135,17 @@ pub fn relations(units: List(Unit)) -> List(String) {
   |> sort(compare)
 }
 
+/// Returns the types of the fingerprint of the module: the types of each
+/// query that uses a type of the module, sorted.
+pub fn fingerprint_types(units: List(Unit)) -> List(String) {
+  flat_map(units, fn(unit) {
+    filter(unit.queries, fn(found) { query_types(found) != [] })
+    |> flat_map(fn(found) { found.types })
+  })
+  |> unique
+  |> sort(compare)
+}
+
 fn type_name(found: Generated) -> String {
   case found {
     GeneratedEnum(definition) -> definition.type_name
@@ -179,7 +192,12 @@ fn render_types(
   }
   let code =
     [
-      render_fingerprint(module, relations(units), hash),
+      render_fingerprint(
+        module,
+        relations(units),
+        fingerprint_types(units),
+        hash,
+      ),
       ..flat_map(types, render_type(_, constructors))
     ]
     |> join("\n\n")
@@ -303,7 +321,7 @@ fn function_names(found: Generated) -> List(String) {
       base,
       base <> "_decoder",
     ]
-    _ -> [base <> "_decoder"]
+    GeneratedRecord(..) -> [base, base <> "_decoder"]
   }
 }
 
@@ -409,15 +427,18 @@ fn prefix_notes(
 fn render_fingerprint(
   module: String,
   relations: List(String),
+  types: List(String),
   hash: String,
 ) -> String {
   "/// The tables and composite types that the types of this module come
-/// from, and the fingerprint of their schema when dream_model generated the
-/// module. Give it to `client.check_schema` when the application starts,
-/// next to the fingerprints of the model modules.
+/// from, the types that their queries use, and the fingerprint of their
+/// schema when dream_model generated the module. Give it to
+/// `client.check_schema` when the application starts, next to the
+/// fingerprints of the model modules.
 pub const schema_fingerprint = client.SchemaFingerprint(
   module: " <> string_literal(module) <> ",
   tables: [" <> join(list.map(relations, string_literal), ", ") <> "],
+  types: [" <> join(list.map(types, string_literal), ", ") <> "],
   hash: " <> string_literal(hash) <> ",
 )"
 }
@@ -516,6 +537,19 @@ fn render_type(
           <> "))"
         })
       let labels = list.map(definition.fields, fn(field) { field.0 <> ":" })
+      let values =
+        list.map(definition.fields, fn(field) {
+          "client.nullable("
+          <> local_encoder_text(field.1)
+          <> ", value."
+          <> field.0
+          <> ")"
+        })
+      // A composite type with no fields does not use the value.
+      let value_name = case values {
+        [] -> "_value"
+        _ -> "value"
+      }
       [
         "/// The composite type "
           <> definition.sql_name
@@ -525,6 +559,19 @@ fn render_type(
           <> name
           <> arguments(fields)
           <> "\n}",
+        "/// Returns the parameter value of a value of "
+          <> name
+          <> ": each field in the order of the composite type "
+          <> definition.sql_name
+          <> ", and NULL for a field that is `None`.\npub fn "
+          <> function_base(name)
+          <> "("
+          <> value_name
+          <> ": "
+          <> name
+          <> ") -> client.Value {\n  client.composite("
+          <> composite_fields(values)
+          <> ")\n}",
         "/// Decodes a column of the composite type "
           <> definition.sql_name
           <> ".\npub fn "
@@ -541,6 +588,17 @@ fn render_type(
           <> "\n}",
       ]
     }
+  }
+}
+
+/// The list of the field values of a composite value, one on each line.
+fn composite_fields(values: List(String)) -> String {
+  case values {
+    [] -> "[]"
+    _ ->
+      "[\n"
+      <> concat(list.map(values, fn(value) { "    " <> value <> ",\n" }))
+      <> "  ]"
   }
 }
 

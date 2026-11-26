@@ -96,6 +96,10 @@ pub type Query {
     unique: List(String),
     /// The relations whose catalog facts the analysis read.
     relations: List(String),
+    /// The enums, composite types, ranges and multiranges that the
+    /// statement uses, also only in a cast, such as `$1::mood`, for the
+    /// schema fingerprint: see `gleam_type.fingerprint_types`.
+    types: List(String),
   )
 }
 
@@ -299,10 +303,11 @@ fn describe(
   analysis: Analysis,
 ) -> Result(Query, List(Problem)) {
   let oids =
-    append(
+    flatten([
       list.map(analysis.columns, fn(column) { column.type_oid }),
       list.map(analysis.parameters, fn(parameter) { parameter.type_oid }),
-    )
+      analysis.types,
+    ])
   use types <- try(
     gleam_type.load(analyzer, oids)
     |> map_error(fn(error) { [database_problem(context, error)] }),
@@ -327,6 +332,7 @@ fn describe(
     arguments:,
     unique:,
     relations: analysis.relations,
+    types: gleam_type.fingerprint_types(types, oids),
   )
 }
 
@@ -790,7 +796,7 @@ fn resolve_arguments(
       |> map_error(fn(refusal) {
         problem(gleam_type.refusal_text(refusal, placeholder, True))
       })
-      |> try(refuse_composite(_, problem))
+      |> try(refuse_composite_domain(types, parameter.type_oid, _, problem))
     })
     |> collect_all
   use #(names, types) <- try(case named, typed {
@@ -811,20 +817,26 @@ fn resolve_arguments(
   nullable_elements(context, arguments)
 }
 
-/// Refuses a composite type as a parameter, also inside an array or a
-/// range. dream_postgres has no value function for a composite value yet.
-fn refuse_composite(
+/// Refuses a parameter that is or holds a domain over a composite type,
+/// such as a column of the type `home_address` in
+/// `create domain home_address as address`. dream_postgres sends a
+/// composite value only with the type of the composite itself. A cast to
+/// the composite type in the SQL, such as `$1::address`, gives the
+/// parameter that type, and PostgreSQL makes the domain value from it.
+fn refuse_composite_domain(
+  types: Types,
+  oid: Int,
   gleam_type: GleamType,
   problem: fn(String) -> Problem,
 ) -> Result(GleamType, Problem) {
-  case gleam_type.has_composite(gleam_type) {
-    True ->
+  case gleam_type.composite_domain(types, oid) {
+    Ok(domain) ->
       Error(problem(
-        "has the Gleam type "
-        <> gleam_type.parameter_type_text(gleam_type, False)
-        <> ", which holds a composite type, and dream_model cannot send a composite value; take each field as a parameter and make the value in the SQL, for example row($1, $2)::my_type",
+        "has the type "
+        <> domain
+        <> ", or holds it, which is a domain over a composite type, and dream_postgres cannot send a value of such a domain; cast the parameter to the composite type in the SQL, for example $1::my_type",
       ))
-    False -> Ok(gleam_type)
+    Error(Nil) -> Ok(gleam_type)
   }
 }
 

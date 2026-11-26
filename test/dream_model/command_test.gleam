@@ -954,7 +954,7 @@ fn run_tests(version: Int) {
         ])
       let assert Ok(analyzer) = connect(url)
       let tables = ["public.post_authors", "public.posts", "public.users"]
-      let assert Ok(before) = compute(analyzer, tables)
+      let assert Ok(before) = compute(analyzer, tables, [])
       let generated = run([], directory, environment(url))
       let assert Ok(written) = read(directory <> "/src/app/models/author.gleam")
 
@@ -965,7 +965,7 @@ fn run_tests(version: Int) {
           "create or replace view post_authors as select u.id, p.title from users u left join posts p on p.user_id = u.id",
           [],
         )
-      let assert Ok(after) = compute(analyzer, tables)
+      let assert Ok(after) = compute(analyzer, tables, [])
       let checked = run(["--check"], directory, environment(url))
       let assert Ok(_) =
         execute(

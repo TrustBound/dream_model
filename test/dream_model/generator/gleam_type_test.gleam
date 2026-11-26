@@ -7,10 +7,10 @@ import dream_model/generator/gleam_type.{
   InField, IntType, IntervalType, ListType, MultirangeType, NoLabels,
   NumericType, RangeType, SameField, SameVariant, StringType, TimeOfDayType,
   TimestampType, TimestampWithTimeZoneType, Unsupported, decoder_text,
-  definitions, empty_types, encode_call, encoder_text, function_base,
-  has_composite, has_numeric, label_variant, load, local_decoder_text,
-  local_type_text, parameter_type_text, promised_list_text, refusal_text,
-  resolve, type_text,
+  definitions, empty_types, encode_call, encoder_text, fingerprint_types,
+  function_base, has_numeric, label_variant, load, local_decoder_text,
+  local_encoder_text, local_type_text, parameter_type_text, promised_list_text,
+  refusal_text, resolve, type_text,
 }
 import dream_model/nullability.{close, connect, execute}
 import dream_test/matchers.{be_equal, or_fail_with, should}
@@ -50,6 +50,23 @@ fn resolve_found(
   let assert Ok(types) = load(analyzer, [oid])
   let _ = close(analyzer)
   resolve(types, oid)
+}
+
+/// The types of the fingerprint of the types that the SQL type names name.
+fn fingerprint_named(version: Int, type_names: List(String)) -> List(String) {
+  let assert Ok(analyzer) = connect(url(version))
+  let oids =
+    map(type_names, fn(type_name) {
+      let assert Ok([[Some(oid)]]) =
+        execute(analyzer, "select $1::text::regtype::oid::text", [
+          Some(type_name),
+        ])
+      let assert Ok(oid) = parse(oid)
+      oid
+    })
+  let assert Ok(types) = load(analyzer, oids)
+  let _ = close(analyzer)
+  fingerprint_types(types, oids)
 }
 
 const hstore = ClientType("dict.Dict(String, Option(String))", "hstore")
@@ -266,6 +283,24 @@ fn resolve_tests(version: Int) {
           |> be_equal(Error(Unsupported("the type with oid 999999", "")))
           |> or_fail_with("Expected the unknown oid")
         }),
+        it("fingerprint_types names the types that the types are or hold", fn() {
+          // Act
+          let found =
+            fingerprint_named(version, [
+              "nested_place[]", "mood_domain", "archive.mood", "float_range",
+              "float_multirange", "int4range", "\"9types\"", "integer",
+            ])
+
+          // Assert
+          found
+          |> should
+          |> be_equal([
+            "archive.mood", "public.\"9types\"", "public.address",
+            "public.float_multirange", "public.float_range", "public.mood",
+            "public.nested_place", "public.place",
+          ])
+          |> or_fail_with("Expected the enums, composite types and ranges")
+        }),
       ]),
   )
 }
@@ -370,10 +405,38 @@ fn text_tests() {
         "client.uuid_decoder()",
         "decode.list(decode.optional(decode.list(decode.optional(decode.int))))",
         "client.range_decoder(decode.int)",
-        "client.multirange_decoder(client.finite_date(client.calendar_date_decoder(), \"day\"))",
+        "decode.list(client.finite_range(client.range_decoder(client.calendar_date_decoder()), \"day\"))",
         "database_types.mood_decoder()", "database_types.address_decoder()",
       ])
       |> or_fail_with("Expected the decoder of each")
+    }),
+    it("decoder_text reads a range of a time or a date with finite_range", fn() {
+      // Act
+      let texts =
+        map(
+          [
+            RangeType(TimestampType),
+            RangeType(TimestampWithTimeZoneType),
+            RangeType(DateType),
+            MultirangeType(TimestampType),
+            MultirangeType(TimestampWithTimeZoneType),
+            MultirangeType(IntType),
+          ],
+          decoder_text(_, "\"during\""),
+        )
+
+      // Assert
+      texts
+      |> should
+      |> be_equal([
+        "client.finite_range(client.range_decoder(client.timestamp_decoder()), \"during\")",
+        "client.finite_range(client.range_decoder(client.timestamp_with_time_zone_decoder()), \"during\")",
+        "client.finite_range(client.range_decoder(client.calendar_date_decoder()), \"during\")",
+        "decode.list(client.finite_range(client.range_decoder(client.timestamp_decoder()), \"during\"))",
+        "decode.list(client.finite_range(client.range_decoder(client.timestamp_with_time_zone_decoder()), \"during\"))",
+        "client.multirange_decoder(decode.int)",
+      ])
+      |> or_fail_with("Expected client.finite_range with the column")
     }),
     it("local_decoder_text writes the generated decoders with no module", fn() {
       // Act
@@ -403,6 +466,32 @@ fn text_tests() {
       ])
       |> or_fail_with("Expected the value function of each")
     }),
+    it(
+      "local_encoder_text writes the generated value functions with no module",
+      fn() {
+        // Act
+        let texts =
+          map(
+            [
+              address,
+              ListType(address),
+              RangeType(mood),
+              MultirangeType(mood),
+              IntType,
+            ],
+            local_encoder_text,
+          )
+
+        // Assert
+        texts
+        |> should
+        |> be_equal([
+          "address", "client.array(client.nullable(address, _), _)",
+          "client.range(mood, _)", "client.multirange(mood, _)", "client.int",
+        ])
+        |> or_fail_with("Expected the value functions without database_types")
+      },
+    ),
     it("encoder_text sends nullable elements with the hint", fn() {
       // Act
       let text = encoder_text(ListType(ListType(IntType)), True)
@@ -532,27 +621,6 @@ fn text_tests() {
         True, True, True, True, True, True, False, False, False, False, False,
       ])
       |> or_fail_with("Expected True only for a numeric and what holds one")
-    }),
-    it("has_composite finds a composite type in each type", fn() {
-      // Act
-      let found =
-        map(
-          [
-            address,
-            ListType(address),
-            MultirangeType(address),
-            RangeType(IntType),
-            mood,
-            IntType,
-          ],
-          has_composite,
-        )
-
-      // Assert
-      found
-      |> should
-      |> be_equal([True, True, True, False, False, False])
-      |> or_fail_with("Expected True only for what holds a composite type")
     }),
     it("definitions finds the generated types inside a type", fn() {
       // Act

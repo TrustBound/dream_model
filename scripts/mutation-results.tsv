@@ -6,6 +6,13 @@ SCRAM: the iteration cap	16	6494c3fbce3a34ff	c937b32	killed	1	own modules
 URL: an @ after the host	16	cf176bb15de22713	c937b32	killed	1	own modules
 URL: unknown query keys	16	def5c8738201d90c	c937b32	killed	1	own modules
 computed value assumed not null	16	b06a15ce3f7c85b5	a48fefc	killed	38	own modules
+fingerprint types: database_types hash without types	16	30a7caecfd84c4fc	46eae8f+changes	killed	1	own modules
+fingerprint types: model hash without types	16	69cccd447f6c2fa2	46eae8f+changes	killed	1	own modules
+fingerprint types: no cast types in the query	16	7ec802d1e543e24d	46eae8f+changes	killed	1	own modules
+fingerprint types: no inner types	16	9d80993db4238d53	46eae8f+changes	killed	1	own modules
+fingerprint types: no types of the tree	16	dfdd4fe631cb32a8	46eae8f+changes	killed	1	own modules
+fingerprint types: only enums and composites	16	8703c861a00ac9c0	46eae8f+changes	killed	1	own modules
+fingerprint types: pg_catalog types listed	16	9d80993db4238d53	46eae8f+changes	killed	1	own modules
 fingerprint: views that a query reads	16	708793fff7cc335a	a48fefc	killed	2	own modules
 foreign child table	16	9fe2447bb9638e44	a48fefc	killed	2	own modules
 grouping sets empty a column	16	cd299049a5a6f9b2	a48fefc	killed	10	own modules
@@ -73,7 +80,12 @@ trigger: statement-level BEFORE	16	ce77ddd6bbe804d2	a48fefc	killed	1	own modules
 types: array elements: Option type	16	f52b0cd8ef947025	066a7ef+changes	killed	2	own modules
 types: array elements: optional decoder	16	cc095447b1f054e2	066a7ef+changes	killed	1	own modules
 types: array parameter: Option type by default	16	f1b5719d2c7078b6	066a7ef+changes	killed	1	own modules
-types: array parameter: nullable elements by default	16	453b82b82920faca	066a7ef+changes	killed	3	own modules
+types: array parameter: nullable elements by default	16	af822bce45052d43	46eae8f+changes	killed	3	own modules
+types: composite domain in an array accepted	16	915be73f5f214577	46eae8f+changes	killed	1	own modules
+types: composite domain parameter accepted	16	915be73f5f214577	46eae8f+changes	killed	2	own modules
+types: composite value: array elements not nullable	16	a9d7399c1143aa45	46eae8f+changes	killed	2	own modules
+types: composite value: fields in reverse order	16	1ed43a6e8bab6954	46eae8f+changes	killed	1	own modules
+types: composite value: own functions with the module	16	a9d7399c1143aa45	46eae8f+changes	killed	2	own modules
 types: composite: field decoder not optional	16	9973907dabeec5cb	066a7ef+changes	killed	14	own modules
 types: composite: fields not Option	16	9973907dabeec5cb	066a7ef+changes	killed	2	own modules
 types: enum: String	16	a632237659a36438	066a7ef+changes	killed	11	own modules
@@ -81,6 +93,7 @@ types: enum: a clashing constructor keeps its name	16	592f7737541eb11e	066a7ef+c
 types: enum: a label with no Gleam name accepted	16	c7dfaa5dc4485f18	066a7ef+changes	killed	3	own modules
 types: enum: labels in the order of their names	16	26384dab3806b1c8	066a7ef+changes	killed	5	own modules
 types: extension: matched by the type name only	16	fe6287ad1af219e5	066a7ef+changes	killed	1	own modules
+types: multirange: no finite_range	16	138307116db9d3a1	46eae8f+changes	killed	2	own modules
 types: multirange: one range	16	a632237659a36438	066a7ef+changes	killed	5	own modules
 types: nullable elements: any parameter type	16	d717eae765caaec3	066a7ef+changes	killed	1	own modules
 types: nullable elements: hint ignored	16	a6275ee49e29eb72	066a7ef+changes	killed	5	own modules
@@ -88,7 +101,11 @@ types: nullable elements: hint not applied	16	8d7a60914b8cdbcb	066a7ef+changes	k
 types: numeric: not found in a composite type	16	4c2228073259f314	066a7ef+changes	killed	1	own modules
 types: numeric: not found in a range	16	4c2228073259f314	066a7ef+changes	killed	1	own modules
 types: range: a list of the subtype	16	a632237659a36438	066a7ef+changes	killed	8	own modules
+types: range: date without finite_range	16	97e6819423648b7b	46eae8f+changes	killed	2	own modules
+types: range: no finite_range	16	138307116db9d3a1	46eae8f+changes	killed	1	own modules
 types: range: the decoder of a multirange	16	cc095447b1f054e2	066a7ef+changes	killed	2	own modules
+types: range: timestamp without finite_range	16	97e6819423648b7b	46eae8f+changes	killed	1	own modules
+types: range: timestamptz without finite_range	16	97e6819423648b7b	46eae8f+changes	killed	1	own modules
 unique hint: refuse an ambiguous name	16	af61ed37de1cd278	ad8e317+changes	killed	3	own modules
 wire: cleartext needs TLS	16	ee92082da2607199	c937b32	killed	1	own modules
 wire: close after a broken response	16	2a02d9988b1f8f1d	c937b32	killed	1	own modules

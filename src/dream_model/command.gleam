@@ -464,7 +464,11 @@ fn render_types(
         <> ": "
       use <- guard(database_types.used_types(own) == [], Ok(None))
       use hash <- try(
-        compute(analyzer, database_types.relations(own))
+        compute(
+          analyzer,
+          database_types.relations(own),
+          database_types.fingerprint_types(own),
+        )
         |> map_error(error_to_string)
         |> map_error(string.append(prefix, _))
         |> map_error(string.append(_, "\n")),
@@ -549,16 +553,16 @@ fn render_units(
   units: List(Unit),
 ) -> Result(List(Generated), String) {
   try_map(units, fn(unit) {
-    let tables =
-      flat_map(unit.queries, fn(found) { found.relations })
-      |> unique
-      |> sort(compare)
     let prefix =
       "dream_model cannot read the schema fingerprint of "
       <> unit.folder
       <> ": "
     use hash <- try(
-      compute(analyzer, tables)
+      compute(
+        analyzer,
+        model.fingerprint_tables(unit),
+        model.fingerprint_types(unit),
+      )
       |> map_error(error_to_string)
       |> map_error(string.append(prefix, _))
       |> map_error(string.append(_, "\n")),

@@ -54,11 +54,12 @@ import dream_model/nullability.{type AnalysisError, type Analyzer, execute}
 import gleam/dict.{type Dict, from_list, get, new}
 import gleam/int.{parse, to_string}
 import gleam/list.{
-  any, contains, drop, filter, filter_map, find, first, flat_map, unique,
+  any, contains, drop, filter, filter_map, find, find_map, first, flat_map, sort,
+  unique,
 }
 import gleam/option.{type Option, Some, to_result}
 import gleam/result.{replace_error, try}
-import gleam/string.{join}
+import gleam/string.{compare, join}
 
 /// A Gleam type of a column or a parameter.
 pub type GleamType {
@@ -171,6 +172,9 @@ pub type TypeFacts {
     subtype: Int,
     /// The relation of a composite type as `schema.name`, or "".
     relation: String,
+    /// The name as `quote_ident(schema).quote_ident(name)`, for example
+    /// `public.mood`, as the schema fingerprint names a type.
+    qualified: String,
     /// The labels of an enum, in order.
     labels: List(String),
     /// The fields of a composite type, in order: the name and the type.
@@ -214,7 +218,8 @@ select t.oid, t.typname, n.nspname, t.typtype, t.typcategory, t.typelem,
   t.typsend::pg_catalog.text, coalesce(r.rngsubtype, m.rngsubtype, 0),
   case when t.typtype = 'c'
     then pg_catalog.quote_ident(cn.nspname) || '.' || pg_catalog.quote_ident(c.relname)
-    else '' end
+    else '' end,
+  pg_catalog.quote_ident(n.nspname) || '.' || pg_catalog.quote_ident(t.typname)
 from types
 join pg_catalog.pg_type t on t.oid = types.oid
 join pg_catalog.pg_namespace n on n.oid = t.typnamespace
@@ -332,6 +337,63 @@ fn member_of_kind(
   case found == kind {
     True -> Ok(#(member, oid))
     False -> Error(Nil)
+  }
+}
+
+/// The kinds (`typtype`) of the types that the schema fingerprint of a
+/// module names: enum, composite type, range and multirange.
+const fingerprint_kinds = ["e", "c", "r", "m"]
+
+/// Returns the enums, composite types, ranges and multiranges that the
+/// types of `oids` are or hold, also in an array, a domain, a range or a
+/// field of a composite type, each as `quote_ident(schema).quote_ident(name)`,
+/// sorted. The types of `pg_catalog` never change, so they are not in the
+/// list. These are the `types` of the schema fingerprint of a module.
+pub fn fingerprint_types(types: Types, oids: List(Int)) -> List(String) {
+  flat_map(oids, fingerprint_type(types, _))
+  |> unique
+  |> sort(compare)
+}
+
+fn fingerprint_type(types: Types, oid: Int) -> List(String) {
+  case get(types, oid) {
+    Error(Nil) -> []
+    Ok(facts) -> {
+      let inner =
+        [
+          facts.element,
+          facts.base,
+          facts.subtype,
+          ..list.map(facts.fields, fn(field) { field.1 })
+        ]
+        |> flat_map(fingerprint_type(types, _))
+      case
+        contains(fingerprint_kinds, facts.kind) && facts.schema != "pg_catalog"
+      {
+        True -> [facts.qualified, ..inner]
+        False -> inner
+      }
+    }
+  }
+}
+
+/// Returns the name of a domain over a composite type that the type is or
+/// holds, also in an array, a range or a field of a composite type.
+/// dream_postgres cannot send a value of such a domain: it sends a
+/// composite value only with the type of the composite itself.
+pub fn composite_domain(types: Types, oid: Int) -> Result(String, Nil) {
+  use facts <- try(get(types, oid))
+  let base_kind = get(types, facts.base) |> result.map(fn(base) { base.kind })
+  case facts.kind, base_kind {
+    "d", Ok("c") -> Ok(facts.display_name)
+    _, _ ->
+      [
+        facts.element,
+        facts.base,
+        facts.subtype,
+        ..list.map(facts.fields, fn(field) { field.1 })
+      ]
+      |> find_map(composite_domain(types, _))
   }
 }
 
@@ -676,17 +738,6 @@ pub fn definitions(gleam_type: GleamType) -> List(Generated) {
   }
 }
 
-/// Returns True for a composite type, also inside an array or a range.
-/// dream_model cannot send such a value yet.
-pub fn has_composite(gleam_type: GleamType) -> Bool {
-  case gleam_type {
-    ListType(element) | RangeType(element) | MultirangeType(element) ->
-      has_composite(element)
-    CompositeType(..) -> True
-    _ -> False
-  }
-}
-
 /// Returns the name of the value function and of the decoder of a
 /// generated type, for example `membership_role` for `MembershipRole`.
 pub fn function_base(type_name: String) -> String {
@@ -752,17 +803,57 @@ fn decoder_text_in(
       <> decoder_text_in(element, column_literal, prefix)
       <> "))"
     RangeType(element) ->
-      "client.range_decoder("
-      <> decoder_text_in(element, column_literal, prefix)
-      <> ")"
+      case finite_bound_decoder(element) {
+        Ok(bound) ->
+          finite("client.finite_range", range_of(bound), column_literal)
+        Error(Nil) -> range_of(decoder_text_in(element, column_literal, prefix))
+      }
     MultirangeType(element) ->
-      "client.multirange_decoder("
-      <> decoder_text_in(element, column_literal, prefix)
-      <> ")"
+      case finite_bound_decoder(element) {
+        Ok(bound) ->
+          "decode.list("
+          <> finite("client.finite_range", range_of(bound), column_literal)
+          <> ")"
+        Error(Nil) ->
+          "client.multirange_decoder("
+          <> decoder_text_in(element, column_literal, prefix)
+          <> ")"
+      }
     EnumType(definition) ->
       prefix <> function_base(definition.type_name) <> "_decoder()"
     CompositeType(definition) ->
       prefix <> function_base(definition.type_name) <> "_decoder()"
+  }
+}
+
+fn range_of(decoder: String) -> String {
+  "client.range_decoder(" <> decoder <> ")"
+}
+
+/// The decoder of a bound of a range whose bound can be `infinity` or
+/// `-infinity`: a `timestamp`, a `timestamptz` or a `date`. Such a range
+/// is read with `client.finite_range`, so that the error names the
+/// column. The range decoder fails an infinite bound before it runs the
+/// bound decoder, so the bound decoder needs no `client.finite_*`.
+fn finite_bound_decoder(element: GleamType) -> Result(String, Nil) {
+  case element {
+    TimestampType -> Ok("client.timestamp_decoder()")
+    TimestampWithTimeZoneType -> Ok("client.timestamp_with_time_zone_decoder()")
+    DateType -> Ok("client.calendar_date_decoder()")
+    IntType
+    | FloatType
+    | NumericType
+    | StringType
+    | BoolType
+    | BitArrayType
+    | TimeOfDayType
+    | IntervalType
+    | ClientType(..)
+    | ListType(..)
+    | RangeType(..)
+    | MultirangeType(..)
+    | EnumType(..)
+    | CompositeType(..) -> Error(Nil)
   }
 }
 
@@ -774,6 +865,22 @@ fn finite(wrapper: String, decoder: String, column_literal: String) -> String {
 /// `client.int` or `client.array(client.int, _)`. The elements of an
 /// array are sent with `client.nullable` only with `nullable_elements`.
 pub fn encoder_text(gleam_type: GleamType, nullable_elements: Bool) -> String {
+  encoder_text_in(gleam_type, nullable_elements, types_alias <> ".")
+}
+
+/// Returns the value function as the module `database_types` itself
+/// writes it: its own functions with no module. The elements of an array
+/// in a field of a composite type can be NULL, so `nullable_elements` is
+/// True there.
+pub fn local_encoder_text(gleam_type: GleamType) -> String {
+  encoder_text_in(gleam_type, True, "")
+}
+
+fn encoder_text_in(
+  gleam_type: GleamType,
+  nullable_elements: Bool,
+  prefix: String,
+) -> String {
   case gleam_type {
     IntType -> "client.int"
     FloatType -> "client.float"
@@ -788,16 +895,18 @@ pub fn encoder_text(gleam_type: GleamType, nullable_elements: Bool) -> String {
     ClientType(function:, ..) -> "client." <> function
     ListType(element) ->
       "client.array("
-      <> element_encoder_text(element, nullable_elements)
+      <> element_encoder_text(element, nullable_elements, prefix)
       <> ", _)"
     RangeType(element) ->
-      "client.range(" <> encoder_text(element, nullable_elements) <> ", _)"
+      "client.range("
+      <> encoder_text_in(element, nullable_elements, prefix)
+      <> ", _)"
     MultirangeType(element) ->
-      "client.multirange(" <> encoder_text(element, nullable_elements) <> ", _)"
-    EnumType(definition) ->
-      types_alias <> "." <> function_base(definition.type_name)
-    CompositeType(definition) ->
-      types_alias <> "." <> function_base(definition.type_name)
+      "client.multirange("
+      <> encoder_text_in(element, nullable_elements, prefix)
+      <> ", _)"
+    EnumType(definition) -> prefix <> function_base(definition.type_name)
+    CompositeType(definition) -> prefix <> function_base(definition.type_name)
   }
 }
 
@@ -819,7 +928,7 @@ pub fn encode_call(
       <> ")"
     False, ListType(element) ->
       "client.array("
-      <> element_encoder_text(element, nullable_elements)
+      <> element_encoder_text(element, nullable_elements, types_alias <> ".")
       <> ", "
       <> argument
       <> ")"
@@ -842,11 +951,17 @@ pub fn encode_call(
 
 /// The value function of an array element, which can be NULL only with
 /// `nullable_elements`.
-fn element_encoder_text(element: GleamType, nullable_elements: Bool) -> String {
+fn element_encoder_text(
+  element: GleamType,
+  nullable_elements: Bool,
+  prefix: String,
+) -> String {
   case nullable_elements {
     True ->
-      "client.nullable(" <> encoder_text(element, nullable_elements) <> ", _)"
-    False -> encoder_text(element, nullable_elements)
+      "client.nullable("
+      <> encoder_text_in(element, nullable_elements, prefix)
+      <> ", _)"
+    False -> encoder_text_in(element, nullable_elements, prefix)
   }
 }
 
@@ -862,7 +977,8 @@ fn decode_row(row: List(Option(String))) -> Result(#(Int, TypeFacts), Nil) {
   use extension <- try(get_text(row, 8))
   use send <- try(get_text(row, 9))
   use subtype <- try(get_integer(row, 10))
-  use relation <- result.map(get_text(row, 11))
+  use relation <- try(get_text(row, 11))
+  use qualified <- result.map(get_text(row, 12))
   #(
     oid,
     TypeFacts(
@@ -877,6 +993,7 @@ fn decode_row(row: List(Option(String))) -> Result(#(Int, TypeFacts), Nil) {
       send:,
       subtype:,
       relation:,
+      qualified:,
       labels: [],
       fields: [],
     ),

@@ -1016,13 +1016,15 @@ import dream_errors.{type Error, Conflict, Failed, Invalid, NotFound, Timeout, U
 import dream_postgres/client.{type Connection, type QueryError, type Returned, SchemaFingerprint, broken_promise, execute, infinite_value, more_than_one_row, query, returning, to_error}
 import gleam/dynamic/decode.{at, int}
 
-/// The tables that the functions of this module read and write, and the
-/// fingerprint of their schema when dream_model generated the module. Give
-/// it to `client.check_schema` when the application starts, to stop with a
-/// clear message when the schema changed after the generation.
+/// The tables that the functions of this module read and write, the
+/// types that they use, and the fingerprint of their schema when dream_model
+/// generated the module. Give it to `client.check_schema` when the
+/// application starts, to stop with a clear message when the schema changed
+/// after the generation.
 pub const schema_fingerprint = SchemaFingerprint(
   module: \"app/models/user\",
   tables: [\"public.users\"],
+  types: [],
   hash: \"abc\",
 )
 

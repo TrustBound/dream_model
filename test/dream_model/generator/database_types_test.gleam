@@ -131,6 +131,32 @@ pub fn tests(version: Int) -> TestSuite {
       )
       |> or_fail_with("Expected a decoder with no fields")
     }),
+    it("writes the value function of each composite type", fn() {
+      // Arrange
+      let unit =
+        make_unit(version, "src/app/models/user", [
+          "select null::nested_place as here, null::nothing as nothing",
+        ])
+
+      // Act
+      let found = render("src/app/models", [unit], "abc")
+
+      // Assert
+      found
+      |> result.map(option.map(_, fn(module) { value_functions(module.text) }))
+      |> should
+      |> be_equal(
+        Ok(
+          option.Some([
+            "/// Returns the parameter value of a value of Address: each field in the order of the composite type address, and NULL for a field that is `None`.\npub fn address(value: Address) -> Value {\n  composite([\n    nullable(text, value.street),\n    nullable(text, value.city),\n    nullable(text, value.zip),\n  ])\n}",
+            "/// Returns the parameter value of a value of NestedPlace: each field in the order of the composite type nested_place, and NULL for a field that is `None`.\npub fn nested_place(value: NestedPlace) -> Value {\n  composite([\n    nullable(place, value.place),\n    nullable(array(nullable(place, _), _), value.places),\n  ])\n}",
+            "/// Returns the parameter value of a value of Nothing: each field in the order of the composite type nothing, and NULL for a field that is `None`.\npub fn nothing(_value: Nothing) -> Value {\n  composite([])\n}",
+            "/// Returns the parameter value of a value of Place: each field in the order of the composite type place, and NULL for a field that is `None`.\npub fn place(value: Place) -> Value {\n  composite([\n    nullable(text, value.name),\n    nullable(address, value.home),\n    nullable(mood, value.feeling),\n    nullable(array(nullable(text, _), _), value.tags),\n    nullable(point, value.spot),\n    nullable(numeric_text, value.amount),\n  ])\n}",
+          ]),
+        ),
+      )
+      |> or_fail_with("Expected client.composite of the fields in order")
+    }),
     it("says which labels get the type name before their constructor", fn() {
       // Arrange
       let unit =
@@ -346,6 +372,15 @@ fn type_name(found: gleam_type.Generated) -> String {
 }
 
 /// The text after the last empty line but one: the last function.
+/// The value functions of the composite types of a module.
+fn value_functions(text: String) -> List(String) {
+  string.split(text, "\n\n")
+  |> list.filter(fn(part) {
+    string.starts_with(part, "/// Returns the parameter value of a value of ")
+    && string.contains(part, "composite(")
+  })
+}
+
 fn last_part(text: String) -> String {
   string.split(text, "\n\n/// ")
   |> list.last
@@ -361,12 +396,14 @@ import dream_postgres/client.{type Value, SchemaFingerprint, text}
 import gleam/dynamic/decode.{type Decoder, failure, string, success, then}
 
 /// The tables and composite types that the types of this module come
-/// from, and the fingerprint of their schema when dream_model generated the
-/// module. Give it to `client.check_schema` when the application starts,
-/// next to the fingerprints of the model modules.
+/// from, the types that their queries use, and the fingerprint of their
+/// schema when dream_model generated the module. Give it to
+/// `client.check_schema` when the application starts, next to the
+/// fingerprints of the model modules.
 pub const schema_fingerprint = SchemaFingerprint(
   module: \"database_types\",
   tables: [],
+  types: [\"public.spot_to_string\"],
   hash: \"abc\",
 )
 
