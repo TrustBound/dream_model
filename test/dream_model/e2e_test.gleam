@@ -45,7 +45,7 @@ const url_variable = "MODEL_APP_DATABASE_URL"
 /// the parameter `int`, the type `Connection` and the fields `field` and
 /// `success`. The generator keeps the module of each of these imports, and
 /// the test that compiles the app proves that the module compiles.
-const modules = ["clash", "post", "sample", "user"]
+const modules = ["clash", "database_types", "oddity", "post", "sample", "user"]
 
 @external(erlang, "dream_model_test_ffi", "run")
 fn run_program(
@@ -78,23 +78,26 @@ pub fn tests(version: Int) -> TestSuite {
           |> should
           |> be_equal(Outcome(
             1,
-            "missing src/app/models/clash.gleam\nmissing src/app/models/post.gleam\nmissing src/app/models/sample.gleam\nmissing src/app/models/user.gleam\nRun `gleam run -m dream_model` to write the modules again.\n",
+            "missing src/app/models/clash.gleam\nmissing src/app/models/database_types.gleam\nmissing src/app/models/oddity.gleam\nmissing src/app/models/post.gleam\nmissing src/app/models/sample.gleam\nmissing src/app/models/user.gleam\nRun `gleam run -m dream_model` to write the modules again.\n",
           ))
-          |> or_fail_with("Expected four missing modules")
+          |> or_fail_with("Expected six missing modules")
         }),
-        it("writes the four modules", fn() {
-          // Act
-          let outcome = run([], copy, read_environment_variable)
+        it(
+          "writes the six modules, with a note on each prefixed constructor",
+          fn() {
+            // Act
+            let outcome = run([], copy, read_environment_variable)
 
-          // Assert
-          outcome
-          |> should
-          |> be_equal(Outcome(
-            0,
-            "wrote src/app/models/clash.gleam\nwrote src/app/models/post.gleam\nwrote src/app/models/sample.gleam\nwrote src/app/models/user.gleam\n",
-          ))
-          |> or_fail_with("Expected four written modules")
-        }),
+            // Assert
+            outcome
+            |> should
+            |> be_equal(Outcome(
+              0,
+              "note: src/app/models/database_types.gleam: the label 'owner' of the enum invite_role is the constructor InviteRoleOwner, because Owner is the name of another constructor\nnote: src/app/models/database_types.gleam: the label 'owner' of the enum membership_role is the constructor MembershipRoleOwner, because Owner is the name of another constructor\nnote: src/app/models/database_types.gleam: the label 'Ok' of the enum odd_label is the constructor OddLabelOk, because Ok is the name of another constructor\nwrote src/app/models/clash.gleam\nwrote src/app/models/database_types.gleam\nwrote src/app/models/oddity.gleam\nwrote src/app/models/post.gleam\nwrote src/app/models/sample.gleam\nwrote src/app/models/user.gleam\n",
+            ))
+            |> or_fail_with("Expected six written modules and the notes")
+          },
+        ),
       ],
       list.map(modules, fn(module) {
         it("writes " <> module <> ".gleam as checked in", fn() {
@@ -123,7 +126,7 @@ pub fn tests(version: Int) -> TestSuite {
           |> should
           |> be_equal(Outcome(
             0,
-            "every model module matches its .sql files (4 modules)\n",
+            "note: src/app/models/database_types.gleam: the label 'owner' of the enum invite_role is the constructor InviteRoleOwner, because Owner is the name of another constructor\nnote: src/app/models/database_types.gleam: the label 'owner' of the enum membership_role is the constructor MembershipRoleOwner, because Owner is the name of another constructor\nnote: src/app/models/database_types.gleam: the label 'Ok' of the enum odd_label is the constructor OddLabelOk, because Ok is the name of another constructor\nevery model module matches its .sql files (6 modules)\n",
           ))
           |> or_fail_with("Expected every module to match")
         }),
@@ -154,11 +157,11 @@ pub fn tests(version: Int) -> TestSuite {
             ])
 
           // Assert
-          #(status, last_lines(output, 4))
+          #(status, last_lines(output, 6))
           |> should
           |> be_equal(#(
             0,
-            "unchanged src/app/models/clash.gleam\nunchanged src/app/models/post.gleam\nunchanged src/app/models/sample.gleam\nunchanged src/app/models/user.gleam\n",
+            "unchanged src/app/models/clash.gleam\nunchanged src/app/models/database_types.gleam\nunchanged src/app/models/oddity.gleam\nunchanged src/app/models/post.gleam\nunchanged src/app/models/sample.gleam\nunchanged src/app/models/user.gleam\n",
           ))
           |> or_fail_with(output)
         }),
@@ -174,7 +177,7 @@ pub fn tests(version: Int) -> TestSuite {
           |> should
           |> be_equal(#(
             0,
-            "every model module matches its .sql files (4 modules)\n",
+            "every model module matches its .sql files (6 modules)\n",
           ))
           |> or_fail_with(output)
         }),

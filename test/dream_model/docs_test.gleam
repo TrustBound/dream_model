@@ -432,9 +432,9 @@ fn type_cases() -> List(#(String, List(#(String, GleamType, Bool)))) {
       #("id", IntType, False),
       #("happened_at", StringType, True),
     ]),
-    #("interval_as_text.sql", [
+    #("vector_as_text.sql", [
       #("id", IntType, False),
-      #("span", StringType, True),
+      #("embedding", StringType, True),
     ]),
   ]
 }

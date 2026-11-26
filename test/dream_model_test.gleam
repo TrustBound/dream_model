@@ -32,6 +32,7 @@ import dream_model/corpus_test
 import dream_model/docs_test
 import dream_model/e2e_test
 import dream_model/fuzz_test
+import dream_model/generator/database_types_test
 import dream_model/generator/fingerprint_test
 import dream_model/generator/gleam_type_test
 import dream_model/generator/model_test
@@ -112,6 +113,7 @@ fn entries() -> List(Entry) {
     PerVersion("rules_test", rules_test.tests),
     PerVersion("attack_test", attack_test.tests),
     PerVersion("gleam_type_test", gleam_type_test.tests),
+    PerVersion("database_types_test", database_types_test.tests),
     PerVersion("parameter_column_test", parameter_column_test.tests),
     PerVersion("query_test", query_test.tests),
     PerVersion("fingerprint_test", fingerprint_test.tests),

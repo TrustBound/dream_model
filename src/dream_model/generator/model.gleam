@@ -5,8 +5,8 @@
 //// with `gleam format` before it writes it.
 
 import dream_model/generator/gleam_type.{
-  ListType, decoder_text, encode_call, has_numeric, promised_list_text,
-  type_text,
+  ListType, decoder_text, encode_call, has_numeric, parameter_type_text,
+  promised_list_text, type_text, types_alias,
 }
 import dream_model/generator/name
 import dream_model/generator/query.{
@@ -74,7 +74,8 @@ pub const helper_names = [
 /// The aliases of the modules that a generated module can import, besides
 /// the modules of other models.
 pub const standard_aliases = [
-  "client", "decode", "dream_errors", "option", "result",
+  "client", "database_types", "decode", "dict", "dream_errors", "option",
+  "result",
 ]
 
 /// The type and constructor names that a type of the module itself cannot
@@ -291,7 +292,8 @@ pub fn render(unit: Unit, hash: String) -> Result(String, List(Problem)) {
       ])
     ]
     |> join("\n\n")
-  let #(import_lines, code) = unqualify(code, import_modules(imports, records))
+  let #(import_lines, code) =
+    unqualify(code, import_modules(unit, imports, records))
   [header(unit), render_imports(unit, import_lines), code]
   |> join("\n\n")
   |> string.append("\n")
@@ -333,6 +335,7 @@ fn module_alias(module: String) -> String {
 /// of them give, for example `client.int` and `decode.int`, keeps its
 /// module on both sides.
 fn import_modules(
+  unit: Unit,
   imports: List(#(String, String)),
   records: List(Record),
 ) -> List(Import) {
@@ -367,15 +370,46 @@ fn import_modules(
       records: [],
     ),
     Import(path: "gleam/result", alias: "result", constructors: [], records: []),
+    Import(path: "gleam/dict", alias: "dict", constructors: [], records: []),
+    Import(
+      path: types_module(unit.folder),
+      alias: types_alias,
+      constructors: [],
+      records: [],
+    ),
     ..models
   ]
+}
+
+/// Returns the folder of the module `database_types` of a model folder:
+/// the folder that holds the model folder, for example `src/app/models`
+/// for `src/app/models/user`.
+pub fn types_folder(folder: String) -> String {
+  split(folder, "/")
+  |> reverse
+  |> drop(1)
+  |> reverse
+  |> join("/")
+}
+
+/// Returns the module path of the module `database_types` of a model
+/// folder, for example `app/models/database_types`.
+pub fn types_module(folder: String) -> String {
+  case types_folder(folder) {
+    "src/" <> parent -> parent <> "/" <> types_alias
+    _ -> types_alias
+  }
 }
 
 fn render_imports(unit: Unit, import_lines: List(String)) -> String {
   let has_option =
     any(unit.queries, fn(found) {
-      any(output_fields(found), fn(field) { field.optional })
-      || any(found.arguments, fn(argument) { argument.optional })
+      any(output_fields(found), fn(field) {
+        string.contains(field_type_text(field), "Option(")
+      })
+      || any(found.arguments, fn(argument) {
+        string.contains(argument_type_text(argument), "Option(")
+      })
     })
   let has_maybe = any(unit.queries, fn(found) { found.returns == ReturnsMaybe })
   let option_import = case has_maybe, has_option {
@@ -666,12 +700,18 @@ fn render_decoders(
         record.file,
       )
     })
+  let shared_names =
+    filter(records, fn(record) { contains(used, record_decoder_name(record)) })
+    |> list.map(record_decoder_name)
+  // A query whose function name gives the name of the decoder of its type,
+  // as `composites` of the type `Composites`, uses that shared decoder.
   let own =
     filter_map(unit.queries, fn(found) {
       let decoder = key_find(decoders, found.function)
+      let is_shared = contains(shared_names, found.function <> "_decoder")
       case found.output, decoder {
         RecordOutput(type_name:, fields:, ..), Ok(decoder)
-          if decoder == found.function <> "_decoder"
+          if decoder == found.function <> "_decoder" && !is_shared
         ->
           Ok(render_decoder(
             decoder,
@@ -768,7 +808,12 @@ fn render_function(
   let parameters =
     list.map(found.arguments, fn(argument) {
       "  |> client.parameter("
-      <> encode_call(argument.gleam_type, argument.name, argument.optional)
+      <> encode_call(
+        argument.gleam_type,
+        argument.name,
+        argument.optional,
+        argument.nullable_elements,
+      )
       <> ")"
     })
   let numeric = case
@@ -817,7 +862,10 @@ fn file_name(file: String) -> String {
 }
 
 fn argument_type_text(argument: Argument) -> String {
-  optional_text(type_text(argument.gleam_type), argument.optional)
+  optional_text(
+    parameter_type_text(argument.gleam_type, argument.nullable_elements),
+    argument.optional,
+  )
 }
 
 fn field_type_text(field: Field) -> String {

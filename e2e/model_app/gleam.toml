@@ -16,6 +16,9 @@ dream_model = ">= 1.0.0 and < 2.0.0"
 # The checks of test/model_app_test.gleam make times. The generated models
 # do not import gleam_time.
 gleam_time = ">= 1.0.0 and < 2.0.0"
+# The checks make uuids with youid. The generated models name only
+# client.Uuid, so they do not import youid.
+youid = ">= 1.5.1 and < 2.0.0"
 
 [tools.dream_model]
 database_url_variable = "MODEL_APP_DATABASE_URL"

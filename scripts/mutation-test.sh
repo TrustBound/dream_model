@@ -108,6 +108,7 @@ model="src/dream_model/generator/model.gleam"
 command="src/dream_model/command.gleam"
 wire="src/dream_model/postgres/wire.gleam"
 scram="src/dream_model/postgres/scram.gleam"
+database_types="src/dream_model/generator/database_types.gleam"
 # The test files that kill the mutants of the NULL rules.
 rule_tests="test/dream_model/nullability/attack_test.gleam test/fixtures/attack_database.gleam test/fixtures/harness.gleam test/dream_model/nullability/rules_test.gleam test/dream_model/command_test.gleam"
 
@@ -657,22 +658,6 @@ mutant "model error hints: refuse the old unique hint" "16" "$query_hint" \
   '    "unique (off) " <> constraint ->' \
   "test/dream_model/generator/query_hint_test.gleam"
 
-mutant "array elements: Option type" "16" "$gleam_type" \
-  'ListType(element) -> "List(Option(" <> type_text(element) <> "))"' \
-  'ListType(element) -> "List(" <> type_text(element) <> ")"' \
-  "test/dream_model/generator/gleam_type_test.gleam"
-
-mutant "array elements: optional decoder" "16" "$gleam_type" \
-  '"decode.list(decode.optional("' \
-  '"decode.list(("' \
-  "test/dream_model/generator/gleam_type_test.gleam"
-
-mutant "array elements: nullable value function" "16" "$gleam_type" \
-  '"client.nullable(" <> encoder_text(element) <> ", _)"' \
-  'encoder_text(element)' \
-  "test/dream_model/generator/gleam_type_test.gleam"
-
-
 # --- Numeric text and the not null elements hint ----------------------------
 
 mutant "numeric: numeric_as_text left off" "16" "$model" \
@@ -689,11 +674,6 @@ mutant "numeric: Float value function" "16" "$gleam_type" \
   'NumericType -> "client.numeric_text"' \
   'NumericType -> "client.float"' \
   "test/dream_model/generator/gleam_type_test.gleam"
-
-mutant "numeric: numeric[] parameter allowed" "16" "$generator_query" \
-  'case gleam_type.has_numeric(element) {' \
-  'case False {' \
-  "test/dream_model/generator/query_test.gleam"
 
 mutant "not null elements: hint ignored" "16" "$query_hint" \
   '"not null elements" -> Ok(add_element_names(hints, line))' \
@@ -715,6 +695,111 @@ mutant "not null elements: any column type" "16" "$generator_query" \
   'Ok(TypedColumn(gleam_type: gleam_type.ListType(_), ..)) -> Ok(Nil)' \
   'Ok(_) -> Ok(Nil)' \
   "test/dream_model/generator/query_test.gleam"
+
+# --- Types: enums, composite types, ranges and array parameters -------------
+
+gt_tests="test/dream_model/generator/gleam_type_test.gleam"
+
+mutant "types: array elements: Option type" "16" "$gleam_type" \
+  'ListType(element) -> "List(Option(" <> type_text_in(element, prefix) <> "))"' \
+  'ListType(element) -> "List(" <> type_text_in(element, prefix) <> ")"' \
+  "$gt_tests"
+
+mutant "types: array elements: optional decoder" "16" "$gleam_type" \
+  '"decode.list(decode.optional("' \
+  '"decode.list(("' \
+  "$gt_tests"
+
+mutant "types: array parameter: nullable elements by default" "16" "$gleam_type" \
+  '    False -> encoder_text(element, nullable_elements)' \
+  '    False -> "client.nullable(" <> encoder_text(element, nullable_elements) <> ", _)"' \
+  "$gt_tests"
+
+mutant "types: array parameter: Option type by default" "16" "$gleam_type" \
+  '"List(" <> parameter_type_text(element, False) <> ")"' \
+  '"List(Option(" <> parameter_type_text(element, False) <> "))"' \
+  "$gt_tests"
+
+mutant "types: nullable elements: hint ignored" "16" "$query_hint" \
+  '"nullable elements" -> Ok(add_nullable_element_names(hints, line))' \
+  '"nullable elements" -> Ok(hints)' \
+  "test/dream_model/generator/query_hint_test.gleam test/dream_model/generator/query_test.gleam"
+
+mutant "types: nullable elements: any parameter type" "16" "$generator_query" \
+  'Ok(Argument(gleam_type: gleam_type.ListType(_), ..)), _ -> Ok(Nil)' \
+  'Ok(_), _ -> Ok(Nil)' \
+  "test/dream_model/generator/query_test.gleam"
+
+mutant "types: nullable elements: hint not applied" "16" "$generator_query" \
+  'nullable_elements: any(named, fn(hinted) { hinted.name == argument.name }),' \
+  'nullable_elements: False,' \
+  "test/dream_model/generator/query_test.gleam test/dream_model/generator/model_test.gleam"
+
+mutant "types: enum: String" "16" "$gleam_type" \
+  '"e", _ -> resolve_enum(facts)' \
+  '"e", _ -> Ok(StringType)' \
+  "$gt_tests"
+
+mutant "types: enum: labels in the order of their names" "16" "$gleam_type" \
+  'order by 1, 5"' \
+  'order by 1, 3"' \
+  "$gt_tests"
+
+mutant "types: enum: a label with no Gleam name accepted" "16" "$gleam_type" \
+  '      label_variant(label)
+      |> result.map' \
+  '      Ok(label)
+      |> result.map' \
+  "$gt_tests"
+
+mutant "types: enum: a clashing constructor keeps its name" "16" "$database_types" \
+  'True -> #(enum, label, enum_type_name(types, enum) <> base)' \
+  'True -> entry' \
+  "test/dream_model/generator/database_types_test.gleam"
+
+mutant "types: composite: fields not Option" "16" "$database_types" \
+  'field.0 <> ": Option(" <> local_type_text(field.1) <> ")"' \
+  'field.0 <> ": " <> local_type_text(field.1)' \
+  "test/dream_model/e2e_test.gleam e2e/model_app/src/app/models/database_types.gleam"
+
+mutant "types: composite: field decoder not optional" "16" "$database_types" \
+  '<> ", decode.optional("' \
+  '<> ", (("' \
+  "test/dream_model/e2e_test.gleam e2e/model_app/src/app/models/database_types.gleam"
+
+mutant "types: range: a list of the subtype" "16" "$gleam_type" \
+  '      resolve(types, facts.subtype)
+      |> result.map(RangeType)' \
+  '      resolve(types, facts.subtype)
+      |> result.map(ListType)' \
+  "$gt_tests"
+
+mutant "types: range: the decoder of a multirange" "16" "$gleam_type" \
+  '"client.range_decoder("' \
+  '"client.multirange_decoder("' \
+  "$gt_tests"
+
+mutant "types: multirange: one range" "16" "$gleam_type" \
+  '|> result.map(MultirangeType)' \
+  '|> result.map(RangeType)' \
+  "$gt_tests"
+
+mutant "types: numeric: not found in a composite type" "16" "$gleam_type" \
+  'CompositeType(definition) ->
+      any(definition.fields, fn(field) { has_numeric(field.1) })' \
+  'CompositeType(_) -> False' \
+  "$gt_tests"
+
+mutant "types: numeric: not found in a range" "16" "$gleam_type" \
+  'ListType(element) | RangeType(element) | MultirangeType(element) ->
+      has_numeric(element)' \
+  'ListType(element) -> has_numeric(element)' \
+  "$gt_tests"
+
+mutant "types: extension: matched by the type name only" "16" "$gleam_type" \
+  'facts.extension == extension && name == type_name && facts.send == send' \
+  'name == type_name' \
+  "$gt_tests"
 
 # --- Running ----------------------------------------------------------------
 

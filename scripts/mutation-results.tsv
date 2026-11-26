@@ -5,9 +5,6 @@ RETURNING old/new row missing	18	cd299049a5a6f9b2	a48fefc	killed	6	own modules
 SCRAM: the iteration cap	16	6494c3fbce3a34ff	c937b32	killed	1	own modules
 URL: an @ after the host	16	cf176bb15de22713	c937b32	killed	1	own modules
 URL: unknown query keys	16	def5c8738201d90c	c937b32	killed	1	own modules
-array elements: Option type	16	b3f7facb1feacaed	a48fefc	killed	1	own modules
-array elements: nullable value function	16	2dc65906dd8822a4	a48fefc	killed	3	own modules
-array elements: optional decoder	16	edc629914337e73a	a48fefc	killed	1	own modules
 computed value assumed not null	16	b06a15ce3f7c85b5	a48fefc	killed	38	own modules
 fingerprint: views that a query reads	16	708793fff7cc335a	a48fefc	killed	2	own modules
 foreign child table	16	9fe2447bb9638e44	a48fefc	killed	2	own modules
@@ -46,7 +43,6 @@ not null elements: hint ignored	16	28669df74d1d8ae2	26b3add+changes	killed	8	own
 not null elements: no check of each element	16	2a19f22b0e250635	26b3add+changes	killed	4	own modules
 numeric: Float decoder	16	edc629914337e73a	a48fefc	killed	1	own modules
 numeric: Float value function	16	1742e22af51f5840	a48fefc	killed	3	own modules
-numeric: numeric[] parameter allowed	16	7787ce2c1dfa8088	ad8e317+changes	killed	1	own modules
 numeric: numeric_as_text left off	16	79afce3697f1a7a8	26b3add+changes	killed	4	own modules
 outer-join nulling (varnullingrels)	16	cd299049a5a6f9b2	a48fefc	killed	66	own modules
 parameter store: any function is pass-through	16	1430c384a197a153	a48fefc	killed	1	own modules
@@ -71,6 +67,25 @@ parameter: view WITH CHECK OPTION	16	21c407f521e3a1bb	a48fefc	killed	2	own modul
 parameter: whole-row CHECK	16	05681e27118cf212	a48fefc	killed	3	own modules
 trigger: INSTEAD OF row bit	16	ce77ddd6bbe804d2	a48fefc	killed	1	own modules
 trigger: statement-level BEFORE	16	ce77ddd6bbe804d2	a48fefc	killed	1	own modules
+types: array elements: Option type	16	f52b0cd8ef947025	066a7ef+changes	killed	2	own modules
+types: array elements: optional decoder	16	cc095447b1f054e2	066a7ef+changes	killed	1	own modules
+types: array parameter: Option type by default	16	f1b5719d2c7078b6	066a7ef+changes	killed	1	own modules
+types: array parameter: nullable elements by default	16	453b82b82920faca	066a7ef+changes	killed	3	own modules
+types: composite: field decoder not optional	16	9973907dabeec5cb	066a7ef+changes	killed	14	own modules
+types: composite: fields not Option	16	9973907dabeec5cb	066a7ef+changes	killed	2	own modules
+types: enum: String	16	a632237659a36438	066a7ef+changes	killed	11	own modules
+types: enum: a clashing constructor keeps its name	16	592f7737541eb11e	066a7ef+changes	killed	1	own modules
+types: enum: a label with no Gleam name accepted	16	c7dfaa5dc4485f18	066a7ef+changes	killed	3	own modules
+types: enum: labels in the order of their names	16	26384dab3806b1c8	066a7ef+changes	killed	5	own modules
+types: extension: matched by the type name only	16	fe6287ad1af219e5	066a7ef+changes	killed	1	own modules
+types: multirange: one range	16	a632237659a36438	066a7ef+changes	killed	5	own modules
+types: nullable elements: any parameter type	16	d717eae765caaec3	066a7ef+changes	killed	1	own modules
+types: nullable elements: hint ignored	16	a6275ee49e29eb72	066a7ef+changes	killed	5	own modules
+types: nullable elements: hint not applied	16	8d7a60914b8cdbcb	066a7ef+changes	killed	3	own modules
+types: numeric: not found in a composite type	16	4c2228073259f314	066a7ef+changes	killed	1	own modules
+types: numeric: not found in a range	16	4c2228073259f314	066a7ef+changes	killed	1	own modules
+types: range: a list of the subtype	16	a632237659a36438	066a7ef+changes	killed	8	own modules
+types: range: the decoder of a multirange	16	cc095447b1f054e2	066a7ef+changes	killed	2	own modules
 unique hint: refuse an ambiguous name	16	af61ed37de1cd278	ad8e317+changes	killed	3	own modules
 wire: cleartext needs TLS	16	ee92082da2607199	c937b32	killed	1	own modules
 wire: close after a broken response	16	2a02d9988b1f8f1d	c937b32	killed	1	own modules

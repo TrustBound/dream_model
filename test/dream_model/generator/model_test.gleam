@@ -466,6 +466,98 @@ fn render_tests(version: Int) {
       |> be_equal(Ok(True))
       |> or_fail_with("Expected numeric_as_text before the returning")
     }),
+    it("imports Option for a NOT NULL array of Option elements", fn() {
+      // Arrange
+      let unit =
+        make_unit(version, "app/models/price", [
+          #(
+            "tags.sql",
+            "-- returns: one\nselect tags from prices where id = $1",
+          ),
+        ])
+
+      // Act
+      let text = model.render(unit, "abc") |> result.unwrap("")
+
+      // Assert
+      import_lines(text)
+      |> filter(starts_with(_, "import gleam/option"))
+      |> should
+      |> be_equal(["import gleam/option.{type Option}"])
+      |> or_fail_with("Expected the import of Option")
+    }),
+    it("imports Option for an array parameter with nullable elements", fn() {
+      // Arrange
+      let unit =
+        make_unit(version, "app/models/price", [
+          #(
+            "set_tags.sql",
+            "-- returns: none\n-- params: tags, id\n-- nullable elements: tags\nupdate prices set tags = $1 where id = $2",
+          ),
+        ])
+
+      // Act
+      let text = model.render(unit, "abc") |> result.unwrap("")
+
+      // Assert
+      import_lines(text)
+      |> filter(starts_with(_, "import gleam/option"))
+      |> should
+      |> be_equal(["import gleam/option.{type Option}"])
+      |> or_fail_with("Expected the import of Option")
+    }),
+    it(
+      "sends an array parameter with nullable elements through client.nullable",
+      fn() {
+        // Arrange
+        let unit =
+          make_unit(version, "app/models/price", [
+            #(
+              "set_tags.sql",
+              "-- returns: none\n-- params: tags, id\n-- nullable elements: tags\nupdate prices set tags = $1 where id = $2",
+            ),
+          ])
+
+        // Act
+        let text = model.render(unit, "abc") |> result.unwrap("")
+
+        // Assert
+        string.contains(text, "|> parameter(array(nullable(text, _), tags))")
+        |> should
+        |> be_equal(True)
+        |> or_fail_with("Expected array(nullable(text, _), tags)")
+      },
+    ),
+    it("imports the generated types from database_types of the folder", fn() {
+      // Arrange
+      let unit =
+        make_unit(version, "app/models/sample", [
+          #(
+            "feeling.sql",
+            "-- returns: one\nselect feeling from samples where id = $1",
+          ),
+        ])
+
+      // Act
+      let text = model.render(unit, "abc") |> result.unwrap("")
+
+      // Assert
+      import_lines(text)
+      |> filter(starts_with(_, "import app/models/database_types"))
+      |> should
+      |> be_equal(["import app/models/database_types.{type Mood, mood_decoder}"])
+      |> or_fail_with("Expected the import of Mood")
+    }),
+    it("types_module gives database_types for a model folder in src", fn() {
+      // Act
+      let found = model.types_module("src/user")
+
+      // Assert
+      found
+      |> should
+      |> be_equal("database_types")
+      |> or_fail_with("Expected database_types")
+    }),
     it("imports no decoder for a module with no result columns", fn() {
       // Arrange
       let unit =

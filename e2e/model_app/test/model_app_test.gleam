@@ -4,24 +4,41 @@
 //// expected_output.txt.
 
 import app/controllers/user_controller.{create}
+import app/models/oddity
 import app/models/post.{authors, by_user, publish, titles, total}
-import app/models/sample.{amounts, echo_amount, get, insert, tags}
+import app/models/database_types.{
+  type Mood, Happy, InviteRoleOwner, Label1, Label100, Member,
+  MembershipRoleOwner, Sad, many_labels_from_string, many_labels_to_string,
+  membership_role_to_string, mood_from_string, mood_to_string,
+  odd_label_to_string,
+}
+import app/models/sample.{
+  amounts, echo_amount, echo_amounts, get, insert, set_typed, tags, typed,
+}
 import app/models/user.{count, created_at, delete, find, find_by_email, rename, search}
 import app/startup.{check_models}
 import dream/http/response.{type Response, Response}
 import dream_errors.{type Error, kind_name}
 import dream_postgres/client.{
-  type Connection, type QueryError, execute, from_url, query,
-  violated_constraint,
+  type Connection, type QueryError, And, Box, Circle, EmptyRange, Exclusive,
+  Inclusive, Interval, IpNetwork, Ipv4, Ipv6, Lexeme, Line, LineSegment, Path,
+  Point, Polygon, Range, Term, TimeWithOffset, Unbounded, WeightA, WeightB,
+  execute, from_url, ip_network_to_string, json_from_string, json_to_string,
+  mac_address_from_string, mac_address_to_string, query, violated_constraint,
 }
+import gleam/dict
+import gleam/dynamic/decode
 import gleam/int.{to_string}
 import gleam/io.{println}
 import gleam/list.{each, first}
 import gleam/option.{type Option, None, Some}
 import gleam/result.{map, map_error, unwrap}
 import gleam/string.{inspect, split, split_once}
-import gleam/time/calendar.{type Date, type TimeOfDay, Date, February, TimeOfDay, utc_offset}
+import gleam/time/calendar.{
+  type Date, type TimeOfDay, Date, February, March, TimeOfDay, utc_offset,
+}
 import gleam/time/timestamp.{compare, from_calendar, from_unix_seconds}
+import youid/uuid
 
 @external(erlang, "model_app_ffi", "get_env")
 fn get_env(name: String) -> Result(String, Nil)
@@ -42,6 +59,8 @@ pub fn main() -> Nil {
   )
   check_posts(db)
   check_samples(db)
+  check_typed(db)
+  check_oddities(db)
   show_error("user.delete of a user with posts", delete(db, 1))
   run(db, "alter table users add column age int")
   show(
@@ -191,7 +210,11 @@ fn check_numeric(db: Connection) -> Nil {
   )
   show(
     "sample.amounts of a text array",
-    amounts(db, [Some("1.50"), None, Some("-0.001")]),
+    amounts(db, ["1.50", "-0.001"]),
+  )
+  show(
+    "sample.echo_amounts of a numeric array",
+    echo_amounts(db, ["1.50", "123456789012345678901234567890.000001", "NaN"]),
   )
   run(db, "update samples set amount = 99999999999999999999.99 where id = 1")
   show(
@@ -238,18 +261,19 @@ fn check_samples(db: Connection) -> Nil {
       Some("abc"),
       Some("short"),
       Some("Mixed"),
-      Some("{\"a\": 1}"),
-      Some("{\"b\": [1, 2]}"),
-      Some("happy"),
+      json_from_string("{\"a\": 1}") |> option.from_result,
+      json_from_string("{\"b\": [1, 2]}") |> option.from_result,
+      Some(Happy),
       Some(True),
       Some(<<1, 2, 3>>),
-      Some(<<0:size(120), 1>>),
+      uuid.from_string("018f2c4e-7b3a-7c2d-9e4f-0123456789ab")
+        |> option.from_result,
       Some(happened_at),
       Some(happened_at),
       Some(Date(2024, February, 29)),
       Some(TimeOfDay(13, 14, 15, 0)),
       Some([Some("a"), None]),
-      Some([Some(1), Some(2)]),
+      Some([1, 2]),
       5,
     )
   show("sample.insert", inserted)
@@ -258,6 +282,16 @@ fn check_samples(db: Connection) -> Nil {
     "timestamp round trip",
     get(db, 1)
       |> map(fn(found) { found.happened_at == Some(happened_at) }),
+  )
+  show(
+    "json and uuid round trip",
+    get(db, 1)
+      |> map(fn(found) {
+        #(
+          option.map(found.binary_document, json_to_string),
+          option.map(found.identifier, uuid.to_string),
+        )
+      }),
   )
   show(
     "array with a NULL element round trip",
@@ -294,6 +328,298 @@ fn check_samples(db: Connection) -> Nil {
       None,
       None,
       1,
+    ),
+  )
+}
+
+/// Writes a value of each type of the typed columns into row 1 and reads
+/// them back.
+fn check_typed(db: Connection) -> Nil {
+  let happened_at =
+    from_calendar(Date(2024, February, 29), TimeOfDay(13, 14, 15, 0), utc_offset)
+  let assert Ok(mac) = mac_address_from_string("08:00:2b:01:02:03")
+  let assert Ok(mac8) = mac_address_from_string("08:00:2b:01:02:03:04:05")
+  show(
+    "sample.set_typed",
+    set_typed(
+      db,
+      1,
+      Some(Interval(months: 14, days: 3, microseconds: 4_000_005)),
+      Some(IpNetwork(Ipv4(203, 0, 113, 9), 32)),
+      Some(IpNetwork(Ipv6(8193, 3512, 0, 0, 0, 0, 0, 0), 32)),
+      Some(mac),
+      Some(mac8),
+      Some(Point(1.5, -2.0)),
+      Some(Line(1.0, -1.0, 0.5)),
+      Some(LineSegment(Point(0.0, 0.0), Point(1.0, 1.0))),
+      Some(Box(Point(2.0, 2.0), Point(0.0, 0.0))),
+      Some(Path(open: True, points: [Point(0.0, 0.0), Point(1.0, 2.0)])),
+      Some(Polygon([Point(0.0, 0.0), Point(1.0, 0.0), Point(0.0, 1.0)])),
+      Some(Circle(Point(0.0, 0.0), 2.5)),
+      Some([
+        Lexeme("fat", [#(1, WeightA)]),
+        Lexeme("rat", [#(2, WeightB), #(5, client.WeightD)]),
+      ]),
+      Some(And(Term("fat", [], False), Term("rat", [WeightA], True))),
+      Some(TimeWithOffset(TimeOfDay(13, 14, 15, 0), 3600)),
+      Some(<<5:3>>),
+      Some(<<1:1, 0:1, 1:1, 1:1>>),
+      Some(#(3, 7)),
+      Some(12_345),
+      Some(16_777_216),
+      Some(42),
+      Some("<a>b</a>"),
+      Some("$.a[*]"),
+      Some("x"),
+      Some("top.science.astronomy"),
+      Some("*.science.*"),
+      Some("astronomy & !biology"),
+      Some(Range(Inclusive(1), Exclusive(5))),
+      Some(Range(Unbounded, Inclusive(9_000_000_000))),
+      Some(Range(Inclusive("1.50"), Exclusive("2.250"))),
+      Some(
+        Range(
+          Inclusive(Date(2024, February, 1)),
+          Exclusive(Date(2024, March, 1)),
+        ),
+      ),
+      Some(Range(Inclusive(happened_at), Unbounded)),
+      Some(EmptyRange),
+      Some(Range(Exclusive(0.5), Inclusive(1.5))),
+      Some([Some(Happy), None, Some(Sad)]),
+      Some(InviteRoleOwner),
+      Some(Member),
+      Some([Range(Inclusive(1), Inclusive(3)), EmptyRange]),
+    ),
+  )
+  run(
+    db,
+    "update samples set home = row('Main St', 'Springfield', null)::address, place = row('cafe', row('Elm', null, '12345')::address, 'happy', '{a,NULL}', '(1,2)', 1.50)::place where id = 1",
+  )
+  show("sample.typed", typed(db, 1))
+  show(
+    "the server text of the typed columns",
+    text_of(
+      db,
+      "select concat_ws(' ', address, network, mac, mac8, search, question, during, big_during, amount_range, days, home, place, ranges) from samples where id = 1",
+    ),
+  )
+  show(
+    "inet, cidr and mac texts",
+    typed(db, 1)
+      |> map(fn(found) {
+        #(
+          option.map(found.address, ip_network_to_string),
+          option.map(found.network, ip_network_to_string),
+          option.map(found.mac8, mac_address_to_string),
+        )
+      }),
+  )
+  check_enums()
+  show_error(
+    "sample.set_typed of a cidr with host bits",
+    set_typed(
+      db,
+      1,
+      None,
+      None,
+      Some(IpNetwork(Ipv4(10, 0, 0, 1), 8)),
+      None,
+      None,
+      None,
+      None,
+      None,
+      None,
+      None,
+      None,
+      None,
+      None,
+      None,
+      None,
+      None,
+      None,
+      None,
+      None,
+      None,
+      None,
+      None,
+      None,
+      None,
+      None,
+      None,
+      None,
+      None,
+      None,
+      None,
+      None,
+      None,
+      None,
+      None,
+      None,
+      None,
+      None,
+      None,
+    ),
+  )
+  run(db, "alter type mood add value 'angry'")
+  run(db, "update samples set feeling = 'angry' where id = 1")
+  show_error("sample.get of a label that the type does not know", get(db, 1))
+  run(db, "update samples set feeling = 'sad', location = point('NaN', 1) where id = 1")
+  show_error("sample.typed of a point with NaN", typed(db, 1))
+  run(db, "update samples set location = null where id = 1")
+}
+
+/// The functions of a generated enum.
+fn check_enums() -> Nil {
+  show("mood_to_string", mood_to_string(Sad))
+  show("mood_from_string of a label", mood_from_string("happy"))
+  show("mood_from_string of another text", mood_from_string("Happy"))
+  show(
+    "membership_role_to_string of the prefixed constructor",
+    membership_role_to_string(MembershipRoleOwner),
+  )
+  let moods: List(Mood) = [Happy, Sad]
+  show("each mood", moods)
+}
+
+fn text_of(db: Connection, sql: String) -> Result(String, QueryError) {
+  sql
+  |> query
+  |> client.returning(decode.at([0], decode.string))
+  |> execute(db)
+  |> map(fn(returned) {
+    first(returned.rows) |> unwrap("")
+  })
+}
+
+/// Odd values of each new type on real data: odd labels, an enum with 100
+/// labels, domains, NULL fields, edges of each range of values, and a round
+/// trip of each edge value through a parameter.
+fn check_oddities(db: Connection) -> Nil {
+  let assert Ok(labels) = oddity.many_labels(db)
+  show("oddity.many_labels count", list.length(labels))
+  show("oddity.many_labels first and last", #(first(labels), list.last(labels)))
+  show(
+    "each of the 100 labels round trip",
+    list.all(labels, fn(label) {
+      many_labels_from_string(many_labels_to_string(label)) == Ok(label)
+    }),
+  )
+  show("many_labels_to_string of Label1 and Label100", #(
+    many_labels_to_string(Label1),
+    many_labels_to_string(Label100),
+  ))
+  let assert Ok(odd_labels) = oddity.odd_labels(db)
+  show("oddity.odd_labels", odd_labels)
+  show("the text of each odd label", list.map(odd_labels, odd_label_to_string))
+  show(
+    "each odd label through a parameter",
+    list.map(odd_labels, fn(label) { oddity.echo_odd(db, label) == Ok(label) }),
+  )
+  show("oddity.composites", oddity.composites(db))
+  show_error("oddity.infinite_days", oddity.infinite_days(db))
+  let assert Ok(edges) = oddity.edges(db)
+  show("oddity.edges", edges)
+  show(
+    "each edge through a parameter",
+    oddity.echo_edges(
+      db,
+      edges.nil_uuid,
+      edges.max_uuid,
+      edges.document,
+      edges.raw_document,
+      edges.everything,
+      edges.up_to_five,
+      edges.nothing,
+      edges.point_range,
+      edges.longest,
+      edges.mixed,
+      edges.all_v4,
+      edges.all_v6,
+      edges.last_v6,
+      edges.mapped,
+      edges.no_words,
+      edges.last_word,
+      edges.deep_query,
+      edges.no_bits,
+      edges.one_bit,
+      edges.long_bits,
+      edges.least_money,
+      edges.first_row,
+      edges.no_lsn,
+      edges.last_lsn,
+      edges.last_xid,
+      edges.far_point,
+      edges.empty_circle,
+      edges.one_point,
+      edges.open_path,
+      edges.offset_time,
+      edges.pairs,
+      edges.empty_pairs,
+      edges.no_spans,
+      edges.spans,
+      edges.amounts,
+      edges.odd,
+      edges.odds,
+      edges.name_text,
+      edges.tree,
+    )
+      == Ok(edges),
+  )
+  show(
+    "oddity.insert",
+    oddity.insert(
+      db,
+      Some(database_types.WithSpace),
+      Some([Some(database_types.Type), None]),
+      Some(Label100),
+      Some(Sad),
+      Interval(months: 0, days: 1, microseconds: -1),
+      Range(Inclusive(1), Exclusive(999)),
+      Some(IpNetwork(Ipv4(192, 168, 0, 0), 16)),
+      Some(dict.from_list([#("k", Some("v")), #("", Some(""))])),
+      Some([Range(Inclusive(1), Exclusive(3)), Range(Inclusive(7), Unbounded)]),
+      Some([Range(Exclusive("0.10"), Inclusive("0.20"))]),
+      Some([EmptyRange]),
+      Some([Range(Inclusive(-1.5), Exclusive(1.5))]),
+    ),
+  )
+  show("oddity.get", oddity.get(db, 1))
+  show("oddity.null_value_pairs", oddity.null_value_pairs(db))
+  show_error(
+    "oddity.insert of an hstore value that is NULL",
+    oddity.insert(
+      db,
+      None,
+      None,
+      None,
+      None,
+      Interval(months: 0, days: 0, microseconds: 0),
+      Range(Inclusive(1), Exclusive(2)),
+      None,
+      Some(dict.from_list([#("none", None)])),
+      None,
+      None,
+      None,
+      None,
+    ),
+  )
+  show_error(
+    "oddity.insert of a span that its domain refuses",
+    oddity.insert(
+      db,
+      None,
+      None,
+      None,
+      None,
+      Interval(months: 12, days: 0, microseconds: 0),
+      Range(Inclusive(1), Exclusive(2)),
+      None,
+      None,
+      None,
+      None,
+      None,
+      None,
     ),
   )
 }
