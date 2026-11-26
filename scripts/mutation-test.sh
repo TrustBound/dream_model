@@ -831,14 +831,14 @@ mutant "types: composite value: array elements not nullable" "16" "$gleam_type" 
   'encoder_text_in(gleam_type, False, "")' \
   "$gt_tests test/dream_model/generator/database_types_test.gleam"
 
-mutant "types: composite domain parameter accepted" "16" "$gleam_type" \
-  '"d", Ok("c") -> Ok(facts.display_name)' \
-  '"d", Ok("c") -> Error(Nil)' \
-  "test/dream_model/generator/query_test.gleam"
-
-mutant "types: composite domain in an array accepted" "16" "$gleam_type" \
-  '|> find_map(composite_domain(types, _))' \
-  '|> find_map(fn(_) { Error(Nil) })' \
+mutant "types: domain over a composite type refused" "16" "$gleam_type" \
+  '    "d", _ -> resolve(types, facts.base)' \
+  '    "d", _ ->
+      case get(types, facts.base) {
+        Ok(base) if base.kind == "c" ->
+          Error(Unsupported(facts.display_name, facts.extension))
+        _ -> resolve(types, facts.base)
+      }' \
   "test/dream_model/generator/query_test.gleam"
 
 mutant "types: range: no finite_range" "16" "$gleam_type" \

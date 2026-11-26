@@ -81,13 +81,12 @@ types: array elements: Option type	16	f52b0cd8ef947025	066a7ef+changes	killed	2	
 types: array elements: optional decoder	16	cc095447b1f054e2	066a7ef+changes	killed	1	own modules
 types: array parameter: Option type by default	16	f1b5719d2c7078b6	066a7ef+changes	killed	1	own modules
 types: array parameter: nullable elements by default	16	af822bce45052d43	46eae8f+changes	killed	3	own modules
-types: composite domain in an array accepted	16	915be73f5f214577	46eae8f+changes	killed	1	own modules
-types: composite domain parameter accepted	16	915be73f5f214577	46eae8f+changes	killed	2	own modules
 types: composite value: array elements not nullable	16	a9d7399c1143aa45	46eae8f+changes	killed	2	own modules
 types: composite value: fields in reverse order	16	1ed43a6e8bab6954	46eae8f+changes	killed	1	own modules
 types: composite value: own functions with the module	16	a9d7399c1143aa45	46eae8f+changes	killed	2	own modules
 types: composite: field decoder not optional	16	9973907dabeec5cb	066a7ef+changes	killed	14	own modules
 types: composite: fields not Option	16	9973907dabeec5cb	066a7ef+changes	killed	2	own modules
+types: domain over a composite type refused	16	b2c6ccb57139d22b	2328c68+changes	killed	1	own modules
 types: enum: String	16	a632237659a36438	066a7ef+changes	killed	11	own modules
 types: enum: a clashing constructor keeps its name	16	592f7737541eb11e	066a7ef+changes	killed	1	own modules
 types: enum: a label with no Gleam name accepted	16	c7dfaa5dc4485f18	066a7ef+changes	killed	3	own modules

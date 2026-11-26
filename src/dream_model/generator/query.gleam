@@ -796,7 +796,6 @@ fn resolve_arguments(
       |> map_error(fn(refusal) {
         problem(gleam_type.refusal_text(refusal, placeholder, True))
       })
-      |> try(refuse_composite_domain(types, parameter.type_oid, _, problem))
     })
     |> collect_all
   use #(names, types) <- try(case named, typed {
@@ -815,29 +814,6 @@ fn resolve_arguments(
       )
     })
   nullable_elements(context, arguments)
-}
-
-/// Refuses a parameter that is or holds a domain over a composite type,
-/// such as a column of the type `home_address` in
-/// `create domain home_address as address`. dream_postgres sends a
-/// composite value only with the type of the composite itself. A cast to
-/// the composite type in the SQL, such as `$1::address`, gives the
-/// parameter that type, and PostgreSQL makes the domain value from it.
-fn refuse_composite_domain(
-  types: Types,
-  oid: Int,
-  gleam_type: GleamType,
-  problem: fn(String) -> Problem,
-) -> Result(GleamType, Problem) {
-  case gleam_type.composite_domain(types, oid) {
-    Ok(domain) ->
-      Error(problem(
-        "has the type "
-        <> domain
-        <> ", or holds it, which is a domain over a composite type, and dream_postgres cannot send a value of such a domain; cast the parameter to the composite type in the SQL, for example $1::my_type",
-      ))
-    Error(Nil) -> Ok(gleam_type)
-  }
 }
 
 /// Marks the array parameters that a `-- nullable elements:` hint names.

@@ -54,8 +54,7 @@ import dream_model/nullability.{type AnalysisError, type Analyzer, execute}
 import gleam/dict.{type Dict, from_list, get, new}
 import gleam/int.{parse, to_string}
 import gleam/list.{
-  any, contains, drop, filter, filter_map, find, find_map, first, flat_map, sort,
-  unique,
+  any, contains, drop, filter, filter_map, find, first, flat_map, sort, unique,
 }
 import gleam/option.{type Option, Some, to_result}
 import gleam/result.{replace_error, try}
@@ -374,26 +373,6 @@ fn fingerprint_type(types: Types, oid: Int) -> List(String) {
         False -> inner
       }
     }
-  }
-}
-
-/// Returns the name of a domain over a composite type that the type is or
-/// holds, also in an array, a range or a field of a composite type.
-/// dream_postgres cannot send a value of such a domain: it sends a
-/// composite value only with the type of the composite itself.
-pub fn composite_domain(types: Types, oid: Int) -> Result(String, Nil) {
-  use facts <- try(get(types, oid))
-  let base_kind = get(types, facts.base) |> result.map(fn(base) { base.kind })
-  case facts.kind, base_kind {
-    "d", Ok("c") -> Ok(facts.display_name)
-    _, _ ->
-      [
-        facts.element,
-        facts.base,
-        facts.subtype,
-        ..list.map(facts.fields, fn(field) { field.1 })
-      ]
-      |> find_map(composite_domain(types, _))
   }
 }
 

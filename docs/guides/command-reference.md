@@ -210,7 +210,6 @@ Each problem of a SQL file is one line: `<file>:<line>: <message>`. After the pr
 | Message | Fix |
 | --- | --- |
 | `the parameter $<n> has the PostgreSQL type <type>, which dream_model does not support; cast it in the SQL from a supported type, for example $<n>::text::<type>` | Cast the parameter |
-| `the parameter $<n> has the type <domain>, or holds it, which is a domain over a composite type, and dream_postgres cannot send a value of such a domain; ...` | Cast the parameter to the composite type, for example `$<n>::address`. See [Types](types.md#composite-types) |
 | `hint 'nullable elements: <name>' names a parameter that is not an array: its Gleam type is <Type>; the hint is only for array parameters` | Name an array parameter. See [Hints](hints.md#nullable-elements) |
 | `hint 'nullable elements: <name>' names an unknown parameter; the parameters are <names>` | Name a parameter of the statement |
 | `hint 'nullable elements: <name>' names a parameter, and the statement has no parameters` | Remove the hint |

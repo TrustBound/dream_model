@@ -155,6 +155,31 @@ fn success_tests(version: Int) {
       )
       |> or_fail_with("Expected the composite parameters")
     }),
+    it(
+      "takes a domain over a composite type and an array of it as its composite",
+      fn() {
+        // Act
+        let found =
+          analyze(
+            version,
+            "home.sql",
+            "-- returns: one\n-- params: home, homes\nselect $1::home_address as home, $2::home_address[] as homes",
+          )
+
+        // Assert
+        found
+        |> result.map(fn(described) {
+          list.map(described.arguments, fn(argument) {
+            parameter_type_text(argument.gleam_type, False)
+          })
+        })
+        |> should
+        |> be_equal(
+          Ok(["database_types.Address", "List(database_types.Address)"]),
+        )
+        |> or_fail_with("Expected the composite type for the domain")
+      },
+    ),
     it("names the types of the fingerprint, also a type only in a cast", fn() {
       // Act
       let found =
@@ -377,30 +402,6 @@ fn refusal_tests(version: Int) {
           "pair.sql",
           2,
           "the column 'pair' is an anonymous record (the PostgreSQL type record): it has no field names and no fixed field types, so it has no Gleam type; select each field as its own column, or cast the row to a composite type, for example pair::my_type",
-        ),
-      ],
-    ),
-    #(
-      "refuses a parameter of a domain over a composite type",
-      "home.sql",
-      "-- returns: none\n-- params: home, id\nupdate oddities\nset home = $1 where id = $2",
-      [
-        problem(
-          "home.sql",
-          4,
-          "the parameter $1 has the type home_address, or holds it, which is a domain over a composite type, and dream_postgres cannot send a value of such a domain; cast the parameter to the composite type in the SQL, for example $1::my_type",
-        ),
-      ],
-    ),
-    #(
-      "refuses an array of a domain over a composite type as a parameter",
-      "homes.sql",
-      "-- returns: one\n-- params: homes\nselect $1::home_address[] as homes",
-      [
-        problem(
-          "homes.sql",
-          3,
-          "the parameter $1 has the type home_address, or holds it, which is a domain over a composite type, and dream_postgres cannot send a value of such a domain; cast the parameter to the composite type in the SQL, for example $1::my_type",
         ),
       ],
     ),

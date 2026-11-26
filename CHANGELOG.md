@@ -105,8 +105,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `Option`. The module has the value function of each composite type,
     which sends the fields in order with `client.composite`, also for a
     composite type in a composite type and an array of composite values.
-    A parameter of a domain over a composite type is refused, because
-    dream_postgres sends a composite value only with the composite type.
+    A parameter of a domain over a composite type, also in an array,
+    takes the record of the composite type: `dream_postgres_driver`
+    gives a domain the codec of its base type.
     An anonymous `record` is refused, with the reason.
   - The extension types `citext`, `hstore`, `ltree`, `lquery` and
     `ltxtquery` are matched by the name of the extension and the type, in

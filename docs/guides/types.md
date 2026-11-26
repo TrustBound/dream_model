@@ -259,11 +259,7 @@ The end-to-end app reads a composite type with NULL fields, a NULL composite val
 
 A composite parameter takes the record. The value function of the type, for example `place` above, sends each field in the order of the type, and NULL for a field that is `None`. A composite type in a composite type and an array of composite values also work as parameters.
 
-dream_postgres sends a composite value only with the type of the composite itself, so dream_model refuses a parameter of a domain over a composite type, also in an array:
-
-`the parameter $1 has the type home_address, or holds it, which is a domain over a composite type, and dream_postgres cannot send a value of such a domain; cast the parameter to the composite type in the SQL, for example $1::my_type`
-
-Cast the parameter to the composite type, for example `$13::address`. PostgreSQL then makes the domain value from the composite value.
+A parameter of a domain over a composite type, such as `home_address` over `address`, takes the record of the composite type, also in an array. The `oddity.insert` query of the end-to-end app sends `$13` to the column `home` of the type `home_address` with no cast.
 
 An anonymous `record`, as in `select row(1, 'a')`, has no field names and no fixed field types, so dream_model refuses it:
 
