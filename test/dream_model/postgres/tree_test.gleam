@@ -154,6 +154,61 @@ fn capture_tests(version: Int) {
       |> be_equal(Error(NoTreeNotice))
       |> or_fail_with("Expected NoTreeNotice")
     }),
+    capture_case(
+      "chooses a reading by the columns of a join",
+      version,
+      "select 1",
+      "select 1 as one from (select 1 as "
+        <> "\""
+        <> repeat("(", 37)
+        <> "a\""
+        <> ", 2 as b) s cross join (select 3 as c) t",
+      Ok("QUERY"),
+    ),
+    capture_case(
+      "chooses a reading by the columns of the functions of a range",
+      version,
+      "select 1",
+      "select 1 as one from rows from (generate_series(1, 2), generate_series(1, 2)) as f("
+        <> "\""
+        <> repeat("(", 37)
+        <> "a\""
+        <> ", b)",
+      Ok("QUERY"),
+    ),
+    capture_case(
+      "chooses a reading by the columns of a VALUES list",
+      version,
+      "select 1",
+      "select 1 as one from (values (1, 2)) as v("
+        <> "\""
+        <> repeat("(", 37)
+        <> "a\""
+        <> ", b)",
+      Ok("QUERY"),
+    ),
+    capture_case(
+      "chooses a reading by the columns of a CTE",
+      version,
+      "select 1",
+      "with c("
+        <> "\""
+        <> repeat("(", 37)
+        <> "a\""
+        <> ", b) as (select 1, 2) select 1 as one from c",
+      Ok("QUERY"),
+    ),
+    capture_case(
+      "chooses a reading by the catalog, with a table alias, a dropped column and a table with no column",
+      version,
+      "create temporary table zero_columns (); create temporary table two_columns (a int, x int, b int, c int); alter table two_columns drop column x",
+      "select 1 as one from zero_columns, two_columns as t("
+        <> "\""
+        <> repeat("(", 37)
+        <> "a\""
+        <> ", b)",
+      Ok("QUERY"),
+    ),
     fake_case(
       "returns UnreadableLines for a notice whose lines PostgreSQL cannot write",
       <<"({QUERY":utf8>>,
@@ -180,7 +235,7 @@ fn capture_tests(version: Int) {
         <> repeat("\\(", 37)
         <> "a\" \"b\")})",
       )),
-      Error(AmbiguousLineBreak("\"" <> repeat("\\(", 37) <> "a\"")),
+      Error(AmbiguousLineBreak("\"" <> repeat("\\(", 37) <> "a\"\"b\"")),
     ),
     it("returns UnreadableLines for a notice that is not node text", fn() {
       // Arrange

@@ -15,13 +15,13 @@ import dream_model/postgres/wire.{
   simple_query,
 }
 import gleam/bit_array.{byte_size, from_string, slice}
-import gleam/dict.{type Dict, values}
+import gleam/dict.{type Dict, insert, map_values, new as new_dict, values}
 import gleam/int.{to_string}
 import gleam/list.{
-  all, any, filter, filter_map, flat_map, key_find, last, length, map, reverse,
-  take_while, unique,
+  all, drop, filter, filter_map, first, flat_map, fold, key_find, last, length,
+  map, reverse, take, take_while, unique,
 }
-import gleam/option.{Some}
+import gleam/option.{type Option}
 import gleam/result.{is_ok, map_error, replace_error, try, unwrap}
 import gleam/string.{concat, join, to_graphemes}
 
@@ -195,28 +195,13 @@ fn read_tree(
         filter(parsed, fn(reading) {
           catalog_agrees(reading.1, columns) && entries_agree(reading.1)
         })
-        |> unique_trees([])
       case agreeing {
         [reading] -> Ok(reading.1)
         [reading, other, ..] ->
-          Error(AmbiguousLineBreak(differing_token(reading.0, other.0)))
+          Error(AmbiguousLineBreak(differing_token(other.0, reading.0)))
         [] -> Error(UnreadableLines)
       }
     }
-  }
-}
-
-fn unique_trees(
-  readings: List(#(String, Node)),
-  seen: List(#(String, Node)),
-) -> List(#(String, Node)) {
-  case readings {
-    [] -> reverse(seen)
-    [reading, ..rest] ->
-      case any(seen, fn(other) { other.1 == reading.1 }) {
-        True -> unique_trees(rest, seen)
-        False -> unique_trees(rest, [reading, ..seen])
-      }
   }
 }
 
@@ -230,7 +215,7 @@ type Relation {
 fn relation_columns(
   connection: Connection,
   readings: List(#(String, Node)),
-) -> Result(List(#(String, Relation)), TreeError) {
+) -> Result(Dict(String, Relation), TreeError) {
   let relids =
     flat_map(readings, fn(reading) {
       map(table_entries(reading.1), fn(entry) { entry.relid })
@@ -238,44 +223,53 @@ fn relation_columns(
     |> unique
     |> filter(fn(relid) { is_ok(int.parse(relid)) })
   case relids {
-    [] -> Ok([])
+    [] -> Ok(new_dict())
     _ -> {
       use rows <- try(
         simple_query(
           connection,
-          "select c.oid::text, c.relname, a.attnum::text, case when a.attisdropped then '' else a.attname::text end from pg_class c left join pg_attribute a on a.attrelid = c.oid and a.attnum > 0 where c.oid in ("
+          "select c.oid::text, c.relname, coalesce(a.attnum::text, ''), coalesce(case when a.attisdropped then '' else a.attname::text end, '') from pg_class c left join pg_attribute a on a.attrelid = c.oid and a.attnum > 0 where c.oid in ("
             <> join(relids, ", ")
             <> ") order by c.oid, a.attnum",
         )
         |> map_error(QueryFailed),
       )
-      Ok(group_columns(rows, []))
+      Ok(group_columns(rows))
     }
   }
 }
 
-fn group_columns(
-  rows: List(List(option.Option(String))),
-  relations: List(#(String, Relation)),
-) -> List(#(String, Relation)) {
-  case rows {
-    [] ->
-      map(relations, fn(entry) {
-        #(entry.0, Relation(..entry.1, columns: reverse({ entry.1 }.columns)))
-      })
-    [[Some(relid), Some(name), attnum, column], ..rest] -> {
-      let known = key_find(relations, relid) |> unwrap(Relation(name, []))
-      let columns = case attnum, column {
-        Some(_), Some(column) -> [column, ..known.columns]
-        _, _ -> known.columns
-      }
-      group_columns(rest, [
-        #(relid, Relation(name, columns)),
-        ..filter(relations, fn(entry) { entry.0 != relid })
-      ])
+/// One row of the catalog query for each column of each table, or one row
+/// with an empty column number for a table with no column.
+fn group_columns(rows: List(List(Option(String)))) -> Dict(String, Relation) {
+  fold(rows, new_dict(), fn(relations, row) {
+    let relid = cell(row, 0)
+    let known = dict.get(relations, relid) |> unwrap(Relation(cell(row, 1), []))
+    let columns = case cell(row, 2) {
+      "" -> known.columns
+      _ -> [cell(row, 3), ..known.columns]
     }
-    [_, ..rest] -> group_columns(rest, relations)
-  }
+    insert(relations, relid, Relation(..known, columns:))
+  })
+  |> map_values(fn(_relid, relation) {
+    Relation(..relation, columns: reverse(relation.columns))
+  })
+}
+
+/// The column names of a table entry: the names of its alias, then the
+/// names of the catalog for the columns after them. PostgreSQL keeps an
+/// empty name in both lists for a dropped column (`buildRelationAliases`).
+fn with_aliases(columns: List(String), alias: List(String)) -> List(String) {
+  list.append(alias, drop(columns, length(alias)))
+}
+
+/// The text of a cell of a row of the catalog query. Each cell of the
+/// query has a value.
+fn cell(row: List(Option(String)), index: Int) -> String {
+  drop(row, index)
+  |> first
+  |> result.map(option.unwrap(_, ""))
+  |> unwrap("")
 }
 
 /// A table entry (`RANGETBLENTRY` with `rtekind` 0) of a tree.
@@ -310,19 +304,16 @@ fn children(fields: Dict(String, Node)) -> List(TableEntry) {
 
 /// True when each table entry of the tree has the column names of the
 /// catalog, and, with no alias, the name of the table.
-fn catalog_agrees(tree: Node, relations: List(#(String, Relation))) -> Bool {
+fn catalog_agrees(tree: Node, relations: Dict(String, Relation)) -> Bool {
   all(table_entries(tree), fn(entry) {
-    case key_find(relations, entry.relid) {
-      Ok(relation) -> {
-        let columns = map(items(get_field(entry.eref, "colnames")), text)
-        let name = case entry.alias {
-          Empty -> text(get_field(entry.eref, "aliasname")) == relation.name
-          _ -> True
-        }
-        name && columns == relation.columns
-      }
-      Error(Nil) -> False
+    let relation = dict.get(relations, entry.relid) |> unwrap(Relation("", []))
+    let columns = map(items(get_field(entry.eref, "colnames")), text)
+    let alias = map(items(get_field(entry.alias, "colnames")), text)
+    let name = case entry.alias {
+      Empty -> text(get_field(entry.eref, "aliasname")) == relation.name
+      _ -> True
     }
+    name && columns == with_aliases(relation.columns, alias)
   })
 }
 
@@ -331,10 +322,11 @@ fn catalog_agrees(tree: Node, relations: List(#(String, Relation))) -> Bool {
 /// first in the names of its `eref` (`buildRelationAliases` and the other
 /// functions of parse_relation.c), and the `eref` has one name for each
 /// column of the entry: each result column of a subquery, each join alias
-/// variable, each column type of a VALUES list or a CTE, and each column of
-/// each function.
+/// variable, each column type (`coltypes`) of a table function, a VALUES
+/// list, a CTE or a tuplestore, and each column of each function.
 fn entries_agree(tree: Node) -> Bool {
-  all(range_entries(tree), fn(entry) {
+  ctes_agree(tree)
+  && all(records(tree, "RANGETBLENTRY"), fn(entry) {
     let names =
       map(items(get_field(get_field(entry, "eref"), "colnames")), text)
     let alias =
@@ -343,7 +335,7 @@ fn entries_agree(tree: Node) -> Bool {
       Ok(count) -> length(names) == count
       Error(Nil) -> True
     }
-    list.take(names, length(alias)) == alias && counted
+    take(names, length(alias)) == alias && counted
   })
 }
 
@@ -365,25 +357,36 @@ fn column_count(entry: Node) -> Result(Int, Nil) {
         |> map(fn(function) {
           int.parse(text(get_field(function, "funccolcount"))) |> unwrap(0)
         })
-        |> list.fold(0, fn(total, count) { total + count }),
+        |> fold(0, fn(total, count) { total + count }),
       )
-    "5" -> Ok(length(integers(get_field(entry, "coltypes"))))
-    "6" -> Ok(length(integers(get_field(entry, "ctecoltypes"))))
+    "4" | "5" | "6" | "7" -> Ok(length(integers(get_field(entry, "coltypes"))))
     _ -> Error(Nil)
   }
 }
 
-/// The range table entries of a tree, at every depth.
-fn range_entries(tree: Node) -> List(Node) {
+/// The nodes named `wanted` of a tree, at every depth.
+fn records(tree: Node, wanted: String) -> List(Node) {
   case tree {
-    Record(name: "RANGETBLENTRY", fields:) -> [
+    Record(name:, fields:) if name == wanted -> [
       tree,
-      ..flat_map(values(fields), range_entries)
+      ..flat_map(values(fields), records(_, wanted))
     ]
-    Record(fields:, ..) -> flat_map(values(fields), range_entries)
-    NodeList(nodes) -> flat_map(nodes, range_entries)
+    Record(fields:, ..) -> flat_map(values(fields), records(_, wanted))
+    NodeList(nodes) -> flat_map(nodes, records(_, wanted))
     IntegerList(..) | Token(..) | Empty -> []
   }
+}
+
+/// True when each CTE of the tree has one column name for each of its
+/// column types, with the names of its column list first
+/// (`analyzeCTETargetList`).
+fn ctes_agree(tree: Node) -> Bool {
+  all(records(tree, "COMMONTABLEEXPR"), fn(cte) {
+    let names = map(items(get_field(cte, "ctecolnames")), text)
+    let alias = map(items(get_field(cte, "aliascolnames")), text)
+    take(names, length(alias)) == alias
+    && length(names) == length(integers(get_field(cte, "ctecoltypes")))
+  })
 }
 
 /// The token of `reading` at the first byte where it differs from

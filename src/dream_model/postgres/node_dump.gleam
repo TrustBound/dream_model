@@ -109,21 +109,39 @@ fn last_space(line: BitArray, position: Int) -> Result(Int, Nil) {
 /// node writer can both write, such as `"a" "b"` and `"a""b"` in a list,
 /// double the readings for each such break.
 pub fn readings(output: BitArray) -> List(BitArray) {
-  read_lines(output, space, [], writer())
-  |> list.map(fn(pieces) { bit_array.concat(reverse(pieces)) })
-  |> unique
-  |> list.filter(fn(text) { format(text) == output })
+  read_with_steps(output).0
 }
 
-/// The pieces of each reading, in reverse order. `previous` is the last
-/// byte of the text before this line, and `writer` has checked the text
-/// before this line by the rules of PostgreSQL's node writer.
+/// The readings of `output`, and the number of steps of the reader: one
+/// step for each byte that it looks at to find the end of a line. The
+/// tests check the bound of the reader with it.
+pub fn read_with_steps(output: BitArray) -> #(List(BitArray), Int) {
+  let #(found, steps) = read_lines(output, space, [], writer())
+  let texts =
+    found
+    |> list.map(fn(pieces) { bit_array.concat(reverse(pieces)) })
+    |> unique
+    |> list.filter(fn(text) { format(text) == output })
+  #(texts, steps)
+}
+
+/// The readings and the steps of two ways to read on.
+fn both(
+  first: #(List(List(BitArray)), Int),
+  second: #(List(List(BitArray)), Int),
+) -> #(List(List(BitArray)), Int) {
+  #(append_lists(first.0, second.0), first.1 + second.1)
+}
+
+/// The pieces of each reading, in reverse order, and the steps. `previous`
+/// is the last byte of the text before this line, and `writer` has checked
+/// the text before this line by the rules of PostgreSQL's node writer.
 fn read_lines(
   rest: BitArray,
   previous: Int,
   pieces: List(BitArray),
   writer: Writer,
-) -> List(List(BitArray)) {
+) -> #(List(List(BitArray)), Int) {
   read_line(rest, 0, previous, pieces, writer)
 }
 
@@ -134,12 +152,16 @@ fn read_line(
   previous: Int,
   pieces: List(BitArray),
   writer: Writer,
-) -> List(List(BitArray)) {
+) -> #(List(List(BitArray)), Int) {
   case position > line_length || position >= byte_size(rest) {
-    True -> []
+    True -> #([], 1)
     False ->
       case byte_at(rest, position) == newline {
-        False -> read_line(rest, position + 1, previous, pieces, writer)
+        False -> {
+          let #(found, steps) =
+            read_line(rest, position + 1, previous, pieces, writer)
+          #(found, steps + 1)
+        }
         True -> {
           let before = case position {
             0 -> previous
@@ -147,12 +169,11 @@ fn read_line(
           }
           let as_text = case position < line_length && before == backslash {
             True -> read_line(rest, position + 1, previous, pieces, writer)
-            False -> []
+            False -> #([], 0)
           }
-          append_lists(
-            breaks(rest, position, previous, pieces, writer),
-            as_text,
-          )
+          let #(found, steps) =
+            both(breaks(rest, position, previous, pieces, writer), as_text)
+          #(found, steps + 1)
         }
       }
   }
@@ -165,7 +186,7 @@ fn breaks(
   previous: Int,
   pieces: List(BitArray),
   writer: Writer,
-) -> List(List(BitArray)) {
+) -> #(List(List(BitArray)), Int) {
   let line = part(rest, 0, position)
   let next = after(rest, position + 1)
   let last = case position {
@@ -173,17 +194,17 @@ fn breaks(
     _ -> byte_at(line, position - 1)
   }
   case position, byte_size(next) {
-    0, _ -> []
+    0, _ -> #([], 0)
     _, 0 ->
       case feed(writer, line) |> result.map(finished) {
-        Ok(True) -> [[line, ..pieces]]
-        _ -> []
+        Ok(True) -> #([[line, ..pieces]], 0)
+        _ -> #([], 0)
       }
     _, _ if position < line_length ->
       case no_space(next, 0, line_length - position) {
         True ->
           go_on(next, space, [<<space>>, line, ..pieces], writer, line, True)
-        False -> []
+        False -> #([], 0)
       }
     _, _ -> {
       let with_space =
@@ -194,7 +215,7 @@ fn breaks(
       case two_readings {
         False -> with_space
         True ->
-          append_lists(
+          both(
             with_space,
             go_on(next, last, [line, ..pieces], writer, line, False),
           )
@@ -212,14 +233,14 @@ fn go_on(
   writer: Writer,
   line: BitArray,
   dropped: Bool,
-) -> List(List(BitArray)) {
+) -> #(List(List(BitArray)), Int) {
   let bytes = case dropped {
     True -> <<line:bits, space>>
     False -> line
   }
   case feed(writer, bytes) {
     Ok(writer) -> read_lines(next, previous, pieces, writer)
-    Error(Nil) -> []
+    Error(Nil) -> #([], 0)
   }
 }
 

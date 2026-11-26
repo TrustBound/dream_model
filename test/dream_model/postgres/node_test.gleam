@@ -53,6 +53,11 @@ fn writer_tests() {
       Ok(True),
     ),
     writer_case(
+      "accepts an empty first piece",
+      [<<>>, <<"(a)":utf8>>],
+      Ok(True),
+    ),
+    writer_case(
       "accepts an empty piece",
       [<<"(a":utf8>>, <<>>, <<")":utf8>>],
       Ok(True),

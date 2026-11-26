@@ -40,7 +40,7 @@
 //// `readings`. The property test does this for 100,000 random texts.
 
 import dream_model/postgres/node.{tokens, valid_prefix}
-import dream_model/postgres/node_dump.{format, readings}
+import dream_model/postgres/node_dump.{format, read_with_steps, readings}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
@@ -57,7 +57,7 @@ pub fn tests() -> TestSuite {
     format_tests(),
     kind_tests(),
     reading_tests(),
-    time_tests(),
+    steps_tests(),
     property_tests(),
   ])
 }
@@ -467,14 +467,7 @@ fn reading_tests() {
   ])
 }
 
-// --- Time -----------------------------------------------------------------
-
-@external(erlang, "erlang", "monotonic_time")
-fn monotonic_time(unit: TimeUnit) -> Int
-
-type TimeUnit {
-  Millisecond
-}
+// --- Steps ----------------------------------------------------------------
 
 /// A text of 300 nodes, each with a word of 120 bytes, a name of newlines
 /// and tabs, a string of escapes, and 40 closing braces: each of them makes
@@ -493,51 +486,38 @@ fn long_text() -> String {
   "(" <> join(repeat(node, 300), " ") <> ")"
 }
 
-fn time_tests() {
-  group("time", [
-    it(
-      "reads 300 strings of UTF-8 characters and escapes in less than 10 seconds",
-      fn() {
-        // Arrange
-        let node = "{A :d \"" <> escaped(string.repeat("é(", 21)) <> "\"}"
-        let dump = from_string("(" <> join(repeat(node, 300), " ") <> ")")
-        let output = format(dump)
+/// A line has at most 79 bytes with its newline, so the reader looks at a
+/// byte at most once for each newline before it in its line that can end
+/// the line: at most 79 times when one reading goes on past each line.
+fn steps_case(name: String, text: String) {
+  it(name <> ": one reading, in at most 80 steps for each byte", fn() {
+    // Arrange
+    let dump = from_string(text)
+    let output = format(dump)
 
-        // Act
-        let started = monotonic_time(Millisecond)
-        let read = readings(output)
-        let milliseconds = monotonic_time(Millisecond) - started
+    // Act
+    let #(read, steps) = read_with_steps(output)
 
-        // Assert
-        #(read == [dump], milliseconds < 10_000)
-        |> should
-        |> be_equal(#(True, True))
-        |> or_fail_with("Expected one reading in less than 10 seconds")
-      },
+    // Assert
+    #(read == [dump], steps <= 80 * byte_size(output))
+    |> should
+    |> be_equal(#(True, True))
+    |> or_fail_with("Expected one reading in at most 80 steps for each byte")
+  })
+}
+
+fn steps_tests() {
+  let strings = "{A :d \"" <> escaped(string.repeat("é(", 21)) <> "\"}"
+  group("steps", [
+    steps_case("300 nodes of long tokens", long_text()),
+    steps_case(
+      "300 strings of UTF-8 characters and escapes",
+      "(" <> join(repeat(strings, 300), " ") <> ")",
     ),
-    it("reads a text of 300 nodes of long tokens in less than 10 seconds", fn() {
-      // Arrange
-      let dump = from_string(long_text())
-      let output = format(dump)
-
-      // Act
-      let started = monotonic_time(Millisecond)
-      let read = readings(output)
-      let milliseconds = monotonic_time(Millisecond) - started
-      println(
-        "node_dump time: "
-        <> to_string(byte_size(dump))
-        <> " bytes in "
-        <> to_string(milliseconds)
-        <> " ms",
-      )
-
-      // Assert
-      #(read == [dump], milliseconds < 10_000)
-      |> should
-      |> be_equal(#(True, True))
-      |> or_fail_with("Expected one reading in less than 10 seconds")
-    }),
+    steps_case(
+      "3000 fields of 78 bytes",
+      "{A" <> string.repeat(" :b " <> string.repeat("x", 74), 3000) <> "}",
+    ),
   ])
 }
 

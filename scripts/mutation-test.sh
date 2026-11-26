@@ -346,18 +346,28 @@ mutant "rejoin: a space next to a delimiter gives the same tokens" "16" "$node_d
   "$rejoin_tests"
 
 mutant "rejoin: a reading that the node writer cannot write is dropped" "16" "$node_dump" \
-  '    Error(Nil) -> []' \
+  '    Error(Nil) -> #([], 0)' \
   '    Error(Nil) -> read_lines(next, previous, pieces, node.writer())' \
   "$rejoin_tests"
 
 mutant "rejoin: the range table entries choose a reading" "16" "$tree" \
-  '    list.take(names, length(alias)) == alias && counted' \
+  '    take(names, length(alias)) == alias && counted' \
   '    True' \
   "$rejoin_tests"
 
 mutant "rejoin: the catalog column names choose a reading" "16" "$tree" \
-  '        name && columns == relation.columns' \
-  '        name || columns != relation.columns' \
+  '    name && columns == with_aliases(relation.columns, alias)' \
+  '    name || columns != with_aliases(relation.columns, alias)' \
+  "$rejoin_tests"
+
+mutant "rejoin: the columns of a CTE choose a reading" "16" "$tree" \
+  '    && length(names) == length(integers(get_field(cte, "ctecoltypes")))' \
+  '    && True' \
+  "$rejoin_tests"
+
+mutant "rejoin: the names of a table alias come first" "16" "$tree" \
+  '  list.append(alias, drop(columns, length(alias)))' \
+  '  columns' \
   "$rejoin_tests"
 
 mutant "rejoin: two agreeing readings are refused" "16" "$tree" \
