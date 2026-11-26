@@ -168,7 +168,7 @@ returning id, email, nickname"
 
 Each function returns `Result(row, dream_errors.Error(UserCause))`, with the shared error of the Dream ecosystem. The error is data: `NotFound`, `Conflict`, `Timeout`, `Unavailable` or `Failed`, each with a message for developers and, except `NotFound`, a cause. The cause of a hinted violation is `Violated(constraint, error)`, and each other cause is `Query(error)`. The controller picks the status and the text of each case. It matches each constructor of `UserConstraint`, so a new `-- unique:` hint does not compile until the controller handles it. It never sends the message, which can name tables, constraints and values:
 
-### Answer with the user or the error <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/controllers/user_controller.gleam#L14-L48"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### Answer with the user or the error <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/controllers/user_controller.gleam#L14-L49"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 /// Answers with the email of the user, or with the status and the text of
@@ -203,7 +203,8 @@ fn error_response(error: Error(UserCause)) -> Response {
     Conflict(cause: Query(..), ..) -> text_response(409, "Conflict")
     Unavailable(..) -> text_response(503, "Service unavailable")
     Timeout(..) -> text_response(504, "Timed out")
-    Invalid(..) | Failed(..) -> text_response(500, "Internal server error")
+    Invalid(..) -> text_response(422, "Invalid input")
+    Failed(..) -> text_response(500, "Internal server error")
   }
 }
 ```

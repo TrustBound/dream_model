@@ -28,7 +28,7 @@ dream_model is a tool for development time. Your app does not run it. The genera
 
 - ✅ One `.sql` file gives one typed function, with a record type for its rows
 - ✅ `Option` only where a value can be NULL: the generator reads the schema and the query tree of PostgreSQL to decide
-- ✅ Data errors, with the shared `dream_errors.Error` of the Dream ecosystem: no row gives `NotFound`, a violation of a hinted unique constraint gives `Conflict`, a timeout gives `Timeout`, a lost connection gives `Unavailable`, and every other failure gives `Failed`. Each error keeps the original database error in its cause. A hinted violation also names its constraint as a constructor of a generated type, so the compiler makes sure that the app handles each hinted constraint
+- ✅ Data errors, with the shared `dream_errors.Error` of the Dream ecosystem: no row gives `NotFound`, a violation of a hinted unique constraint gives `Conflict`, a timeout gives `Timeout`, a lost connection gives `Unavailable`, a foreign key, check or exclusion violation gives `Invalid`, and every other failure gives `Failed`. Each error keeps the original database error in its cause. A hinted violation also names its constraint as a constructor of a generated type, so the compiler makes sure that the app handles each hinted constraint
 - ✅ Hints in SQL comments: the row count, the type name, the unique constraints, the parameter names and NULL promises
 - ✅ `--check` for CI: it fails when a module differs from its `.sql` files
 - ✅ A schema fingerprint in each module, so the app stops at start-up when the schema changed after the generation
@@ -113,7 +113,7 @@ pub fn find(db: Connection, id: Int) -> Result(User, Error(UserCause)) {
 
 A controller gives the result to the client. It picks the status and the text of each error, for example a 404 for a missing user and a 409 for a taken email. The cause of a `Conflict` is `Violated`, with a constructor of the generated type `UserConstraint` for each hinted constraint. The `case` names each constructor, so a new hint does not compile until the controller handles it. The message of an error is for developers and logs, so the controller never sends it:
 
-### Answer with the user or the error <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/controllers/user_controller.gleam#L14-L48"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a> <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/docs/guides/getting-started.md#answer-with-the-user-or-the-error-"><img align="right" alt="Guide: Getting started" title="Guide: Getting started" src="https://img.shields.io/badge/%F0%9F%93%96_read-guide-blue.svg?style=flat-square"></a>
+### Answer with the user or the error <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/controllers/user_controller.gleam#L14-L49"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a> <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/docs/guides/getting-started.md#answer-with-the-user-or-the-error-"><img align="right" alt="Guide: Getting started" title="Guide: Getting started" src="https://img.shields.io/badge/%F0%9F%93%96_read-guide-blue.svg?style=flat-square"></a>
 
 ```gleam
 /// Answers with the email of the user, or with the status and the text of
@@ -148,7 +148,8 @@ fn error_response(error: Error(UserCause)) -> Response {
     Conflict(cause: Query(..), ..) -> text_response(409, "Conflict")
     Unavailable(..) -> text_response(503, "Service unavailable")
     Timeout(..) -> text_response(504, "Timed out")
-    Invalid(..) | Failed(..) -> text_response(500, "Internal server error")
+    Invalid(..) -> text_response(422, "Invalid input")
+    Failed(..) -> text_response(500, "Internal server error")
   }
 }
 ```

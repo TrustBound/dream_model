@@ -651,6 +651,11 @@ mutant "model error: no connection is Unavailable" "16" "$model" \
   'dream_errors.Failed(described, Query(query_error))' \
   "test/dream_model/generator/model_test.gleam"
 
+mutant "model error: a foreign key or check violation is Invalid" "16" "$model" \
+  'dream_errors.Invalid(described, Query(query_error))' \
+  'dream_errors.Failed(described, Query(query_error))' \
+  "test/dream_model/generator/model_test.gleam test/dream_model/e2e_test.gleam"
+
 mutant "model error: Failed keeps the cause" "16" "$model" \
   '-> dream_errors.Failed(described, Query(query_error))' \
   '-> dream_errors.Failed(described, Query(client.more_than_one_row(0)))' \

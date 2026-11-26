@@ -30,6 +30,7 @@ Each generated function returns `Result(row, dream_errors.Error(<Model>Cause))`,
 | A `not null elements` array holds a NULL element | `Failed` | `the SQL file <file> promised the elements of <column> are never NULL, and PostgreSQL returned NULL` |
 | A time or date column holds infinity | `Failed` | `<model>.<function>: the column <column> holds infinity, which the Gleam type Timestamp cannot hold` |
 | A `numeric` parameter is not a number | `Failed` | `<model>.<function>: ` and the PostgreSQL error |
+| A foreign key, check or exclusion violation | `Invalid` | `<model>.<function>: the query violated the foreign key constraint <constraint>` (or `check`, `exclusion`) |
 | Any other failure | `Failed` | `<model>.<function>: ` and the message of `client.to_error` |
 
 `<model>.<function>` is the last part of the module name and the name of the function, for example `user.find`. A message is for developers and logs. It can name tables, constraints and the values of a PostgreSQL error, so never send it to a client. A `Conflict` of a hinted constraint has the cause `Violated(constraint, error)`. Each other cause is `Query(error)`, with the original `QueryError` of the database call. For more than one row, the error is `client.more_than_one_row(count)`. `NotFound` has no cause.
@@ -61,8 +62,8 @@ A module whose files hint no constraint has no constraint type. Its cause type h
 
 ```gleam
 /// The cause of each error of the functions of this module: the error of
-/// the database. The model hints no unique constraint, so a violation of a
-/// constraint is `dream_errors.Failed` too.
+/// the database. The model hints no unique constraint, so a unique violation
+/// is `dream_errors.Failed` too.
 pub type PostCause {
   Query(error: QueryError)
 }
@@ -72,7 +73,7 @@ dream_model refuses a constraint name that gives no Gleam name, for example a na
 
 Each generated module maps a query error with the same helper. `client.to_error` tells a timeout and a lost connection apart from the other errors:
 
-### The error helper of a generated module <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L241-L267"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The error helper of a generated module <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L241-L268"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 fn query_error_to_error(
@@ -95,9 +96,10 @@ fn query_error_to_error(
       Timeout(described, Query(query_error))
     Error(Nil), Error(Nil), Error(Nil), Unavailable(..) ->
       Unavailable(described, Query(query_error))
+    Error(Nil), Error(Nil), Error(Nil), Invalid(..) ->
+      Invalid(described, Query(query_error))
     Error(Nil), Error(Nil), Error(Nil), NotFound(..)
     | Error(Nil), Error(Nil), Error(Nil), Conflict(..)
-    | Error(Nil), Error(Nil), Error(Nil), Invalid(..)
     | Error(Nil), Error(Nil), Error(Nil), Failed(..)
     -> Failed(described, Query(query_error))
   }
@@ -197,19 +199,19 @@ The generated module cannot tell if the text came from a client or from the app,
 
 ## Every other failure
 
-A timeout gives `Timeout`, and a pool with no free connection gives `Unavailable`. Every other error gives `Failed`: a foreign key violation, a check violation, a unique violation with no hint, a PostgreSQL error, and so on. The message is the name of the function and the message of `client.to_error`. Log the message and the `cause`, but do not send them to the client.
+A timeout gives `Timeout`, and a pool with no free connection gives `Unavailable`. A foreign key, check or exclusion violation gives `Invalid`, with the cause `Query(error)`: the input broke a rule of the schema. Every other error gives `Failed`: a unique violation with no hint, a PostgreSQL error, and so on. The message is the name of the function and the message of `client.to_error`. Log the message and the `cause`, but do not send them to the client.
 
 ### A delete that a foreign key stops <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/expected_output.txt#L83"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```text
-| user.delete of a user with posts: failed user.delete: the query violated the foreign key constraint posts_user_id_fkey (cause: ConstraintViolated of posts_user_id_fkey)
+| user.delete of a user with posts: invalid user.delete: the query violated the foreign key constraint posts_user_id_fkey (cause: ConstraintViolated of posts_user_id_fkey)
 ```
 
 ## Answer with the error
 
 The controller matches each case of the error and picks the status and the text. It matches the constructor of the constraint of a `Conflict`, with no `_` case, and it sends no message of an error:
 
-### Answer with the user or the error <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/controllers/user_controller.gleam#L14-L48"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### Answer with the user or the error <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/controllers/user_controller.gleam#L14-L49"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 /// Answers with the email of the user, or with the status and the text of
@@ -244,7 +246,8 @@ fn error_response(error: Error(UserCause)) -> Response {
     Conflict(cause: Query(..), ..) -> text_response(409, "Conflict")
     Unavailable(..) -> text_response(503, "Service unavailable")
     Timeout(..) -> text_response(504, "Timed out")
-    Invalid(..) | Failed(..) -> text_response(500, "Internal server error")
+    Invalid(..) -> text_response(422, "Invalid input")
+    Failed(..) -> text_response(500, "Internal server error")
   }
 }
 ```

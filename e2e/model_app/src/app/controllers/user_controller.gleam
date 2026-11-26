@@ -43,6 +43,7 @@ fn error_response(error: Error(UserCause)) -> Response {
     Conflict(cause: Query(..), ..) -> text_response(409, "Conflict")
     Unavailable(..) -> text_response(503, "Service unavailable")
     Timeout(..) -> text_response(504, "Timed out")
-    Invalid(..) | Failed(..) -> text_response(500, "Internal server error")
+    Invalid(..) -> text_response(422, "Invalid input")
+    Failed(..) -> text_response(500, "Internal server error")
   }
 }

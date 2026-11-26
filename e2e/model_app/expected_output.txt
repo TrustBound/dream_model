@@ -80,5 +80,5 @@
 | oddity.null_value_pairs: Ok(dict.from_list([#("a", None), #("b", Some("x"))]))
 | oddity.insert of an hstore value that is NULL: Ok 2
 | oddity.insert of a span that its domain refuses: failed oddity.insert: the database failed the query with check_violation (23514): value for domain short_span violates check constraint "short_span_check" (cause: PostgresqlError)
-| user.delete of a user with posts: failed user.delete: the query violated the foreign key constraint posts_user_id_fkey (cause: ConstraintViolated of posts_user_id_fkey)
+| user.delete of a user with posts: invalid user.delete: the query violated the foreign key constraint posts_user_id_fkey (cause: ConstraintViolated of posts_user_id_fkey)
 | startup.check_models after a new column: Error("The database schema changed after dream_model generated these modules. Regenerate them with dream_model:")

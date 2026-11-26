@@ -258,9 +258,10 @@ fn query_error_to_error(
       Timeout(described, Query(query_error))
     Error(Nil), Error(Nil), Error(Nil), Unavailable(..) ->
       Unavailable(described, Query(query_error))
+    Error(Nil), Error(Nil), Error(Nil), Invalid(..) ->
+      Invalid(described, Query(query_error))
     Error(Nil), Error(Nil), Error(Nil), NotFound(..)
     | Error(Nil), Error(Nil), Error(Nil), Conflict(..)
-    | Error(Nil), Error(Nil), Error(Nil), Invalid(..)
     | Error(Nil), Error(Nil), Error(Nil), Failed(..)
     -> Failed(described, Query(query_error))
   }

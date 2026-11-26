@@ -130,8 +130,8 @@ pub type Oddity {
 }
 
 /// The cause of each error of the functions of this module: the error of
-/// the database. The model hints no unique constraint, so a violation of a
-/// constraint is `dream_errors.Failed` too.
+/// the database. The model hints no unique constraint, so a unique violation
+/// is `dream_errors.Failed` too.
 pub type OddityCause {
   Query(error: QueryError)
 }
@@ -953,9 +953,10 @@ fn query_error_to_error(
       Timeout(described, Query(query_error))
     Error(Nil), Error(Nil), Unavailable(..) ->
       Unavailable(described, Query(query_error))
+    Error(Nil), Error(Nil), Invalid(..) ->
+      Invalid(described, Query(query_error))
     Error(Nil), Error(Nil), NotFound(..)
     | Error(Nil), Error(Nil), Conflict(..)
-    | Error(Nil), Error(Nil), Invalid(..)
     | Error(Nil), Error(Nil), Failed(..)
     -> Failed(described, Query(query_error))
   }

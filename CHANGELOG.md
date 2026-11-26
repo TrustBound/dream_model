@@ -14,7 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `dream_errors.Error(<Model>Cause)`, with the shared error of the Dream
   ecosystem. No row gives `NotFound`, a violation of a constraint of a
   `-- unique:` hint gives `Conflict`, a timeout gives `Timeout`, no free
-  connection gives `Unavailable`, and every other failure gives `Failed`.
+  connection gives `Unavailable`, a foreign key, check or exclusion
+  violation gives `Invalid`, and every other failure gives `Failed`.
   Each module has a cause type, for example `UserCause`. A `Conflict` of a
   hinted constraint has the cause `Violated(constraint, error)`, and each
   other cause is `Query(error)`, with the original error of the database

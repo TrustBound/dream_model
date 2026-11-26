@@ -757,8 +757,8 @@ fn render_cause_types(
   case constraints {
     [] -> [
       "/// The cause of each error of the functions of this module: the error of
-/// the database. The model hints no unique constraint, so a violation of a
-/// constraint is `dream_errors.Failed` too.
+/// the database. The model hints no unique constraint, so a unique violation
+/// is `dream_errors.Failed` too.
 pub type " <> cause <> " {
 " <> query_variant <> "
 }",
@@ -1330,9 +1330,10 @@ const query_error_helper =
       dream_errors.Timeout(described, Query(query_error))
     Error(Nil), Error(Nil), dream_errors.Unavailable(..) ->
       dream_errors.Unavailable(described, Query(query_error))
+    Error(Nil), Error(Nil), dream_errors.Invalid(..) ->
+      dream_errors.Invalid(described, Query(query_error))
     Error(Nil), Error(Nil), dream_errors.NotFound(..)
     | Error(Nil), Error(Nil), dream_errors.Conflict(..)
-    | Error(Nil), Error(Nil), dream_errors.Invalid(..)
     | Error(Nil), Error(Nil), dream_errors.Failed(..)
     -> dream_errors.Failed(described, Query(query_error))
   }
@@ -1363,9 +1364,10 @@ const constrained_query_error_helper =
       dream_errors.Timeout(described, Query(query_error))
     Error(Nil), Error(Nil), Error(Nil), dream_errors.Unavailable(..) ->
       dream_errors.Unavailable(described, Query(query_error))
+    Error(Nil), Error(Nil), Error(Nil), dream_errors.Invalid(..) ->
+      dream_errors.Invalid(described, Query(query_error))
     Error(Nil), Error(Nil), Error(Nil), dream_errors.NotFound(..)
     | Error(Nil), Error(Nil), Error(Nil), dream_errors.Conflict(..)
-    | Error(Nil), Error(Nil), Error(Nil), dream_errors.Invalid(..)
     | Error(Nil), Error(Nil), Error(Nil), dream_errors.Failed(..)
     -> dream_errors.Failed(described, Query(query_error))
   }
