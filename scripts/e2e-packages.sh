@@ -15,7 +15,7 @@
 #    only the packages that packages.toml does not list with the version
 #    of the manifest, so with a restored cache it makes no Hex request.
 #
-# Until dream_postgres 2.1.0 and Dream 3.0.0 are on Hex, use
+# Until dream_postgres 3.0.0 and Dream 3.0.0 are on Hex, use
 # scripts/stand-ins.sh on a local machine instead (see CONTRIBUTING.md).
 #
 # Usage: sh scripts/e2e-packages.sh

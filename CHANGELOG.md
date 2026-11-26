@@ -19,6 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   hinted constraint has the cause `Violated(constraint, error)`, and each
   other cause is `Query(error)`, with the original error of the database
   call. Each message is for developers and logs.
+- Needs `dream_postgres` 3.0.0, whose `ConstraintViolated` has the
+  SQLSTATE code. A message names the kind of the constraint, for example
+  `user.create: the query violated the unique constraint users_email_key`
+  or `user.delete: the query violated the foreign key constraint
+  posts_user_id_fkey`.
 - Each constraint that a `-- unique:` hint of a model names is a
   constructor of the constraint type of the module, in PascalCase:
   `users_email_key` gives `UsersEmailKey` of `UserConstraint`. The type
@@ -77,7 +82,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   these types gives a `Failed` that names the column too
   (`client.finite_range`).
 - Full PostgreSQL type support. Each type has a Gleam type, a decoder
-  and a value function of `dream_postgres/client` 2.1.0:
+  and a value function of `dream_postgres/client` 3.0.0:
   - `uuid` is `client.Uuid`, `json` and `jsonb` are `client.Json`,
     `interval` is `client.Interval` (`infinity` fails with the column
     name), `inet` and `cidr` are `client.IpNetwork`, `macaddr` and

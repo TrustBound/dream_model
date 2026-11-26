@@ -7,7 +7,7 @@
 //// equal e2e/model_app/expected_output.txt.
 ////
 //// The copy needs the packages of the app in build/e2e/model_app/build:
-//// `sh scripts/stand-ins.sh` puts them there until dream_postgres 2.1.0
+//// `sh scripts/stand-ins.sh` puts them there until dream_postgres 3.0.0
 //// and Dream 3.0.0 are on Hex. Each version has its own copy, so the
 //// versions can run at the same time. A copy gets the build folder of
 //// build/e2e/model_app once, and again when its packages.toml is not the

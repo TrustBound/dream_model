@@ -22,7 +22,7 @@ Each generated function returns `Result(row, dream_errors.Error(<Model>Cause))`,
 | When | Error | Message |
 | --- | --- | --- |
 | `returns: one` gets no row | `NotFound` | `<model>.<function> found no row` |
-| A `unique` hint names the violated constraint | `Conflict` | `<model>.<function>: the query violated the constraint <constraint>` |
+| A `unique` hint names the violated constraint | `Conflict` | `<model>.<function>: the query violated the unique constraint <constraint>` |
 | The database does not answer in time | `Timeout` | `<model>.<function>: the database did not answer the query in time` |
 | No database connection is available | `Unavailable` | `<model>.<function>: no database connection was available` |
 | `returns: one` or `maybe` gets more than one row | `Failed` | `<model>.<function> returned more than one row` |
@@ -140,7 +140,7 @@ A `unique` hint maps a violation of one of its constraints to `Conflict`, with t
 ### A taken email <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/expected_output.txt#L3"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```text
-| user.create of a taken email: conflict user.create: the query violated the constraint users_email_key (cause: Violated UsersEmailKey, ConstraintViolated of users_email_key)
+| user.create of a taken email: conflict user.create: the query violated the unique constraint users_email_key (cause: Violated UsersEmailKey, ConstraintViolated of users_email_key)
 ```
 
 ## More than one row
@@ -202,7 +202,7 @@ A timeout gives `Timeout`, and a pool with no free connection gives `Unavailable
 ### A delete that a foreign key stops <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/expected_output.txt#L83"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```text
-| user.delete of a user with posts: failed user.delete: the query violated the constraint posts_user_id_fkey (cause: ConstraintViolated of posts_user_id_fkey)
+| user.delete of a user with posts: failed user.delete: the query violated the foreign key constraint posts_user_id_fkey (cause: ConstraintViolated of posts_user_id_fkey)
 ```
 
 ## Answer with the error

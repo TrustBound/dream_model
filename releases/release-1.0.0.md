@@ -115,7 +115,7 @@ dream_model = ">= 1.0.0 and < 2.0.0"
 
 ### Migration Guide
 
-No migration is necessary. The app needs `dream` 3.0.0 or newer, and `dream_postgres` 2.1.0 or newer and `dream_errors` 1.0.0 or newer as dependencies, because the generated modules import both.
+No migration is necessary. The app needs `dream` 3.0.0 or newer, and `dream_postgres` 3.0.0 or newer and `dream_errors` 1.0.0 or newer as dependencies, because the generated modules import both.
 
 ## Documentation
 

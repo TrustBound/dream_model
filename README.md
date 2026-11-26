@@ -42,7 +42,7 @@ dream_model is a dev dependency. The generated modules import `dream_postgres` a
 
 ```toml
 dream_errors = ">= 1.0.0 and < 2.0.0"
-dream_postgres = ">= 2.1.0 and < 3.0.0"
+dream_postgres = ">= 3.0.0 and < 4.0.0"
 ```
 
 `gleam add dream_postgres dream_errors` writes these lines.
@@ -167,7 +167,7 @@ fn error_response(error: Error(UserCause)) -> Response {
 
 - PostgreSQL 16, 17, 18 or 19. dream_model refuses PostgreSQL 15 and older.
 - Gleam 1.19.2 or newer.
-- `dream` 3.0.0 or newer, `dream_postgres` 2.1.0 or newer and `dream_errors` 1.0.0 or newer in the app.
+- `dream` 3.0.0 or newer, `dream_postgres` 3.0.0 or newer and `dream_errors` 1.0.0 or newer in the app.
 
 ## About Dream
 

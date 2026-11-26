@@ -2,8 +2,8 @@
 # Puts local copies of the packages that are not on Hex yet into the build
 # folders, so that the build and the tests run with no Hex request.
 #
-# dream_model needs dream_postgres 2.1.0, which needs dream_postgres_client
-# 1.2.0, dream_postgres_driver 1.2.0 (the exact text of numeric and the
+# dream_model needs dream_postgres 3.0.0, which needs dream_postgres_client
+# 2.0.0, dream_postgres_driver 1.2.0 (the exact text of numeric and the
 # codecs of the new types), dream_errors 1.0.0 and youid (with
 # gleam_crypto). The generated modules of the end-to-end app import
 # dream_errors too. The
@@ -19,9 +19,9 @@
 # real checksums into the manifests.
 #
 # The sources (each one can be changed with an environment variable):
-#   DREAM_POSTGRES_SOURCE  a dream_postgres checkout at version 2.1.0,
+#   DREAM_POSTGRES_SOURCE  a dream_postgres checkout at version 3.0.0,
 #                          after `gleam build` there (its build/packages
-#                          gives dream_postgres_client 1.2.0,
+#                          gives dream_postgres_client 2.0.0,
 #                          dream_postgres_driver 1.2.0, dream_errors 1.0.0
 #                          and the other
 #                          packages of dream_postgres)

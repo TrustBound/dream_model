@@ -1,6 +1,6 @@
 | startup.check_models: Ok(Nil)
 | user.create: Ok(User(1, "ann@example.com", Some("Ann")))
-| user.create of a taken email: conflict user.create: the query violated the constraint users_email_key (cause: Violated UsersEmailKey, ConstraintViolated of users_email_key)
+| user.create of a taken email: conflict user.create: the query violated the unique constraint users_email_key (cause: Violated UsersEmailKey, ConstraintViolated of users_email_key)
 | user.create without a nickname: Ok(User(3, "bob@example.com", None))
 | user.find: Ok(User(1, "ann@example.com", Some("Ann")))
 | user.find of a missing user: not_found user.find found no row
@@ -50,7 +50,7 @@
 | sample.tags with a NULL element: failed the SQL file src/app/models/sample/tags.sql promised the elements of tags are never NULL, and PostgreSQL returned NULL (cause: UnexpectedResultType)
 | sample.tags with no NULL element: Ok(Some(["a", "b"]))
 | sample.tags of a NULL array: Ok(None)
-| sample.insert of a taken label: conflict sample.insert: the query violated the constraint samples_label_index (cause: Violated SamplesLabelIndex, ConstraintViolated of samples_label_index)
+| sample.insert of a taken label: conflict sample.insert: the query violated the unique constraint samples_label_index (cause: Violated SamplesLabelIndex, ConstraintViolated of samples_label_index)
 | sample.set_typed: Ok(Nil)
 | sample.typed: Ok(TypedSample(1, Some(Interval(14, 3, 4000005)), Some(IpNetwork(Ipv4(203, 0, 113, 9), 32)), Some(IpNetwork(Ipv6(8193, 3512, 0, 0, 0, 0, 0, 0), 32)), Some(MacAddress6(8, 0, 43, 1, 2, 3)), Some(MacAddress8(8, 0, 43, 1, 2, 3, 4, 5)), Some(Point(1.5, -2.0)), Some(Line(1.0, -1.0, 0.5)), Some(LineSegment(Point(0.0, 0.0), Point(1.0, 1.0))), Some(Box(Point(2.0, 2.0), Point(0.0, 0.0))), Some(Path(True, [Point(0.0, 0.0), Point(1.0, 2.0)])), Some(Polygon([Point(0.0, 0.0), Point(1.0, 0.0), Point(0.0, 1.0)])), Some(Circle(Point(0.0, 0.0), 2.5)), Some([Lexeme("fat", [#(1, WeightA)]), Lexeme("rat", [#(2, WeightB), #(5, WeightD)])]), Some(And(Term("fat", [], False), Term("rat", [WeightA], True))), Some(TimeWithOffset(TimeOfDay(13, 14, 15, 0), 3600)), Some(<<5:size(3)>>), Some(<<11:size(4)>>), Some(#(3, 7)), Some(12345), Some(16777216), Some(42), Some("<a>b</a>"), Some("$.\"a\"[*]"), Some("x"), Some("top.science.astronomy"), Some("*.science.*"), Some("astronomy & !biology"), Some(Range(Inclusive(1), Exclusive(5))), Some(Range(Unbounded, Exclusive(9000000001))), Some(Range(Inclusive("1.50"), Exclusive("2.250"))), Some(Range(Inclusive(Date(2024, February, 1)), Exclusive(Date(2024, March, 1)))), Some(Range(Inclusive(Timestamp(1709212455, 0)), Unbounded)), Some(EmptyRange), Some(Range(Exclusive(0.5), Inclusive(1.5))), Some(Address(Some("Main St"), Some("Springfield"), None)), Some(Place(Some("cafe"), Some(Address(Some("Elm"), None, Some("12345"))), Some(Happy), Some([Some("a"), None]), Some(Point(1.0, 2.0)), Some("1.50"))), Some([Some(Happy), None, Some(Sad)]), Some(InviteRoleOwner), Some(Member), Some([Some(Range(Inclusive(1), Exclusive(4))), Some(EmptyRange)])))
 | the server text of the typed columns: Ok("203.0.113.9 2001:db8::/32 08:00:2b:01:02:03 08:00:2b:01:02:03:04:05 'fat':1A 'rat':2B,5 'fat' & 'rat':*A [1,5) (,9000000001) [1.50,2.250) [2024-02-01,2024-03-01) (\"Main St\",Springfield,) (cafe,\"(Elm,,12345)\",happy,\"{a,NULL}\",\"(1,2)\",1.50) {\"[1,4)\",empty}")
@@ -80,5 +80,5 @@
 | oddity.null_value_pairs: Ok(dict.from_list([#("a", None), #("b", Some("x"))]))
 | oddity.insert of an hstore value that is NULL: Ok 2
 | oddity.insert of a span that its domain refuses: failed oddity.insert: the database failed the query with check_violation (23514): value for domain short_span violates check constraint "short_span_check" (cause: PostgresqlError)
-| user.delete of a user with posts: failed user.delete: the query violated the constraint posts_user_id_fkey (cause: ConstraintViolated of posts_user_id_fkey)
+| user.delete of a user with posts: failed user.delete: the query violated the foreign key constraint posts_user_id_fkey (cause: ConstraintViolated of posts_user_id_fkey)
 | startup.check_models after a new column: Error("The database schema changed after dream_model generated these modules. Regenerate them with dream_model:")

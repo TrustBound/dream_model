@@ -45,7 +45,7 @@ dream_model = ">= 1.0.0 and < 2.0.0"
 
 ```toml
 dream_errors = ">= 1.0.0 and < 2.0.0"
-dream_postgres = ">= 2.1.0 and < 3.0.0"
+dream_postgres = ">= 3.0.0 and < 4.0.0"
 ```
 
 `gleam add dream_postgres dream_errors` writes these lines.
