@@ -13,15 +13,18 @@ grouping sets empty a column	17	cd299049a5a6f9b2	a48fefc	killed	10	own modules
 grouping-expression hazard	16	84f448ad8e1fb7a1	a48fefc	killed	16	own modules
 hints: only the comment block at the top	16	23df97be82047ea2	a48fefc	killed	2	own modules
 inheritance child tables	18	6ac5a8518cfc8e32	a48fefc	killed	4	own modules
-model error hints: refuse the old not found hint	16	e4df22fad095b903	26b3add+changes	killed	1	own modules
-model error hints: refuse the old unique hint	16	e4df22fad095b903	26b3add+changes	killed	2	own modules
-model error: Conflict keeps the cause	16	4287212758fe14d8	26b3add+changes	killed	1	own modules
-model error: Failed keeps the cause	16	4287212758fe14d8	26b3add+changes	killed	1	own modules
-model error: a hinted unique violation is Conflict	16	4287212758fe14d8	26b3add+changes	killed	1	own modules
-model error: a timeout is Timeout	16	4287212758fe14d8	26b3add+changes	killed	1	own modules
-model error: no connection is Unavailable	16	4287212758fe14d8	26b3add+changes	killed	1	own modules
-model error: no row is NotFound	16	3ed8bf13a660b4fa	26b3add+changes	killed	1	own modules
-model error: unique hints reach the helper	16	5508b147ffee8287	26b3add+changes	killed	3	own modules
+model error hints: refuse the old not found hint	16	1184569a5a722e8c	4950de1+changes	killed	1	own modules
+model error hints: refuse the old unique hint	16	1184569a5a722e8c	4950de1+changes	killed	2	own modules
+model error: Conflict keeps the cause	16	91ec0e4ee68818e0	4950de1+changes	killed	1	own modules
+model error: Failed keeps the cause	16	d4f74b759affa2e8	4950de1+changes	killed	1	own modules
+model error: a hinted unique violation is Conflict	16	91ec0e4ee68818e0	4950de1+changes	killed	1	own modules
+model error: a hinted violation carries its variant	16	91ec0e4ee68818e0	4950de1+changes	killed	1	own modules
+model error: a timeout is Timeout	16	d4f74b759affa2e8	4950de1+changes	killed	1	own modules
+model error: every hinted constraint is a variant	16	1308378bd8176519	4950de1+changes	killed	2	own modules
+model error: no connection is Unavailable	16	d4f74b759affa2e8	4950de1+changes	killed	1	own modules
+model error: no row is NotFound	16	33de08fde746f099	4950de1+changes	killed	1	own modules
+model error: the violated constraint gives its own variant	16	5ba47fbc7daad9ca	4950de1+changes	killed	1	own modules
+model error: unique hints reach the helper	16	bf5d5a00bccdcaf5	4950de1+changes	killed	4	own modules
 names: one decoder for two types	16	106b4fb2c568c02e	26b3add+changes	killed	1	own modules
 names: parameter of a decoder	16	9699c743de856863	ad8e317+changes	killed	1	own modules
 names: parameter of a helper	16	9699c743de856863	ad8e317+changes	killed	1	own modules

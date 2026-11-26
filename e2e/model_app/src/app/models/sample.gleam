@@ -6,7 +6,7 @@ import app/models/database_types.{
   membership_role_decoder, mood, mood_decoder, place_decoder,
 }
 import dream_errors.{
-  type Error, Conflict, Failed, NotFound, Timeout, Unavailable,
+  type Error, Conflict, Failed, Invalid, NotFound, Timeout, Unavailable,
 }
 import dream_postgres/client.{
   type Box, type Circle, type Connection, type Date, type Interval,
@@ -122,11 +122,24 @@ pub type TypedSample {
   )
 }
 
+/// The unique constraints that the `-- unique:` hints of this model name.
+pub type SampleConstraint {
+  SamplesLabelIndex
+}
+
+/// The cause of each error of the functions of this module. A violation
+/// of a hinted constraint gives `dream_errors.Conflict` with `Violated`, and
+/// each other error of the database has the cause `Query`.
+pub type SampleCause {
+  Violated(constraint: SampleConstraint, error: QueryError)
+  Query(error: QueryError)
+}
+
 /// Generated from amounts.sql.
 pub fn amounts(
   db: Connection,
   amounts: List(String),
-) -> Result(Option(List(Option(String))), Error(QueryError)) {
+) -> Result(Option(List(Option(String))), Error(SampleCause)) {
   "select $1::text[]::numeric[] as amounts"
   |> query
   |> parameter(array(text, amounts))
@@ -140,7 +153,7 @@ pub fn amounts(
 pub fn echo_amount(
   db: Connection,
   amount: String,
-) -> Result(String, Error(QueryError)) {
+) -> Result(String, Error(SampleCause)) {
   "select $1::numeric as exact"
   |> query
   |> parameter(numeric_text(amount))
@@ -161,7 +174,7 @@ pub fn echo_amount(
 pub fn echo_amounts(
   db: Connection,
   amounts: List(String),
-) -> Result(Option(List(Option(String))), Error(QueryError)) {
+) -> Result(Option(List(Option(String))), Error(SampleCause)) {
   "select $1::numeric[] as amounts"
   |> query
   |> parameter(array(numeric_text, amounts))
@@ -172,7 +185,7 @@ pub fn echo_amounts(
 }
 
 /// Generated from get.sql.
-pub fn get(db: Connection, id: Int) -> Result(Sample, Error(QueryError)) {
+pub fn get(db: Connection, id: Int) -> Result(Sample, Error(SampleCause)) {
   "select
   id, small, big, object, real_number, double_number, amount, label, code,
   short_name, nickname, document, binary_document, feeling, flag, data,
@@ -212,7 +225,7 @@ pub fn insert(
   tags: Option(List(Option(String))),
   scores: Option(List(Int)),
   rating: Int,
-) -> Result(Int, Error(QueryError)) {
+) -> Result(Int, Error(SampleCause)) {
   "insert into samples (
   small, big, object, real_number, double_number, amount, label, code,
   short_name, nickname, document, binary_document, feeling, flag, data,
@@ -248,7 +261,7 @@ returning id"
   |> parameter(client.int(rating))
   |> returning(at([0], decode.int))
   |> execute(db)
-  |> one_row("sample.insert", ["samples_label_index"])
+  |> one_row("sample.insert", [#("samples_label_index", SamplesLabelIndex)])
 }
 
 /// Generated from set_typed.sql.
@@ -293,7 +306,7 @@ pub fn set_typed(
   invite: Option(InviteRole),
   membership: Option(MembershipRole),
   ranges: Option(List(Range(Int))),
-) -> Result(Nil, Error(QueryError)) {
+) -> Result(Nil, Error(SampleCause)) {
   "update samples set
   span = $2, address = $3, network = $4, mac = $5, mac8 = $6, location = $7,
   boundary = $8, segment = $9, area = $10, route = $11, shape = $12,
@@ -352,7 +365,7 @@ where id = $1"
 pub fn tags(
   db: Connection,
   id: Int,
-) -> Result(Option(List(String)), Error(QueryError)) {
+) -> Result(Option(List(String)), Error(SampleCause)) {
   "select tags from samples where id = $1"
   |> query
   |> parameter(client.int(id))
@@ -372,7 +385,7 @@ pub fn tags(
 pub fn typed(
   db: Connection,
   id: Int,
-) -> Result(TypedSample, Error(QueryError)) {
+) -> Result(TypedSample, Error(SampleCause)) {
   "select
   id, span, address, network, mac, mac8, location, boundary, segment, area,
   route, shape, ring, search, question, clock_zone, bits, flags, row_place,
@@ -554,8 +567,8 @@ fn typed_sample_decoder() -> Decoder(TypedSample) {
 fn one_row(
   executed: Result(Returned(row), QueryError),
   query_name: String,
-  unique: List(String),
-) -> Result(row, Error(QueryError)) {
+  unique: List(#(String, SampleConstraint)),
+) -> Result(row, Error(SampleCause)) {
   case executed {
     Ok(returned) -> single_row(returned, query_name)
     Error(query_error) ->
@@ -566,14 +579,14 @@ fn one_row(
 fn single_row(
   returned: Returned(row),
   query_name: String,
-) -> Result(row, Error(QueryError)) {
+) -> Result(row, Error(SampleCause)) {
   case returned.rows {
     [row] -> Ok(row)
     [] -> Error(NotFound(query_name <> " found no row"))
     _ ->
       Error(Failed(
         query_name <> " returned more than one row",
-        more_than_one_row(returned.count),
+        Query(more_than_one_row(returned.count)),
       ))
   }
 }
@@ -581,8 +594,8 @@ fn single_row(
 fn no_rows(
   executed: Result(Returned(row), QueryError),
   query_name: String,
-  unique: List(String),
-) -> Result(Nil, Error(QueryError)) {
+  unique: List(#(String, SampleConstraint)),
+) -> Result(Nil, Error(SampleCause)) {
   executed
   |> replace(Nil)
   |> map_error(query_error_to_error(_, query_name, unique))
@@ -591,33 +604,38 @@ fn no_rows(
 fn query_error_to_error(
   query_error: QueryError,
   query_name: String,
-  unique: List(String),
-) -> Error(QueryError) {
+  unique: List(#(String, SampleConstraint)),
+) -> Error(SampleCause) {
   let conflict = unique_violation(violated_constraint(query_error), unique)
   let promise = broken_promise(query_error)
   let infinite = infinite_value(query_error)
   let shared = to_error(query_error)
   let described = query_name <> ": " <> dream_errors.message(shared)
   case conflict, promise, infinite, shared {
-    Ok(_), _, _, _ -> Conflict(described, query_error)
-    Error(Nil), Ok(message), _, _ -> Failed(message, query_error)
+    Ok(constraint), _, _, _ ->
+      Conflict(described, Violated(constraint:, error: query_error))
+    Error(Nil), Ok(message), _, _ -> Failed(message, Query(query_error))
     Error(Nil), Error(Nil), Ok(message), _ ->
-      Failed(query_name <> ": " <> message, query_error)
+      Failed(query_name <> ": " <> message, Query(query_error))
     Error(Nil), Error(Nil), Error(Nil), Timeout(..) ->
-      Timeout(described, query_error)
+      Timeout(described, Query(query_error))
     Error(Nil), Error(Nil), Error(Nil), Unavailable(..) ->
-      Unavailable(described, query_error)
-    Error(Nil), Error(Nil), Error(Nil), _ -> Failed(described, query_error)
+      Unavailable(described, Query(query_error))
+    Error(Nil), Error(Nil), Error(Nil), NotFound(..)
+    | Error(Nil), Error(Nil), Error(Nil), Conflict(..)
+    | Error(Nil), Error(Nil), Error(Nil), Invalid(..)
+    | Error(Nil), Error(Nil), Error(Nil), Failed(..)
+    -> Failed(described, Query(query_error))
   }
 }
 
 fn unique_violation(
-  constraint: Result(String, Nil),
-  unique: List(String),
-) -> Result(String, Nil) {
-  case constraint, unique {
-    Ok(violated), [name, ..] if name == violated -> Ok(violated)
-    Ok(_), [_, ..rest] -> unique_violation(constraint, rest)
-    _, _ -> Error(Nil)
+  violated: Result(String, Nil),
+  unique: List(#(String, SampleConstraint)),
+) -> Result(SampleConstraint, Nil) {
+  case violated, unique {
+    Ok(name), [#(hinted, constraint), ..] if hinted == name -> Ok(constraint)
+    Ok(_), [_, ..rest] -> unique_violation(violated, rest)
+    Ok(_), [] | Error(Nil), _ -> Error(Nil)
   }
 }

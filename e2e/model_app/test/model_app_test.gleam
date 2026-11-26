@@ -4,18 +4,20 @@
 //// expected_output.txt.
 
 import app/controllers/user_controller.{create}
-import app/models/oddity
-import app/models/post.{authors, by_user, publish, titles, total}
 import app/models/database_types.{
   type Mood, Happy, InviteRoleOwner, Label1, Label100, Member,
   MembershipRoleOwner, Sad, many_labels_from_string, many_labels_to_string,
   membership_role_to_string, mood_from_string, mood_to_string,
   odd_label_to_string,
 }
+import app/models/oddity
+import app/models/post.{authors, by_user, publish, titles, total}
 import app/models/sample.{
   amounts, echo_amount, echo_amounts, get, insert, set_typed, tags, typed,
 }
-import app/models/user.{count, created_at, delete, find, find_by_email, rename, search}
+import app/models/user.{
+  count, created_at, delete, find, find_by_email, rename, search,
+}
 import app/startup.{check_models}
 import dream/http/response.{type Response, Response}
 import dream_errors.{type Error, kind_name}
@@ -61,7 +63,7 @@ pub fn main() -> Nil {
   check_samples(db)
   check_typed(db)
   check_oddities(db)
-  show_error("user.delete of a user with posts", delete(db, 1))
+  show_error("user.delete of a user with posts", delete(db, 1), user_cause)
   run(db, "alter table users add column age int")
   show(
     "startup.check_models after a new column",
@@ -91,31 +93,67 @@ fn show_response(label: String, found: Response) -> Nil {
 }
 
 /// Shows the error of a model function as data: its kind, its message and
-/// the kind of its cause. The cause of a `Conflict` also shows the name of
-/// its constraint, from `violated_constraint`. The details of a
-/// cause can differ between PostgreSQL versions, so only its constructor
-/// shows.
-fn show_error(label: String, value: Result(a, Error(QueryError))) -> Nil {
+/// its cause, which `describe` gives as text. The details of the error of
+/// the database can differ between PostgreSQL versions, so only its
+/// constructor shows, and the name of the constraint of a
+/// `ConstraintViolated`, from `violated_constraint`.
+fn show_error(
+  label: String,
+  value: Result(a, Error(cause)),
+  describe: fn(cause) -> String,
+) -> Nil {
   let text = case value {
     Ok(found) -> "Ok " <> inspect(found)
     Error(error) ->
       kind_name(error)
       <> " "
       <> dream_errors.message(error)
-      <> cause_text(dream_errors.cause(error))
+      <> cause_text(dream_errors.cause(error), describe)
   }
   println("| " <> label <> ": " <> text)
 }
 
-fn cause_text(cause: Option(QueryError)) -> String {
+fn cause_text(cause: Option(cause), describe: fn(cause) -> String) -> String {
   case cause {
     None -> ""
-    Some(cause) ->
-      case violated_constraint(cause) {
-        Ok(constraint) ->
-          " (cause: " <> cause_kind(cause) <> " of " <> constraint <> ")"
-        Error(Nil) -> " (cause: " <> cause_kind(cause) <> ")"
-      }
+    Some(cause) -> " (cause: " <> describe(cause) <> ")"
+  }
+}
+
+/// A hinted constraint shows as its constructor before the error of the
+/// database. The match names each constructor of `UserConstraint`, so a
+/// new hint does not compile until the app handles it.
+fn user_cause(cause: user.UserCause) -> String {
+  case cause {
+    user.Violated(constraint: user.UsersEmailKey, error:) ->
+      "Violated UsersEmailKey, " <> query_cause(error)
+    user.Query(error:) -> query_cause(error)
+  }
+}
+
+fn sample_cause(cause: sample.SampleCause) -> String {
+  case cause {
+    sample.Violated(constraint: sample.SamplesLabelIndex, error:) ->
+      "Violated SamplesLabelIndex, " <> query_cause(error)
+    sample.Query(error:) -> query_cause(error)
+  }
+}
+
+/// The model post hints no constraint, so its cause has one constructor.
+fn post_cause(cause: post.PostCause) -> String {
+  let post.Query(error:) = cause
+  query_cause(error)
+}
+
+fn oddity_cause(cause: oddity.OddityCause) -> String {
+  let oddity.Query(error:) = cause
+  query_cause(error)
+}
+
+fn query_cause(cause: QueryError) -> String {
+  case violated_constraint(cause) {
+    Ok(constraint) -> cause_kind(cause) <> " of " <> constraint
+    Error(Nil) -> cause_kind(cause)
   }
 }
 
@@ -132,13 +170,14 @@ fn check_users(db: Connection) -> Nil {
   show_error(
     "user.create of a taken email",
     user.create(db, "ANN@example.com", None),
+    user_cause,
   )
   show(
     "user.create without a nickname",
     user.create(db, "bob@example.com", None),
   )
   show("user.find", find(db, 1))
-  show_error("user.find of a missing user", find(db, 99))
+  show_error("user.find of a missing user", find(db, 99), user_cause)
   show("user.count", count(db))
   show("user.find_by_email", find_by_email(db, "BOB@example.com"))
   show("user.find_by_email of no user", find_by_email(db, "nobody"))
@@ -152,12 +191,10 @@ fn check_users(db: Connection) -> Nil {
   show(
     "user.created_at is a time after 2020",
     created_at(db, 1)
-      |> map(fn(created) {
-        compare(created, from_unix_seconds(1_577_836_800))
-      }),
+      |> map(fn(created) { compare(created, from_unix_seconds(1_577_836_800)) }),
   )
   show("user.delete", delete(db, 3))
-  show_error("user.find after delete", find(db, 3))
+  show_error("user.find after delete", find(db, 3), user_cause)
 }
 
 fn check_posts(db: Connection) -> Nil {
@@ -168,24 +205,24 @@ fn check_posts(db: Connection) -> Nil {
   show("post.by_user", by_user(db, 1))
   show("post.titles", titles(db))
   show("post.total", total(db, 1))
-  show_error("post.total of a user with no posts", total(db, 2))
+  show_error("post.total of a user with no posts", total(db, 2), post_cause)
 }
 
 /// Stores infinity in a row, and shows the error of sample.get for each
 /// time column that holds it.
 fn check_infinity(db: Connection) -> Nil {
   run(db, "update samples set happened_at = 'infinity' where id = 1")
-  show_error("sample.get of an infinite timestamp", get(db, 1))
+  show_error("sample.get of an infinite timestamp", get(db, 1), sample_cause)
   run(
     db,
     "update samples set happened_at = null, happened_at_zone = '-infinity' where id = 1",
   )
-  show_error("sample.get of an infinite timestamptz", get(db, 1))
+  show_error("sample.get of an infinite timestamptz", get(db, 1), sample_cause)
   run(
     db,
     "update samples set happened_at_zone = null, day = 'infinity' where id = 1",
   )
-  show_error("sample.get of an infinite date", get(db, 1))
+  show_error("sample.get of an infinite date", get(db, 1), sample_cause)
   run(db, "update samples set day = null where id = 1")
 }
 
@@ -207,11 +244,9 @@ fn check_numeric(db: Connection) -> Nil {
   show_error(
     "sample.echo_amount of text that is not a number",
     echo_amount(db, "12,50"),
+    sample_cause,
   )
-  show(
-    "sample.amounts of a text array",
-    amounts(db, ["1.50", "-0.001"]),
-  )
+  show("sample.amounts of a text array", amounts(db, ["1.50", "-0.001"]))
   show(
     "sample.echo_amounts of a numeric array",
     echo_amounts(db, ["1.50", "123456789012345678901234567890.000001", "NaN"]),
@@ -226,7 +261,7 @@ fn check_numeric(db: Connection) -> Nil {
 /// Reads the tags of row 1 with the promise that no element is NULL: first
 /// with a NULL element, then with none, then with no array.
 fn check_element_promise(db: Connection) -> Nil {
-  show_error("sample.tags with a NULL element", tags(db, 1))
+  show_error("sample.tags with a NULL element", tags(db, 1), sample_cause)
   run(db, "update samples set tags = '{a,b}' where id = 1")
   show("sample.tags with no NULL element", tags(db, 1))
   run(db, "update samples set tags = null where id = 1")
@@ -329,6 +364,7 @@ fn check_samples(db: Connection) -> Nil {
       None,
       1,
     ),
+    sample_cause,
   )
 }
 
@@ -336,7 +372,11 @@ fn check_samples(db: Connection) -> Nil {
 /// them back.
 fn check_typed(db: Connection) -> Nil {
   let happened_at =
-    from_calendar(Date(2024, February, 29), TimeOfDay(13, 14, 15, 0), utc_offset)
+    from_calendar(
+      Date(2024, February, 29),
+      TimeOfDay(13, 14, 15, 0),
+      utc_offset,
+    )
   let assert Ok(mac) = mac_address_from_string("08:00:2b:01:02:03")
   let assert Ok(mac8) = mac_address_from_string("08:00:2b:01:02:03:04:05")
   show(
@@ -377,12 +417,10 @@ fn check_typed(db: Connection) -> Nil {
       Some(Range(Inclusive(1), Exclusive(5))),
       Some(Range(Unbounded, Inclusive(9_000_000_000))),
       Some(Range(Inclusive("1.50"), Exclusive("2.250"))),
-      Some(
-        Range(
-          Inclusive(Date(2024, February, 1)),
-          Exclusive(Date(2024, March, 1)),
-        ),
-      ),
+      Some(Range(
+        Inclusive(Date(2024, February, 1)),
+        Exclusive(Date(2024, March, 1)),
+      )),
       Some(Range(Inclusive(happened_at), Unbounded)),
       Some(EmptyRange),
       Some(Range(Exclusive(0.5), Inclusive(1.5))),
@@ -460,12 +498,20 @@ fn check_typed(db: Connection) -> Nil {
       None,
       None,
     ),
+    sample_cause,
   )
   run(db, "alter type mood add value 'angry'")
   run(db, "update samples set feeling = 'angry' where id = 1")
-  show_error("sample.get of a label that the type does not know", get(db, 1))
-  run(db, "update samples set feeling = 'sad', location = point('NaN', 1) where id = 1")
-  show_error("sample.typed of a point with NaN", typed(db, 1))
+  show_error(
+    "sample.get of a label that the type does not know",
+    get(db, 1),
+    sample_cause,
+  )
+  run(
+    db,
+    "update samples set feeling = 'sad', location = point('NaN', 1) where id = 1",
+  )
+  show_error("sample.typed of a point with NaN", typed(db, 1), sample_cause)
   run(db, "update samples set location = null where id = 1")
 }
 
@@ -487,9 +533,7 @@ fn text_of(db: Connection, sql: String) -> Result(String, QueryError) {
   |> query
   |> client.returning(decode.at([0], decode.string))
   |> execute(db)
-  |> map(fn(returned) {
-    first(returned.rows) |> unwrap("")
-  })
+  |> map(fn(returned) { first(returned.rows) |> unwrap("") })
 }
 
 /// Odd values of each new type on real data: odd labels, an enum with 100
@@ -517,7 +561,7 @@ fn check_oddities(db: Connection) -> Nil {
     list.map(odd_labels, fn(label) { oddity.echo_odd(db, label) == Ok(label) }),
   )
   show("oddity.composites", oddity.composites(db))
-  show_error("oddity.infinite_days", oddity.infinite_days(db))
+  show_error("oddity.infinite_days", oddity.infinite_days(db), oddity_cause)
   let assert Ok(edges) = oddity.edges(db)
   show("oddity.edges", edges)
   show(
@@ -603,6 +647,7 @@ fn check_oddities(db: Connection) -> Nil {
       None,
       None,
     ),
+    oddity_cause,
   )
   show_error(
     "oddity.insert of a span that its domain refuses",
@@ -621,5 +666,6 @@ fn check_oddities(db: Connection) -> Nil {
       None,
       None,
     ),
+    oddity_cause,
   )
 }

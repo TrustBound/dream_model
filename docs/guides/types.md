@@ -257,7 +257,7 @@ An anonymous `record`, as in `select row(1, 'a')`, has no field names and no fix
 
 A range is a `client.Range(T)` of its subtype, with a `client.Bound(T)` on each side: `Unbounded`, `Inclusive(value)` or `Exclusive(value)`. The value `empty` is `EmptyRange`. This works for the six built-in ranges and for a range that the app creates. A multirange is a `List(client.Range(T))`.
 
-### The value functions of the ranges <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample.gleam#L336-L342"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The value functions of the ranges <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample.gleam#L349-L355"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
   |> parameter(nullable(range(client.int, _), during))
@@ -352,13 +352,13 @@ An extension type has a different OID in each database. dream_model finds it by 
 | `ltree` | `ltree`, `lquery`, `ltxtquery` | `String` |
 | `hstore` | `hstore` | `Dict(String, Option(String))` |
 
-A key of an `hstore` value can have no value, which is `None`. `client.hstore` cannot send a `None` value: the function gives `Failed` with the cause `UnexpectedArgumentType`. Add such a key in the SQL, for example `$1::hstore || hstore('key', NULL)`.
+A key of an `hstore` value can have no value, which is `None`. A column gives such a key as `None`, and `client.hstore` sends a `None` value as NULL.
 
 ### An hstore value with no value <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/expected_output.txt#L79-L80"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```text
 | oddity.null_value_pairs: Ok(dict.from_list([#("a", None), #("b", Some("x"))]))
-| oddity.insert of an hstore value that is NULL: failed oddity.insert: the query expected an argument of type hstore and got [{<<"none">>,none}] (cause: UnexpectedArgumentType)
+| oddity.insert of an hstore value that is NULL: Ok 2
 ```
 
 Every other extension type is refused, for example `vector` of pgvector. [A type that dream_model refuses](#a-type-that-dream_model-refuses) tells what to do.
@@ -378,14 +378,14 @@ This applies to a result column, to a parameter, to an element of an array, to a
 select $1::numeric as exact
 ```
 
-### The generated function <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample.gleam#L139-L158"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The generated function <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample.gleam#L152-L171"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 /// Generated from echo_amount.sql.
 pub fn echo_amount(
   db: Connection,
   amount: String,
-) -> Result(String, Error(QueryError)) {
+) -> Result(String, Error(SampleCause)) {
   "select $1::numeric as exact"
   |> query
   |> parameter(numeric_text(amount))
@@ -431,14 +431,14 @@ A `numeric[]` parameter is a `List(String)`. The driver sends the exact text of 
 select $1::numeric[] as amounts
 ```
 
-### The generated function of the array <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample.gleam#L160-L172"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The generated function of the array <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample.gleam#L173-L185"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 /// Generated from echo_amounts.sql.
 pub fn echo_amounts(
   db: Connection,
   amounts: List(String),
-) -> Result(Option(List(Option(String))), Error(QueryError)) {
+) -> Result(Option(List(Option(String))), Error(SampleCause)) {
   "select $1::numeric[] as amounts"
   |> query
   |> parameter(array(numeric_text, amounts))
@@ -459,7 +459,7 @@ pub fn echo_amounts(
 
 PostgreSQL never forbids a NULL element in an array. A NOT NULL constraint on an array column forbids only a NULL array. So each element of a result `List` is an `Option`. An array column that can be NULL is `Option(List(Option(T)))`.
 
-### Read an array <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample.gleam#L422"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### Read an array <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample.gleam#L435"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
   use tags <- field(21, optional(list(optional(string))))
@@ -467,7 +467,7 @@ PostgreSQL never forbids a NULL element in an array. A NOT NULL constraint on an
 
 A parameter comes from the app, and the app knows if its list holds a NULL. So an array parameter is a `List(T)` by default. The `-- nullable elements:` hint makes it a `List(Option(T))`. In `insert.sql`, `tags` has the hint and `scores` does not:
 
-### Send two arrays <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample.gleam#L246-L247"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### Send two arrays <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample.gleam#L259-L260"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
   |> parameter(nullable(array(nullable(text, _), _), tags))
@@ -492,14 +492,14 @@ To get a result `List(String)`, promise that the elements are never NULL with th
 select tags from samples where id = $1
 ```
 
-### The generated function of the promise <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample.gleam#L351-L369"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The generated function of the promise <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample.gleam#L364-L382"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 /// Generated from tags.sql.
 pub fn tags(
   db: Connection,
   id: Int,
-) -> Result(Option(List(String)), Error(QueryError)) {
+) -> Result(Option(List(String)), Error(SampleCause)) {
   "select tags from samples where id = $1"
   |> query
   |> parameter(client.int(id))

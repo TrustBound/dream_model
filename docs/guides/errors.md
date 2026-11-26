@@ -2,7 +2,7 @@
 
 # Errors
 
-Each generated function returns `Result(row, dream_errors.Error(client.QueryError))`. `client` is `dream_postgres/client`, and `dream_errors.Error` is the shared error of the Dream ecosystem. The error is data, with no HTTP status and no text for a user: `NotFound(message)`, `Conflict(message, cause)`, `Timeout(message, cause)`, `Unavailable(message, cause)` or `Failed(message, cause)`. The `cause` is the original `QueryError` of the database call. Your controller picks the status and the text of each case. This guide shows each error, with the exact output of the end-to-end app.
+Each generated function returns `Result(row, dream_errors.Error(<Model>Cause))`, for example `dream_errors.Error(UserCause)` in the module `user`. `dream_errors.Error` is the shared error of the Dream ecosystem. The error is data, with no HTTP status and no text for a user: `NotFound(message)`, `Conflict(message, cause)`, `Timeout(message, cause)`, `Unavailable(message, cause)` or `Failed(message, cause)`. The `cause` is a value of the cause type of the module, and it holds the original `client.QueryError` of the database call. `client` is `dream_postgres/client`. Your controller picks the status and the text of each case. This guide shows each error, with the exact output of the end-to-end app.
 
 ## Table of Contents
 
@@ -32,35 +32,74 @@ Each generated function returns `Result(row, dream_errors.Error(client.QueryErro
 | A `numeric` parameter is not a number | `Failed` | `<model>.<function>: ` and the PostgreSQL error |
 | Any other failure | `Failed` | `<model>.<function>: ` and the message of `client.to_error` |
 
-`<model>.<function>` is the last part of the module name and the name of the function, for example `user.find`. A message is for developers and logs. It can name tables, constraints and the values of a PostgreSQL error, so never send it to a client. The `cause` is the original `QueryError` of the database call. For more than one row, it is `client.more_than_one_row(count)`. `NotFound` has no cause.
+`<model>.<function>` is the last part of the module name and the name of the function, for example `user.find`. A message is for developers and logs. It can name tables, constraints and the values of a PostgreSQL error, so never send it to a client. A `Conflict` of a hinted constraint has the cause `Violated(constraint, error)`. Each other cause is `Query(error)`, with the original `QueryError` of the database call. For more than one row, the error is `client.more_than_one_row(count)`. `NotFound` has no cause.
 
-The outputs in this guide come from the end-to-end app of dream_model. It prints the kind of an error (`dream_errors.kind_name`), its message and the constructor of its cause. For a constraint violation, it also prints the name of the constraint, from `client.violated_constraint` of the cause.
+The outputs in this guide come from the end-to-end app of dream_model. It prints the kind of an error (`dream_errors.kind_name`), its message and its cause. A `Violated` cause shows as its constructor of the constraint type, for example `Violated UsersEmailKey`. Then the output shows the constructor of the `QueryError`, and the name of the constraint of a `ConstraintViolated`, from `client.violated_constraint`.
+
+Each module has a cause type. A module whose files hint a unique constraint also has a constraint type, with one constructor for each constraint that a `-- unique:` hint of any file of the model names. The constructor is the name of the constraint in PascalCase:
+
+### The cause types of a model with a hint <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L32-L43"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+
+```gleam
+/// The unique constraints that the `-- unique:` hints of this model name.
+pub type UserConstraint {
+  UsersEmailKey
+}
+
+/// The cause of each error of the functions of this module. A violation
+/// of a hinted constraint gives `dream_errors.Conflict` with `Violated`, and
+/// each other error of the database has the cause `Query`.
+pub type UserCause {
+  Violated(constraint: UserConstraint, error: QueryError)
+  Query(error: QueryError)
+}
+```
+
+A module whose files hint no constraint has no constraint type. Its cause type has only `Query`, so every model gives the same API:
+
+### The cause type of a model with no hint <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/post.gleam#L38-L43"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+
+```gleam
+/// The cause of each error of the functions of this module: the error of
+/// the database. The model hints no unique constraint, so a violation of a
+/// constraint is `dream_errors.Failed` too.
+pub type PostCause {
+  Query(error: QueryError)
+}
+```
+
+dream_model refuses a constraint name that gives no Gleam name, for example a name that starts with a digit. It also refuses a constructor that is the same as another name of the module: a name of the Gleam prelude, `Violated`, `Query`, a record type of the model, or the constructor of another constraint. The message names the constraint. Rename the constraint in the schema.
 
 Each generated module maps a query error with the same helper. `client.to_error` tells a timeout and a lost connection apart from the other errors:
 
-### The error helper of a generated module <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L226-L247"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The error helper of a generated module <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L239-L265"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 fn query_error_to_error(
   query_error: QueryError,
   query_name: String,
-  unique: List(String),
-) -> Error(QueryError) {
+  unique: List(#(String, UserConstraint)),
+) -> Error(UserCause) {
   let conflict = unique_violation(violated_constraint(query_error), unique)
   let promise = broken_promise(query_error)
   let infinite = infinite_value(query_error)
   let shared = to_error(query_error)
   let described = query_name <> ": " <> dream_errors.message(shared)
   case conflict, promise, infinite, shared {
-    Ok(_), _, _, _ -> Conflict(described, query_error)
-    Error(Nil), Ok(message), _, _ -> Failed(message, query_error)
+    Ok(constraint), _, _, _ ->
+      Conflict(described, Violated(constraint:, error: query_error))
+    Error(Nil), Ok(message), _, _ -> Failed(message, Query(query_error))
     Error(Nil), Error(Nil), Ok(message), _ ->
-      Failed(query_name <> ": " <> message, query_error)
+      Failed(query_name <> ": " <> message, Query(query_error))
     Error(Nil), Error(Nil), Error(Nil), Timeout(..) ->
-      Timeout(described, query_error)
+      Timeout(described, Query(query_error))
     Error(Nil), Error(Nil), Error(Nil), Unavailable(..) ->
-      Unavailable(described, query_error)
-    Error(Nil), Error(Nil), Error(Nil), _ -> Failed(described, query_error)
+      Unavailable(described, Query(query_error))
+    Error(Nil), Error(Nil), Error(Nil), NotFound(..)
+    | Error(Nil), Error(Nil), Error(Nil), Conflict(..)
+    | Error(Nil), Error(Nil), Error(Nil), Invalid(..)
+    | Error(Nil), Error(Nil), Error(Nil), Failed(..)
+    -> Failed(described, Query(query_error))
   }
 }
 ```
@@ -69,20 +108,20 @@ fn query_error_to_error(
 
 `returns: one` gives `NotFound` when the statement gives no row. The message names the function: the controller writes the text for the user, for example `User not found`. `returns: maybe` gives `Ok(None)`, and `returns: many` gives `Ok([])`.
 
-### The row helper of returns: one <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L164-L177"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The row helper of returns: one <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L177-L190"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 fn single_row(
   returned: Returned(row),
   query_name: String,
-) -> Result(row, Error(QueryError)) {
+) -> Result(row, Error(UserCause)) {
   case returned.rows {
     [row] -> Ok(row)
     [] -> Error(NotFound(query_name <> " found no row"))
     _ ->
       Error(Failed(
         query_name <> " returned more than one row",
-        more_than_one_row(returned.count),
+        Query(more_than_one_row(returned.count)),
       ))
   }
 }
@@ -96,12 +135,12 @@ fn single_row(
 
 ## Unique violation
 
-A `unique` hint maps a violation of one of its constraints to `Conflict`, with the `QueryError` as the cause. `client.violated_constraint(cause)` gives the name of the constraint, for example `Ok("users_email_key")`. The controller writes the text for the user, for example `Email already taken`. A violation of another constraint is not a `Conflict`: see [Every other failure](#every-other-failure).
+A `unique` hint maps a violation of one of its constraints to `Conflict`, with the cause `Violated(constraint, error)`. `constraint` is the constructor of the constraint, for example `UsersEmailKey`, and `error` is the `QueryError`. A `case` on the constructor names each hinted constraint. Thus a new hint does not compile until the app handles its constraint. The controller writes the text for the user, for example `Email already taken`. A violation of another constraint is not a `Conflict`: see [Every other failure](#every-other-failure).
 
 ### A taken email <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/expected_output.txt#L3"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```text
-| user.create of a taken email: conflict user.create: the query violated the constraint users_email_key (cause: ConstraintViolated of users_email_key)
+| user.create of a taken email: conflict user.create: the query violated the constraint users_email_key (cause: Violated UsersEmailKey, ConstraintViolated of users_email_key)
 ```
 
 ## More than one row
@@ -168,9 +207,9 @@ A timeout gives `Timeout`, and a pool with no free connection gives `Unavailable
 
 ## Answer with the error
 
-The controller matches each case of the error and picks the status and the text. It reads the constraint of a `Conflict` from the cause, and it sends no message of an error:
+The controller matches each case of the error and picks the status and the text. It matches the constructor of the constraint of a `Conflict`, with no `_` case, and it sends no message of an error:
 
-### Answer with the user or the error <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/controllers/user_controller.gleam#L16-L49"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### Answer with the user or the error <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/controllers/user_controller.gleam#L14-L48"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 /// Answers with the email of the user, or with the status and the text of
@@ -191,17 +230,18 @@ pub fn create(db: Connection, email: String) -> Response {
   }
 }
 
-/// The status and the text of each model error. The cause of a `Conflict`
-/// is the error of the database, and `violated_constraint` gives
-/// the name of its constraint.
-fn error_response(error: Error(QueryError)) -> Response {
+/// The status and the text of each model error. A violation of a hinted
+/// constraint gives a `Conflict` whose cause is `Violated`, with a
+/// constructor of `UserConstraint`. The match names each constructor, so a
+/// new `-- unique:` hint does not compile until the controller handles it.
+fn error_response(error: Error(UserCause)) -> Response {
   case error {
     NotFound(..) -> text_response(404, "User not found")
-    Conflict(cause:, ..) ->
-      case violated_constraint(cause) {
-        Ok("users_email_key") -> text_response(409, "Email already taken")
-        _ -> text_response(409, "Conflict")
+    Conflict(cause: Violated(constraint:, ..), ..) ->
+      case constraint {
+        UsersEmailKey -> text_response(409, "Email already taken")
       }
+    Conflict(cause: Query(..), ..) -> text_response(409, "Conflict")
     Unavailable(..) -> text_response(503, "Service unavailable")
     Timeout(..) -> text_response(504, "Timed out")
     Invalid(..) | Failed(..) -> text_response(500, "Internal server error")

@@ -6,7 +6,7 @@ import app/models/database_types.{
   odd_label_decoder, place_decoder,
 }
 import dream_errors.{
-  type Error, Conflict, Failed, NotFound, Timeout, Unavailable,
+  type Error, Conflict, Failed, Invalid, NotFound, Timeout, Unavailable,
 }
 import dream_postgres/client.{
   type Circle, type Connection, type Date, type Interval, type IpNetwork,
@@ -23,7 +23,6 @@ import dream_postgres/client.{
   returning, text, tid, tid_decoder, time_with_offset, time_with_offset_decoder,
   timestamp, timestamp_with_time_zone_decoder, to_error, ts_query,
   ts_query_decoder, ts_vector, ts_vector_decoder, uuid, uuid_decoder,
-  violated_constraint,
 }
 import gleam/dict.{type Dict}
 import gleam/dynamic/decode.{
@@ -120,8 +119,15 @@ pub type Oddity {
   )
 }
 
+/// The cause of each error of the functions of this module: the error of
+/// the database. The model hints no unique constraint, so a violation of a
+/// constraint is `dream_errors.Failed` too.
+pub type OddityCause {
+  Query(error: QueryError)
+}
+
 /// Generated from composites.sql.
-pub fn composites(db: Connection) -> Result(Composites, Error(QueryError)) {
+pub fn composites(db: Connection) -> Result(Composites, Error(OddityCause)) {
   "select
   row(null, null, null)::address as empty_home,
   null::address as no_home,
@@ -136,7 +142,7 @@ pub fn composites(db: Connection) -> Result(Composites, Error(QueryError)) {
   |> numeric_as_text
   |> returning(composites_decoder())
   |> execute(db)
-  |> one_row("oddity.composites", [])
+  |> one_row("oddity.composites")
 }
 
 /// Generated from echo_edges.sql.
@@ -181,7 +187,7 @@ pub fn echo_edges(
   odds: List(Option(OddLabel)),
   name_text: String,
   tree: String,
-) -> Result(Edges, Error(QueryError)) {
+) -> Result(Edges, Error(OddityCause)) {
   "select
   $1::uuid as nil_uuid,
   $2::uuid as max_uuid,
@@ -265,14 +271,14 @@ pub fn echo_edges(
   |> numeric_as_text
   |> returning(edges_decoder())
   |> execute(db)
-  |> one_row("oddity.echo_edges", [])
+  |> one_row("oddity.echo_edges")
 }
 
 /// Generated from echo_odd.sql.
 pub fn echo_odd(
   db: Connection,
   odd: OddLabel,
-) -> Result(OddLabel, Error(QueryError)) {
+) -> Result(OddLabel, Error(OddityCause)) {
   "select $1::odd_label as odd"
   |> query
   |> parameter(odd_label(odd))
@@ -285,11 +291,11 @@ pub fn echo_odd(
     ),
   ))
   |> execute(db)
-  |> one_row("oddity.echo_odd", [])
+  |> one_row("oddity.echo_odd")
 }
 
 /// Generated from edges.sql.
-pub fn edges(db: Connection) -> Result(Edges, Error(QueryError)) {
+pub fn edges(db: Connection) -> Result(Edges, Error(OddityCause)) {
   "select
   '00000000-0000-0000-0000-000000000000'::uuid as nil_uuid,
   'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid as max_uuid,
@@ -336,11 +342,11 @@ pub fn edges(db: Connection) -> Result(Edges, Error(QueryError)) {
   |> numeric_as_text
   |> returning(edges_decoder())
   |> execute(db)
-  |> one_row("oddity.edges", [])
+  |> one_row("oddity.edges")
 }
 
 /// Generated from get.sql.
-pub fn get(db: Connection, id: Int) -> Result(Oddity, Error(QueryError)) {
+pub fn get(db: Connection, id: Int) -> Result(Oddity, Error(OddityCause)) {
   "select
   id, odd, odds, many, safe, span, home, small, network, pairs, spans, amounts,
   periods, float_spans
@@ -350,11 +356,13 @@ from oddities where id = $1"
   |> numeric_as_text
   |> returning(oddity_decoder())
   |> execute(db)
-  |> one_row("oddity.get", [])
+  |> one_row("oddity.get")
 }
 
 /// Generated from infinite_days.sql.
-pub fn infinite_days(db: Connection) -> Result(Range(Date), Error(QueryError)) {
+pub fn infinite_days(
+  db: Connection,
+) -> Result(Range(Date), Error(OddityCause)) {
   "select '[2020-01-01, infinity)'::daterange as days"
   |> query
   |> returning(at(
@@ -362,7 +370,7 @@ pub fn infinite_days(db: Connection) -> Result(Range(Date), Error(QueryError)) {
     range_decoder(finite_date(calendar_date_decoder(), "days")),
   ))
   |> execute(db)
-  |> one_row("oddity.infinite_days", [])
+  |> one_row("oddity.infinite_days")
 }
 
 /// Generated from insert.sql.
@@ -380,7 +388,7 @@ pub fn insert(
   amounts: Option(List(Range(String))),
   periods: Option(List(Range(Timestamp))),
   float_spans: Option(List(Range(Float))),
-) -> Result(Int, Error(QueryError)) {
+) -> Result(Int, Error(OddityCause)) {
   "insert into oddities (
   odd, odds, many, safe, span, small, network, pairs, spans, amounts, periods,
   float_spans
@@ -401,13 +409,13 @@ returning id"
   |> parameter(nullable(multirange(client.float, _), float_spans))
   |> returning(at([0], decode.int))
   |> execute(db)
-  |> one_row("oddity.insert", [])
+  |> one_row("oddity.insert")
 }
 
 /// Generated from many_labels.sql.
 pub fn many_labels(
   db: Connection,
-) -> Result(List(ManyLabels), Error(QueryError)) {
+) -> Result(List(ManyLabels), Error(OddityCause)) {
   "select label from unnest(enum_range(null::many_labels)) as label"
   |> query
   |> returning(at(
@@ -419,22 +427,24 @@ pub fn many_labels(
     ),
   ))
   |> execute(db)
-  |> many_rows("oddity.many_labels", [])
+  |> many_rows("oddity.many_labels")
 }
 
 /// Generated from null_value_pairs.sql.
 pub fn null_value_pairs(
   db: Connection,
-) -> Result(Dict(String, Option(String)), Error(QueryError)) {
+) -> Result(Dict(String, Option(String)), Error(OddityCause)) {
   "select '\"a\"=>NULL, \"b\"=>\"x\"'::hstore as pairs"
   |> query
   |> returning(at([0], hstore_decoder()))
   |> execute(db)
-  |> one_row("oddity.null_value_pairs", [])
+  |> one_row("oddity.null_value_pairs")
 }
 
 /// Generated from odd_labels.sql.
-pub fn odd_labels(db: Connection) -> Result(List(OddLabel), Error(QueryError)) {
+pub fn odd_labels(
+  db: Connection,
+) -> Result(List(OddLabel), Error(OddityCause)) {
   "select label from unnest(enum_range(null::odd_label)) as label"
   |> query
   |> returning(at(
@@ -446,7 +456,7 @@ pub fn odd_labels(db: Connection) -> Result(List(OddLabel), Error(QueryError)) {
     ),
   ))
   |> execute(db)
-  |> many_rows("oddity.odd_labels", [])
+  |> many_rows("oddity.odd_labels")
 }
 
 fn composites_decoder() -> Decoder(Composites) {
@@ -862,26 +872,24 @@ fn oddity_decoder() -> Decoder(Oddity) {
 fn one_row(
   executed: Result(Returned(row), QueryError),
   query_name: String,
-  unique: List(String),
-) -> Result(row, Error(QueryError)) {
+) -> Result(row, Error(OddityCause)) {
   case executed {
     Ok(returned) -> single_row(returned, query_name)
-    Error(query_error) ->
-      Error(query_error_to_error(query_error, query_name, unique))
+    Error(query_error) -> Error(query_error_to_error(query_error, query_name))
   }
 }
 
 fn single_row(
   returned: Returned(row),
   query_name: String,
-) -> Result(row, Error(QueryError)) {
+) -> Result(row, Error(OddityCause)) {
   case returned.rows {
     [row] -> Ok(row)
     [] -> Error(NotFound(query_name <> " found no row"))
     _ ->
       Error(Failed(
         query_name <> " returned more than one row",
-        more_than_one_row(returned.count),
+        Query(more_than_one_row(returned.count)),
       ))
   }
 }
@@ -889,43 +897,32 @@ fn single_row(
 fn many_rows(
   executed: Result(Returned(row), QueryError),
   query_name: String,
-  unique: List(String),
-) -> Result(List(row), Error(QueryError)) {
+) -> Result(List(row), Error(OddityCause)) {
   executed
   |> map(fn(returned) { returned.rows })
-  |> map_error(query_error_to_error(_, query_name, unique))
+  |> map_error(query_error_to_error(_, query_name))
 }
 
 fn query_error_to_error(
   query_error: QueryError,
   query_name: String,
-  unique: List(String),
-) -> Error(QueryError) {
-  let conflict = unique_violation(violated_constraint(query_error), unique)
+) -> Error(OddityCause) {
   let promise = broken_promise(query_error)
   let infinite = infinite_value(query_error)
   let shared = to_error(query_error)
   let described = query_name <> ": " <> dream_errors.message(shared)
-  case conflict, promise, infinite, shared {
-    Ok(_), _, _, _ -> Conflict(described, query_error)
-    Error(Nil), Ok(message), _, _ -> Failed(message, query_error)
-    Error(Nil), Error(Nil), Ok(message), _ ->
-      Failed(query_name <> ": " <> message, query_error)
-    Error(Nil), Error(Nil), Error(Nil), Timeout(..) ->
-      Timeout(described, query_error)
-    Error(Nil), Error(Nil), Error(Nil), Unavailable(..) ->
-      Unavailable(described, query_error)
-    Error(Nil), Error(Nil), Error(Nil), _ -> Failed(described, query_error)
-  }
-}
-
-fn unique_violation(
-  constraint: Result(String, Nil),
-  unique: List(String),
-) -> Result(String, Nil) {
-  case constraint, unique {
-    Ok(violated), [name, ..] if name == violated -> Ok(violated)
-    Ok(_), [_, ..rest] -> unique_violation(constraint, rest)
-    _, _ -> Error(Nil)
+  case promise, infinite, shared {
+    Ok(message), _, _ -> Failed(message, Query(query_error))
+    Error(Nil), Ok(message), _ ->
+      Failed(query_name <> ": " <> message, Query(query_error))
+    Error(Nil), Error(Nil), Timeout(..) ->
+      Timeout(described, Query(query_error))
+    Error(Nil), Error(Nil), Unavailable(..) ->
+      Unavailable(described, Query(query_error))
+    Error(Nil), Error(Nil), NotFound(..)
+    | Error(Nil), Error(Nil), Conflict(..)
+    | Error(Nil), Error(Nil), Invalid(..)
+    | Error(Nil), Error(Nil), Failed(..)
+    -> Failed(described, Query(query_error))
   }
 }

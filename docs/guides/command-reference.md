@@ -199,6 +199,11 @@ Each problem of a SQL file is one line: `<file>:<line>: <message>`. After the pr
 | `the field '<name>' has the name of the imported module <module>, which its decoder uses; rename the column with AS in the SQL` | Rename the column with AS |
 | `the type name '<Type>' is a type or a constructor of the Gleam prelude or of an import of the generated module; write another type name in the 'returns' hint, for example 'returns: one <Type>Row', or rename the model folder` | Use another type name. See [Names that the module uses](hints.md#names-that-the-module-uses) |
 | `the types <Type> and <module>.<Type> would both get the decoder <name>; rename one of the types` | Rename one of the types |
+| `the type name '<Type>' is the name of <the cause type, the constraint type, a constructor of the type <Model>Cause> of the generated module; write another type name in the 'returns' hint, for example 'returns: one <Type>Row', or rename the model folder` | Use another type name than `<Model>Cause`, `<Model>Constraint`, `Query` or `Violated` |
+| `the unique constraint '<name>' gives no Gleam constructor name, because the name holds no letter or digit, or starts with a digit; rename the constraint in the schema` | Rename the constraint |
+| `the unique constraint '<name>' gives the constructor <Name>, which is a type or a constructor of the Gleam prelude or of an import of the generated module; rename the constraint in the schema` | Rename the constraint |
+| `the unique constraint '<name>' gives the constructor <Name>, which is the name of <a constructor of the type <Model>Cause, the record type <Name>> of the generated module; rename the constraint in the schema` | Rename the constraint |
+| `the unique constraint '<name>' gives the constructor <Name>, and so does the unique constraint '<other>'; rename one of them in the schema` | Rename one of the constraints |
 
 ### Parameters
 

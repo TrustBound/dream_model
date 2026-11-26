@@ -617,36 +617,49 @@ mutant "model error: no row is NotFound" "16" "$model" \
   "test/dream_model/generator/model_test.gleam"
 
 mutant "model error: a hinted unique violation is Conflict" "16" "$model" \
-  'Ok(_), _, _, _ -> dream_errors.Conflict(described, query_error)' \
-  'Ok(_), _, _, _ -> dream_errors.Failed(described, query_error)' \
+  'dream_errors.Conflict(described, Violated(constraint:, error: query_error))' \
+  'dream_errors.Failed(described, Violated(constraint:, error: query_error))' \
+  "test/dream_model/generator/model_test.gleam"
+
+mutant "model error: a hinted violation carries its variant" "16" "$model" \
+  'dream_errors.Conflict(described, Violated(constraint:, error: query_error))' \
+  'dream_errors.Conflict(described, Query(query_error))' \
   "test/dream_model/generator/model_test.gleam"
 
 mutant "model error: Conflict keeps the cause" "16" "$model" \
-  'Ok(_), _, _, _ -> dream_errors.Conflict(described, query_error)' \
-  'Ok(_), _, _, _ -> dream_errors.Conflict(described, client.more_than_one_row(0))' \
+  'dream_errors.Conflict(described, Violated(constraint:, error: query_error))' \
+  'dream_errors.Conflict(described, Violated(constraint:, error: client.more_than_one_row(0)))' \
+  "test/dream_model/generator/model_test.gleam"
+
+mutant "model error: the violated constraint gives its own variant" "16" "$model" \
+  'Ok(name), [#(hinted, constraint), ..] if hinted == name -> Ok(constraint)' \
+  'Ok(name), [#(hinted, constraint), ..] if hinted != name -> Ok(constraint)' \
+  "test/dream_model/generator/model_test.gleam"
+
+mutant "model error: every hinted constraint is a variant" "16" "$model" \
+  '|> sort(fn(first, second) { compare(first.name, second.name) })' \
+  '|> take(1)' \
   "test/dream_model/generator/model_test.gleam"
 
 mutant "model error: a timeout is Timeout" "16" "$model" \
-  'dream_errors.Timeout(described, query_error)' \
-  'dream_errors.Failed(described, query_error)' \
+  'dream_errors.Timeout(described, Query(query_error))' \
+  'dream_errors.Failed(described, Query(query_error))' \
   "test/dream_model/generator/model_test.gleam"
 
 mutant "model error: no connection is Unavailable" "16" "$model" \
-  'dream_errors.Unavailable(described, query_error)' \
-  'dream_errors.Failed(described, query_error)' \
+  'dream_errors.Unavailable(described, Query(query_error))' \
+  'dream_errors.Failed(described, Query(query_error))' \
   "test/dream_model/generator/model_test.gleam"
 
 mutant "model error: Failed keeps the cause" "16" "$model" \
-  'Error(Nil), Error(Nil), Error(Nil), _ ->
-      dream_errors.Failed(described, query_error)' \
-  'Error(Nil), Error(Nil), Error(Nil), _ ->
-      dream_errors.Failed(described, client.more_than_one_row(0))' \
+  '-> dream_errors.Failed(described, Query(query_error))' \
+  '-> dream_errors.Failed(described, Query(client.more_than_one_row(0)))' \
   "test/dream_model/generator/model_test.gleam"
 
 mutant "model error: unique hints reach the helper" "16" "$model" \
-  '"[" <> string.join(list.map(found.unique, string_literal), ", ") <> "]"' \
-  '"[]"' \
-  "test/dream_model/e2e_test.gleam e2e/model_app/src/app/models/user.gleam e2e/model_app/src/app/models/sample.gleam"
+  'case contains(found.unique, constraint.name) {' \
+  'case False {' \
+  "test/dream_model/generator/model_test.gleam test/dream_model/e2e_test.gleam e2e/model_app/src/app/models/user.gleam e2e/model_app/src/app/models/sample.gleam"
 
 mutant "model error hints: refuse the old not found hint" "16" "$query_hint" \
   '    "not found" ->' \

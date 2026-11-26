@@ -30,7 +30,7 @@ A hint is a comment line at the top of the file, before the statement: `-- key: 
 | `-- returns: none` | `Nil`, for a statement with no result columns |
 | `-- returns: one` | With no type name and one result column: the value of that column |
 | `-- returns: many app/models/user.User` | A type of another model |
-| `-- unique: users_email_key, users_pkey` | A violation of one of these unique constraints gives `Conflict` with its name |
+| `-- unique: users_email_key, users_pkey` | A violation of one of these unique constraints gives `Conflict` with its constructor, for example `UsersEmailKey` |
 | `-- not null: total` | A computed column is not `Option`. The decoder checks each row |
 | `-- not null elements: tags` | The elements of an array column are not `Option`: `List(String)`. The decoder checks each row |
 | `-- nullable: title` | The column is `Option` |
@@ -51,11 +51,11 @@ A hint is a comment line at the top of the file, before the statement: `-- key: 
 select id, email, nickname from users where id = $1
 ```
 
-#### The function of find.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L82-L90"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+#### The function of find.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L95-L103"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 /// Generated from find.sql.
-pub fn find(db: Connection, id: Int) -> Result(User, Error(QueryError)) {
+pub fn find(db: Connection, id: Int) -> Result(User, Error(UserCause)) {
   "select id, email, nickname from users where id = $1"
   |> query
   |> parameter(client.int(id))
@@ -76,14 +76,14 @@ pub fn find(db: Connection, id: Int) -> Result(User, Error(QueryError)) {
 select id, email, nickname from users where email = $1
 ```
 
-#### The function of find_by_email.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L92-L103"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+#### The function of find_by_email.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L105-L116"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 /// Generated from find_by_email.sql.
 pub fn find_by_email(
   db: Connection,
   email: String,
-) -> Result(Option(User), Error(QueryError)) {
+) -> Result(Option(User), Error(UserCause)) {
   "select id, email, nickname from users where email = $1"
   |> query
   |> parameter(text(email))
@@ -105,21 +105,21 @@ select id, user_id, title, body, published from posts
 where user_id = $1 order by id
 ```
 
-#### The function of by_user.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/post.gleam#L55-L67"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+#### The function of by_user.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/post.gleam#L61-L73"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 /// Generated from by_user.sql.
 pub fn by_user(
   db: Connection,
   user_id: Int,
-) -> Result(List(Post), Error(QueryError)) {
+) -> Result(List(Post), Error(PostCause)) {
   "select id, user_id, title, body, published from posts
 where user_id = $1 order by id"
   |> query
   |> parameter(client.int(user_id))
   |> returning(post_decoder())
   |> execute(db)
-  |> many_rows("post.by_user", [])
+  |> many_rows("post.by_user")
 }
 ```
 
@@ -133,11 +133,11 @@ A file with no `returns` hint and with result columns gives `many`, with the typ
 select id, email, nickname from users order by id
 ```
 
-#### The function of list.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L105-L112"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+#### The function of list.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L118-L125"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 /// Generated from list.sql.
-pub fn list(db: Connection) -> Result(List(User), Error(QueryError)) {
+pub fn list(db: Connection) -> Result(List(User), Error(UserCause)) {
   "select id, email, nickname from users order by id"
   |> query
   |> returning(user_decoder())
@@ -154,11 +154,11 @@ A file with no `returns` hint and no result columns gives `Nil`:
 delete from users where id = $1
 ```
 
-#### The function of delete.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L73-L80"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+#### The function of delete.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L86-L93"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 /// Generated from delete.sql.
-pub fn delete(db: Connection, id: Int) -> Result(Nil, Error(QueryError)) {
+pub fn delete(db: Connection, id: Int) -> Result(Nil, Error(UserCause)) {
   "delete from users where id = $1"
   |> query
   |> parameter(client.int(id))
@@ -178,7 +178,7 @@ pub fn delete(db: Connection, id: Int) -> Result(Nil, Error(QueryError)) {
 update users set nickname = $2 where id = $1
 ```
 
-#### The function of rename.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L114-L126"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+#### The function of rename.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L127-L139"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 /// Generated from rename.sql.
@@ -186,7 +186,7 @@ pub fn rename(
   db: Connection,
   id: Int,
   nickname: Option(String),
-) -> Result(Nil, Error(QueryError)) {
+) -> Result(Nil, Error(UserCause)) {
   "update users set nickname = $2 where id = $1"
   |> query
   |> parameter(client.int(id))
@@ -207,11 +207,11 @@ With no type name and one result column, `one`, `maybe` and `many` give the valu
 select count(*) as total from users
 ```
 
-#### The function of count.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L32-L39"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+#### The function of count.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L45-L52"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 /// Generated from count.sql.
-pub fn count(db: Connection) -> Result(Int, Error(QueryError)) {
+pub fn count(db: Connection) -> Result(Int, Error(UserCause)) {
   "select count(*) as total from users"
   |> query
   |> returning(at([0], decode.int))
@@ -227,20 +227,20 @@ pub fn count(db: Connection) -> Result(Int, Error(QueryError)) {
 update posts set published = true where id = $1 returning published
 ```
 
-#### The function of publish.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/post.gleam#L87-L98"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+#### The function of publish.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/post.gleam#L93-L104"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 /// Generated from publish.sql.
 pub fn publish(
   db: Connection,
   id: Int,
-) -> Result(Option(Bool), Error(QueryError)) {
+) -> Result(Option(Bool), Error(PostCause)) {
   "update posts set published = true where id = $1 returning published"
   |> query
   |> parameter(client.int(id))
   |> returning(at([0], decode.bool))
   |> execute(db)
-  |> maybe_row("post.publish", [])
+  |> maybe_row("post.publish")
 }
 ```
 
@@ -258,14 +258,14 @@ where posts.published = $1
 order by users.id
 ```
 
-#### The function of authors.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/post.gleam#L39-L53"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+#### The function of authors.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/post.gleam#L45-L59"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 /// Generated from authors.sql.
 pub fn authors(
   db: Connection,
   published: Bool,
-) -> Result(List(User), Error(QueryError)) {
+) -> Result(List(User), Error(PostCause)) {
   "select distinct users.id, users.email, users.nickname
 from users join posts on posts.user_id = users.id
 where posts.published = $1
@@ -274,13 +274,13 @@ order by users.id"
   |> parameter(client.bool(published))
   |> returning(user_user_decoder())
   |> execute(db)
-  |> many_rows("post.authors", [])
+  |> many_rows("post.authors")
 }
 ```
 
 ## unique
 
-`unique: <constraint>, <constraint>` turns a violation of one of these unique constraints, primary keys or unique indexes into a `dream_errors.Conflict`, with the database error as the cause. A file can have more than one `unique` hint. A hint holds no text for a user: the controller reads the name of the constraint from the cause with `client.violated_constraint`, and maps `users_email_key` to a text such as `Email already taken`. A violation of a constraint that no hint names gives `Failed`.
+`unique: <constraint>, <constraint>` turns a violation of one of these unique constraints, primary keys or unique indexes into a `dream_errors.Conflict`, with the cause `Violated(constraint, error)`. A file can have more than one `unique` hint. The module gets a type with one constructor for each constraint that a hint of any file of the model names, in PascalCase: `users_email_key` gives `UsersEmailKey` of the type `UserConstraint`. A hint holds no text for a user: the controller matches the constructor, and maps `UsersEmailKey` to a text such as `Email already taken`. The match names each constructor, so a new hint does not compile until the app handles it. A violation of a constraint that no hint names gives `Failed`. The [Errors](errors.md#the-errors-at-a-glance) guide shows the generated types.
 
 ### create.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user/create.sql"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
@@ -291,7 +291,7 @@ insert into users (email, nickname) values ($1, $2)
 returning id, email, nickname
 ```
 
-### The function of create.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L41-L55"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The function of create.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L54-L68"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 /// Generated from create.sql.
@@ -299,7 +299,7 @@ pub fn create(
   db: Connection,
   email: String,
   nickname: Option(String),
-) -> Result(User, Error(QueryError)) {
+) -> Result(User, Error(UserCause)) {
   "insert into users (email, nickname) values ($1, $2)
 returning id, email, nickname"
   |> query
@@ -307,7 +307,7 @@ returning id, email, nickname"
   |> parameter(nullable(text, nickname))
   |> returning(user_decoder())
   |> execute(db)
-  |> one_row("user.create", ["users_email_key"])
+  |> one_row("user.create", [#("users_email_key", UsersEmailKey)])
 }
 ```
 
@@ -336,11 +336,11 @@ PostgreSQL cannot tell if most computed values can be NULL. `not null: <column>`
 select sum(id)::int as total from posts where user_id = $1
 ```
 
-### The function of total.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/post.gleam#L111-L122"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The function of total.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/post.gleam#L117-L128"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 /// Generated from total.sql.
-pub fn total(db: Connection, user_id: Int) -> Result(Int, Error(QueryError)) {
+pub fn total(db: Connection, user_id: Int) -> Result(Int, Error(PostCause)) {
   "select sum(id)::int as total from posts where user_id = $1"
   |> query
   |> parameter(client.int(user_id))
@@ -349,7 +349,7 @@ pub fn total(db: Connection, user_id: Int) -> Result(Int, Error(QueryError)) {
     promised_not_null(decode.int, "src/app/models/post/total.sql", "total"),
   ))
   |> execute(db)
-  |> one_row("post.total", [])
+  |> one_row("post.total")
 }
 ```
 
@@ -369,14 +369,14 @@ PostgreSQL never forbids a NULL element in an array, so each element of an array
 select tags from samples where id = $1
 ```
 
-### The function of tags.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample.gleam#L351-L369"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The function of tags.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample.gleam#L364-L382"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 /// Generated from tags.sql.
 pub fn tags(
   db: Connection,
   id: Int,
-) -> Result(Option(List(String)), Error(QueryError)) {
+) -> Result(Option(List(String)), Error(SampleCause)) {
   "select tags from samples where id = $1"
   |> query
   |> parameter(client.int(id))
@@ -424,7 +424,7 @@ insert into samples (
 returning id
 ```
 
-### The parameters of insert.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample.gleam#L246-L247"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The parameters of insert.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample.gleam#L259-L260"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
   |> parameter(nullable(array(nullable(text, _), _), tags))
@@ -453,18 +453,18 @@ dream_model refuses the hint, with the file and the line, when a name is not an 
 select title from posts order by id
 ```
 
-### The function of titles.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/post.gleam#L100-L109"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The function of titles.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/post.gleam#L106-L115"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 /// Generated from titles.sql.
 pub fn titles(
   db: Connection,
-) -> Result(List(Option(String)), Error(QueryError)) {
+) -> Result(List(Option(String)), Error(PostCause)) {
   "select title from posts order by id"
   |> query
   |> returning(at([0], optional(string)))
   |> execute(db)
-  |> many_rows("post.titles", [])
+  |> many_rows("post.titles")
 }
 ```
 
@@ -482,7 +482,7 @@ where email like $1 and ($2::text is null or nickname = $2)
 order by id
 ```
 
-### The function of search.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L128-L143"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The function of search.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L141-L156"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 /// Generated from search.sql.
@@ -490,7 +490,7 @@ pub fn search(
   db: Connection,
   pattern: String,
   nickname: Option(String),
-) -> Result(List(User), Error(QueryError)) {
+) -> Result(List(User), Error(UserCause)) {
   "select id, email, nickname from users
 where email like $1 and ($2::text is null or nickname = $2)
 order by id"
@@ -511,6 +511,8 @@ A generated module defines and imports some names itself. dream_model refuses a 
 
 - **A type name**: a type or constructor of the Gleam prelude (`Bool`, `Int`, `Float`, `String`, `BitArray`, `UtfCodepoint`, `List`, `Result`, `Nil`, `True`, `False`, `Ok`, `Error`) or a name that the module imports (`Option`, `Some`, `None`). A model folder named `list`, `result`, `option` or `error` gives such a type name too.
 - **Two types with one decoder**: the decoder of a local type `UserUser` and the decoder of the imported type `user.User` are both `user_user_decoder`. Rename one of the types.
+- **A cause name**: the cause type `<Model>Cause`, the constraint type `<Model>Constraint`, and the constructors `Query` and `Violated`. A record type cannot have one of these names.
+- **A constraint name**: a constraint of a `unique` hint that gives no Gleam name, for example `9lives_key`. A constraint also cannot give a constructor that the module already uses: a name of the prelude, `Query`, `Violated`, a record type of the model, or the constructor of another hinted constraint. Rename the constraint in the schema.
 - **A parameter name**: `db`, `client`, `decode`, a helper (`one_row`, `single_row`, `maybe_row`, `optional_row`, `many_rows`, `no_rows`, `query_error_to_error`, `unique_violation`, `schema_fingerprint`), or a name that ends in `_decoder`.
 
 The module imports each other name that it uses with no module, for example `query`, `parameter` and `NotFound`. A name from SQL can be the same as one of these names, for example the function `query` of a file `query.sql`, a parameter `int` or a field `field`. dream_model accepts it. The module then writes that imported name with its module, for example `client.query`, so the module compiles. When two imports give the same name, both keep their module. Thus a module that uses `client.int` and `decode.int` writes both with the module, and a module that uses only `decode.int` writes `int`.

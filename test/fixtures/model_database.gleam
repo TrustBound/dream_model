@@ -71,6 +71,7 @@ create type spot as enum ('here');
 create type spot_to_string as enum ('there');
 create type kind as enum ('address', 'ok', 'plain');
 create type nothing as ();
+create table constraint_names (id int constraint \"9lives_key\" primary key, a text constraint \"ok\" unique, b text constraint \"violated\" unique, c text constraint \"a_b\" unique, d text constraint \"aB\" unique, e text constraint \"row\" unique);
 create table embeddings (id int primary key, embedding vector(3), counts int4multirange);
 create table prices (
   id int primary key,

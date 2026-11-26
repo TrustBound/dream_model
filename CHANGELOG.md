@@ -11,13 +11,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `gleam run -m dream_model` writes one typed Gleam module for each folder
   of `.sql` files under `src`. Each `.sql` file gives one function, and
   each function returns its error as data,
-  `dream_errors.Error(client.QueryError)`, the shared error of the Dream
+  `dream_errors.Error(<Model>Cause)`, with the shared error of the Dream
   ecosystem. No row gives `NotFound`, a violation of a constraint of a
   `-- unique:` hint gives `Conflict`, a timeout gives `Timeout`, no free
   connection gives `Unavailable`, and every other failure gives `Failed`.
-  The `cause` is the original error of the database call, and
-  `client.violated_constraint(cause)` gives the name of the constraint of
-  a `Conflict`. Each message is for developers and logs. The generated
+  Each module has a cause type, for example `UserCause`. A `Conflict` of a
+  hinted constraint has the cause `Violated(constraint, error)`, and each
+  other cause is `Query(error)`, with the original error of the database
+  call. Each message is for developers and logs.
+- Each constraint that a `-- unique:` hint of a model names is a
+  constructor of the constraint type of the module, in PascalCase:
+  `users_email_key` gives `UsersEmailKey` of `UserConstraint`. The type
+  covers the hints of every file of the model. An app matches each
+  constructor, so a new hint, or a misspelled name, does not compile. A
+  model with no hint gets no constraint type, and its cause type has only
+  `Query`. A constraint name that gives no Gleam name, or a constructor
+  that another name of the module uses, is refused with a message that
+  names the constraint. A record type cannot take the name of the cause
+  type, the constraint type, `Query` or `Violated`. The generated
   code imports `dream_errors` and `dream_postgres/client`, so the app
   needs both as dependencies. The controllers of the app pick the status
   and the text of each error.
@@ -143,6 +154,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Errors, CI and schema drift, and Command reference.
 
 ### Testing
+- The constraint types, on PostgreSQL 16, 17, 18 and 19: 3415 tests, 0
+  failed, 100.0% line coverage (2765 of 2765 lines). `make check` took
+  100 seconds of wall time, with the format check, the build, one
+  `gleam test` with the default versions, the docs build and the snippet
+  check. The load average was 8 from other work. 12 mutants of the model
+  errors ran with their own test modules, each one killed, among them
+  the new mutants for each hinted constraint as a constructor and for
+  the constructor in the cause of a hinted violation. Same machine as
+  below.
 - Full type support, on PostgreSQL 16, 17, 18 and 19: 3355 tests, 0
   failed, in 96 seconds of wall time for the format check, the build
   and one `gleam test` with the default versions. Line coverage was

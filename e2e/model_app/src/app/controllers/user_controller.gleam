@@ -3,14 +3,12 @@
 //// picks the status and the text of each error. The message of an error is
 //// for developers and logs, so no response shows it.
 
-import app/models/user.{find}
+import app/models/user.{type UserCause, Query, UsersEmailKey, Violated, find}
 import dream/http/response.{type Response, text_response}
 import dream_errors.{
   type Error, Conflict, Failed, Invalid, NotFound, Timeout, Unavailable,
 }
-import dream_postgres/client.{
-  type Connection, type QueryError, violated_constraint,
-}
+import dream_postgres/client.{type Connection}
 import gleam/option.{None}
 
 /// Answers with the email of the user, or with the status and the text of
@@ -31,17 +29,18 @@ pub fn create(db: Connection, email: String) -> Response {
   }
 }
 
-/// The status and the text of each model error. The cause of a `Conflict`
-/// is the error of the database, and `violated_constraint` gives
-/// the name of its constraint.
-fn error_response(error: Error(QueryError)) -> Response {
+/// The status and the text of each model error. A violation of a hinted
+/// constraint gives a `Conflict` whose cause is `Violated`, with a
+/// constructor of `UserConstraint`. The match names each constructor, so a
+/// new `-- unique:` hint does not compile until the controller handles it.
+fn error_response(error: Error(UserCause)) -> Response {
   case error {
     NotFound(..) -> text_response(404, "User not found")
-    Conflict(cause:, ..) ->
-      case violated_constraint(cause) {
-        Ok("users_email_key") -> text_response(409, "Email already taken")
-        _ -> text_response(409, "Conflict")
+    Conflict(cause: Violated(constraint:, ..), ..) ->
+      case constraint {
+        UsersEmailKey -> text_response(409, "Email already taken")
       }
+    Conflict(cause: Query(..), ..) -> text_response(409, "Conflict")
     Unavailable(..) -> text_response(503, "Service unavailable")
     Timeout(..) -> text_response(504, "Timed out")
     Invalid(..) | Failed(..) -> text_response(500, "Internal server error")
