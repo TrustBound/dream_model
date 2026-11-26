@@ -11,6 +11,7 @@ A `.sql` file can start with comment lines that tell dream_model what the genera
 - [unique](#unique)
 - [not null](#not-null)
 - [not null elements](#not-null-elements)
+- [nullable elements](#nullable-elements)
 - [nullable](#nullable)
 - [params](#params)
 - [Names that the module uses](#names-that-the-module-uses)
@@ -368,7 +369,7 @@ PostgreSQL never forbids a NULL element in an array, so each element of an array
 select tags from samples where id = $1
 ```
 
-### The function of tags.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample.gleam#L177-L195"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The function of tags.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample.gleam#L351-L369"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 /// Generated from tags.sql.
@@ -401,6 +402,44 @@ dream_model refuses the hint, with the file and the line, when a name is not an 
 | A result column that is not an array | `hint 'not null elements: amount' names a column that is not an array: its Gleam type is String; the hint is only for array columns` |
 | A column of a table that the statement reads, but does not return | `hint 'not null elements: labels' names public.prices.labels, which is not in the result of the statement; return it, or remove it from the hint (the result columns are id, tags)` |
 | No column | `hint 'not null elements: nothing' names an unknown column; the result columns are id, tags` |
+
+## nullable elements
+
+`-- nullable elements:` names array parameters whose elements can be NULL. The app makes the list of a parameter, so a parameter is a `List(T)` by default, with no `Option` elements. With the hint, the parameter is a `List(Option(T))`, and each element goes through `client.nullable`. The hint needs no check at run time, because the wider type is always safe. It is the mirror of `-- not null elements:` for result columns.
+
+### insert.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample/insert.sql"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+
+```sql
+-- nullable elements: tags
+-- returns: one
+-- unique: samples_label_index
+insert into samples (
+  small, big, object, real_number, double_number, amount, label, code,
+  short_name, nickname, document, binary_document, feeling, flag, data,
+  identifier, happened_at, happened_at_zone, day, clock, tags, scores, rating
+) values (
+  $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
+  $18, $19, $20, $21, $22, $23
+)
+returning id
+```
+
+### The parameters of insert.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample.gleam#L246-L247"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+
+```gleam
+  |> parameter(nullable(array(nullable(text, _), _), tags))
+  |> parameter(nullable(array(client.int, _), scores))
+```
+
+`tags` has the hint, so it is an `Option(List(Option(String)))`. `scores` has no hint, so it is an `Option(List(Int))`.
+
+dream_model refuses the hint, with the file and the line, when a name is not an array parameter:
+
+| The name | The message |
+| --- | --- |
+| A parameter that is not an array | `hint 'nullable elements: id' names a parameter that is not an array: its Gleam type is Int; the hint is only for array parameters` |
+| No parameter | `hint 'nullable elements: tags' names an unknown parameter; the parameters are id` |
+| A statement with no parameters | `hint 'nullable elements: tags' names a parameter, and the statement has no parameters` |
 
 ## nullable
 

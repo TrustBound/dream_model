@@ -57,7 +57,7 @@ You need:
 
 The examples use this table:
 
-### The users table <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/schema.sql#L9-L14"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The users table <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/schema.sql#L31-L36"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```sql
 create table users (
@@ -223,7 +223,7 @@ The [Errors](errors.md) guide gives every error and its text.
 
 Each module holds `schema_fingerprint`: the tables of the module and a hash of their schema at generation time. Give the fingerprints to `client.check_schema` right after the pool starts:
 
-### Compare the models with the database <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/startup.gleam#L10-L18"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### Compare the models with the database <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/startup.gleam#L11-L20"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 /// Compares the schema fingerprint of each model with the database.
@@ -232,6 +232,7 @@ pub fn check_models(db: Connection) -> Result(Nil, String) {
     user.schema_fingerprint,
     post.schema_fingerprint,
     sample.schema_fingerprint,
+    database_types.schema_fingerprint,
   ])
   |> map_error(format_schema_check_error)
 }
@@ -239,7 +240,7 @@ pub fn check_models(db: Connection) -> Result(Nil, String) {
 
 When a migration changed a table after the generation, `check_models` returns an error. Stop the app with that message, and generate the modules again:
 
-### The message after a new column <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/expected_output.txt#L53"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The message after a new column <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/expected_output.txt#L83"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```text
 | startup.check_models after a new column: Error("The database schema changed after dream_model generated these modules. Regenerate them with dream_model:")

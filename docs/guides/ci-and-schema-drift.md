@@ -55,9 +55,9 @@ pub const schema_fingerprint =
   )
 ```
 
-Give the fingerprints of every module to `client.check_schema` right after the pool starts:
+Give the fingerprints of every module to `client.check_schema` right after the pool starts, also the fingerprint of `database_types`. It covers the tables of each query that uses an enum or a composite type, and each composite type:
 
-### Compare the models with the database <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/startup.gleam#L10-L18"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### Compare the models with the database <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/startup.gleam#L11-L20"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 /// Compares the schema fingerprint of each model with the database.
@@ -66,6 +66,7 @@ pub fn check_models(db: Connection) -> Result(Nil, String) {
     user.schema_fingerprint,
     post.schema_fingerprint,
     sample.schema_fingerprint,
+    database_types.schema_fingerprint,
   ])
   |> map_error(format_schema_check_error)
 }
@@ -73,7 +74,7 @@ pub fn check_models(db: Connection) -> Result(Nil, String) {
 
 `check_schema` reads the fingerprint of the tables of each module from the database, and compares it with the hash in the module. When a migration changed a table after the generation, the result is an error. `client.format_schema_check_error` gives a message with one line for each module that changed:
 
-### The first line after a new column <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/expected_output.txt#L53"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The first line after a new column <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/expected_output.txt#L83"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```text
 | startup.check_models after a new column: Error("The database schema changed after dream_model generated these modules. Regenerate them with dream_model:")

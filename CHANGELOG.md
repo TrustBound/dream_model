@@ -39,25 +39,64 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A unique hint whose name another index or constraint of the database
   also has, in any schema, is refused at generation time. PostgreSQL names
   a violation only by its constraint name.
-- An array column or parameter is `List(Option(T))`, because PostgreSQL
+- An array result column is `List(Option(T))`, because PostgreSQL
   never forbids a NULL element. The `-- not null elements: tags` hint
   makes the elements of an array result column `List(T)`. The generated
   code checks the promise on each row, and a NULL element gives a
   `Failed` that names the SQL file and the column. A column that can be NULL stays
   `Option(List(T))`. The hint is refused for a column that is not an
   array, a table column that is not in the result, and an unknown name.
+- An array parameter is `List(T)`: the app makes the list, so it knows if
+  the list holds a NULL. The `-- nullable elements: tags` hint makes the
+  elements of an array parameter `Option`. The hint is refused for a
+  parameter that is not an array, an unknown name, and a statement with
+  no parameters.
 - A `numeric` column or parameter is a `String`: the exact text of the
   number, the same text as `value::text` in PostgreSQL, with its scale,
   its trailing zeros, `NaN`, `Infinity` and `-Infinity`. This also holds
   for an element of an array and a domain over `numeric`. PostgreSQL
   parses a parameter, and a text that is not a number gives a `Failed`
-  that names the function and the PostgreSQL error. A `numeric[]` parameter is refused,
-  because the driver sends an array in binary; cast a text array in the
-  SQL, as `$1::text[]::numeric[]`. This needs dream_postgres_client 1.1.0
-  and dream_postgres_driver 1.1.0.
+  that names the function and the PostgreSQL error. This also holds for a
+  bound of a range or a multirange, a field of a composite type and a
+  `numeric[]` parameter (`List(String)`), which the driver sends exactly
+  inside the binary value.
 - A `timestamp`, `timestamptz` or `date` value of `infinity` or
   `-infinity` gives a `Failed` that names the function, the column
   and the Gleam type.
+- Full PostgreSQL type support. Each type has a Gleam type, a decoder
+  and a value function of `dream_postgres/client` 2.1.0:
+  - `uuid` is `client.Uuid`, `json` and `jsonb` are `client.Json`,
+    `interval` is `client.Interval` (`infinity` fails with the column
+    name), `inet` and `cidr` are `client.IpNetwork`, `macaddr` and
+    `macaddr8` are `client.MacAddress`, `timetz` is
+    `client.TimeWithOffset`, and the seven geometric types, `tsvector`
+    and `tsquery` have their own types.
+  - `bit` and `varbit` are `BitArray`, `tid` is `#(Int, Int)`, `money`,
+    `pg_lsn` and `xid8` are `Int`, and `xml`, `jsonpath` and `"char"` are
+    `String`.
+  - A range is `client.Range(T)` of its subtype, a multirange is
+    `List(client.Range(T))`, and a `numrange` is `Range(String)` with
+    exact bounds.
+  - Each enum and each composite type that a model uses is a type in one
+    generated module, `database_types.gleam`, next to the model folders.
+    An enum has one constructor for each label, with functions to and
+    from the label text, a value function and a decoder. A label whose
+    constructor another type has gets the type name before it, and the
+    command prints a note. A label with no Gleam name stops the
+    generator. A composite type is a record whose fields are each an
+    `Option`. A composite parameter and an anonymous `record` are
+    refused, with the reason.
+  - The extension types `citext`, `hstore`, `ltree`, `lquery` and
+    `ltxtquery` are matched by the name of the extension and the type, in
+    any schema. A type with such a name that no extension owns is
+    refused.
+  - A domain has the type of its base type, also for each new type.
+  - Every other type is refused with the type, its extension and a cast,
+    for example `embedding::text` for `vector`.
+- `database_types.gleam` has its own `schema_fingerprint`: the tables of
+  each query that uses one of its types, and each composite type.
+  `--check` lists it when it differs, and as stale when no model uses it.
+  A model folder with the name `database_types` is refused.
 - A parameter inside a built-in length coercion, such as the one of a
   `varchar(10)` column, is stored straight: it is `Option` when the column
   accepts NULL.
@@ -104,6 +143,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Errors, CI and schema drift, and Command reference.
 
 ### Testing
+- Full type support, on PostgreSQL 16, 17, 18 and 19: 3355 tests, 0
+  failed, in 96 seconds of wall time for the format check, the build
+  and one `gleam test` with the default versions. Line coverage was
+  99.9% (2696 of 2697 lines). The missing line is the refusal of an
+  array of a type that is not supported. A new case for `regclass[]`
+  covers it, and it passed on each version in a run of its module. The
+  load average was 15 from other work. The end-to-end app writes and
+  reads a column of each type, with odd labels, an enum with 100
+  labels, domains, NULL fields and edge values sent back through
+  parameters. 19 new mutants of the type rules were each killed. Same
+  machine as below.
 - The full test run on PostgreSQL 16, 17, 18 and 19: 2832 tests, 0
   failed, 100.0% line coverage (2273 of 2273 lines). `make check` took 1
   minute 25 seconds of wall time, with the format check, the build, the
