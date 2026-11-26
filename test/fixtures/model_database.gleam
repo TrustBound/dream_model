@@ -38,6 +38,8 @@ create table events_a partition of events for values in ('a');
 create table logged (id int primary key, note text);
 create table log (note text);
 create rule log_insert as on insert to logged do also insert into log values (new.note);
+create table quiet (a int);
+create rule quiet_nothing as on insert to quiet do instead nothing;
 create table spans (id int primary key, span interval, label text unique);
 create table \"Odd Names\" (\"Mixed Case\" int primary key, \"type\" text);
 create table reserved_names (db int primary key, \"9lives\" int, decode int);

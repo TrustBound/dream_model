@@ -72,9 +72,11 @@ start_fake_server(Scripts) ->
     Pid ! go,
     Port.
 
+%% The server waits for each connection as long as the test runs: a test
+%% connects only when its turn comes, which takes longer on a busy machine.
 accept_all(_Listen, []) -> ok;
 accept_all(Listen, [Steps | Rest]) ->
-    case gen_tcp:accept(Listen, 10000) of
+    case gen_tcp:accept(Listen, infinity) of
         {ok, Socket} ->
             Runner = spawn(fun() -> receive go -> run({plain, Socket}, Steps) end end),
             ok = gen_tcp:controlling_process(Socket, Runner),

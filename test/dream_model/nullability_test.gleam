@@ -10,7 +10,10 @@ import dream_model/nullability/reason.{
   ColumnAllowsNull, Computed, CountAggregate, NotNullHint, NotNullInSchema,
   Table,
 }
-import dream_model/postgres/tree.{TokenTooLong, VersionNotTested, VersionTooOld}
+import dream_model/postgres/node_dump.{format}
+import dream_model/postgres/tree.{
+  UnreadableLines, VersionNotTested, VersionTooOld,
+}
 import dream_model/postgres/wire.{
   ConnectFailed, InvalidUrl, TlsRefused, get_parameter,
 }
@@ -22,6 +25,7 @@ import fixtures/fake_server.{
   ready, start, start_for_connections,
 }
 import fixtures/servers.{default_database}
+import gleam/bit_array.{from_string}
 import gleam/option.{None, Some}
 import gleam/result.{replace}
 import gleam/string.{inspect}
@@ -160,8 +164,13 @@ fn connect_tests(version: Int) {
             ReceiveMessage,
             Send(
               message("N", <<
-                "M":utf8, "rewritten parse tree:":utf8, 0, "D":utf8,
-                tree_text:utf8, 0, 0,
+                "M":utf8,
+                "rewritten parse tree:":utf8,
+                0,
+                "D":utf8,
+                format(from_string(tree_text)):bits,
+                0,
+                0,
               >>),
             ),
             Send(message("t", <<0:16>>)),
@@ -273,8 +282,8 @@ fn error_to_string_tests() {
       "the URL asks for TLS (sslmode), and the PostgreSQL server does not offer it",
     ),
     text_case(
-      TreeFailed(TokenTooLong),
-      "the query has a name that is too long to read from PostgreSQL's analyzed query (77 bytes or more with its escapes); use a shorter name",
+      TreeFailed(UnreadableLines),
+      "cannot read PostgreSQL's analyzed query: its lines are not lines that PostgreSQL's format_node_dump writes",
     ),
     text_case(
       ColumnCountMismatch(1, 2),

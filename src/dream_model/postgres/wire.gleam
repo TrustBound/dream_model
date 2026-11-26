@@ -66,10 +66,12 @@ pub type Field {
   )
 }
 
-/// A NoticeResponse: each field as its one-letter code and its value, for
-/// example `#("M", "rewritten parse tree:")`.
+/// A NoticeResponse: each field as its one-letter code and its bytes, for
+/// example `#("M", <<"rewritten parse tree:":utf8>>)`. The bytes are not
+/// read as text: PostgreSQL's line breaks in the detail of a query tree can
+/// fall inside a character of more than one byte.
 pub type Notice {
-  Notice(fields: List(#(String, String)))
+  Notice(fields: List(#(String, BitArray)))
 }
 
 /// What Parse and Describe tell about a statement.
@@ -705,7 +707,7 @@ fn add_message(
       Ok(Response(..response, parameter_types:))
     }
     "N" -> {
-      use fields <- try(decode_fields(body, []))
+      use fields <- try(decode_byte_fields(body, []))
       Ok(Response(..response, notices: [Notice(fields), ..response.notices]))
     }
     "E" ->
@@ -804,6 +806,22 @@ fn decode_fields(
     <<code, rest:bytes>> if code != 0 -> {
       use #(value, rest) <- try(read_c_string(rest))
       decode_fields(rest, [#(byte_to_string(code), value), ..fields])
+    }
+    _ -> Ok(reverse(fields))
+  }
+}
+
+fn decode_byte_fields(
+  body: BitArray,
+  fields: List(#(String, BitArray)),
+) -> Result(List(#(String, BitArray)), WireError) {
+  case body {
+    <<code, rest:bytes>> if code != 0 -> {
+      use #(value, rest) <- try(
+        split_at_zero(rest)
+        |> replace_error(ProtocolViolation("a string has no terminator")),
+      )
+      decode_byte_fields(rest, [#(byte_to_string(code), value), ..fields])
     }
     _ -> Ok(reverse(fields))
   }

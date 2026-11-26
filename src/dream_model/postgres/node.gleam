@@ -17,9 +17,10 @@
 //// name as the field's value, the same as PostgreSQL's own reader, which
 //// knows each field.
 
+import gleam/bit_array
 import gleam/dict.{type Dict, delete, get, insert, map_values, new}
 import gleam/int.{to_string}
-import gleam/list.{drop, map, reverse}
+import gleam/list.{drop, length, map, reverse, take_while}
 import gleam/result.{replace_error, try, unwrap}
 import gleam/string.{
   from_utf_codepoints, starts_with, to_utf_codepoints, utf_codepoint_to_int,
@@ -70,6 +71,11 @@ type Token {
   /// `raw` is the token as written, `text` the token without escapes and
   /// quotes.
   Word(raw: String, text: String)
+  /// A token that starts with a quote and does not end with a quote of its
+  /// own. PostgreSQL's `outToken` puts a backslash before a quote at the
+  /// start of a name, so only a string starts with a quote, and a string
+  /// always ends with one.
+  Unclosed(raw: String)
 }
 
 type CharacterClass {
@@ -87,6 +93,220 @@ pub fn parse(text: String) -> Result(Node, ParseError) {
     [] -> Ok(value)
     [token, ..] -> Error(UnexpectedToken(token_to_string(token)))
   }
+}
+
+/// Returns the tokens of node text as they are written, for example
+/// `["{", "QUERY", ":a", "1", "}"]`. Spaces and newlines between tokens are
+/// not tokens.
+pub fn tokens(text: String) -> List(String) {
+  tokenize(to_utf_codepoints(text), []) |> map(token_to_string)
+}
+
+/// True when the tokens of `text`, without its last token, can start node
+/// text as PostgreSQL's node writer (src/backend/nodes/outfuncs.c) writes
+/// it. The last token can go on after the end of `text`, so it is not
+/// checked. The rules are those of the writer, not of this reader:
+///
+/// - a field label is followed by exactly one value: a token, `<>`, a node
+///   or a list;
+/// - `:constvalue` is followed by `<>`, or by a length and its bytes in
+///   brackets (`outDatum`);
+/// - `:eclass` and `:rinfos` are followed by integers
+///   (`_outForeignKeyOptInfo`);
+/// - a node can have words between its name and its first label
+///   (`_outA_Expr`, `_outA_Const`);
+/// - the fields of an extensible node are not checked
+///   (`_outExtensibleNode`);
+/// - a token that starts with a quote ends with a quote of its own.
+pub fn valid_prefix(text: String) -> Bool {
+  let all = tokenize(to_utf_codepoints(text), [])
+  let checked = list.take(all, length(all) - 1)
+  check_tokens(checked, [Top]) |> result.is_ok
+}
+
+/// The node writer's rules (see `valid_prefix`) checked on text that comes
+/// in pieces: the places after the tokens so far, and the bytes of the
+/// last token, which the next piece can go on.
+pub opaque type Writer {
+  Writer(places: List(Place), partial: BitArray)
+}
+
+/// A writer before any text.
+pub fn writer() -> Writer {
+  Writer(places: [Top], partial: <<>>)
+}
+
+/// Checks each token that ends in `bytes`, after the text so far. A token
+/// that can go on is kept for the next piece. `bytes` can end inside a
+/// UTF-8 character.
+pub fn feed(writer: Writer, bytes: BitArray) -> Result(Writer, Nil) {
+  let buffer = bit_array.append(writer.partial, bytes)
+  use #(text, rest) <- try(utf8_prefix(buffer, 0))
+  let all = tokenize(to_utf_codepoints(text), [])
+  let #(complete, open) = case ends_token(text), reverse(all) {
+    True, _ | _, [] -> #(all, <<>>)
+    False, [last, ..before] -> #(
+      reverse(before),
+      bit_array.from_string(token_to_string(last)),
+    )
+  }
+  use places <- try(check_tokens(complete, writer.places))
+  Ok(Writer(places:, partial: bit_array.append(open, rest)))
+}
+
+/// True when the text fed to the writer is whole node text: its last
+/// token follows the rules, and each node and each list is closed.
+pub fn finished(writer: Writer) -> Bool {
+  case bit_array.to_string(writer.partial) {
+    Ok(text) ->
+      check_tokens(tokenize(to_utf_codepoints(text), []), writer.places)
+      == Ok([])
+    Error(Nil) -> False
+  }
+}
+
+/// The bytes as UTF-8 text, and at most 3 bytes at the end that are not
+/// UTF-8 yet: the start of a character that the next piece completes. Other
+/// bytes that are not UTF-8 give `Error(Nil)`.
+fn utf8_prefix(bytes: BitArray, cut: Int) -> Result(#(String, BitArray), Nil) {
+  let size = bit_array.byte_size(bytes) - cut
+  case cut > 3 {
+    True -> Error(Nil)
+    False ->
+      case bit_array.slice(bytes, 0, size) |> result.try(bit_array.to_string) {
+        Ok(text) ->
+          Ok(#(text, bit_array.slice(bytes, size, cut) |> unwrap(<<>>)))
+        Error(Nil) -> utf8_prefix(bytes, cut + 1)
+      }
+  }
+}
+
+/// True when the last character of `text` ends a token: a space, a
+/// newline, a tab or a delimiter that no backslash escapes.
+fn ends_token(text: String) -> Bool {
+  let characters = reverse(to_utf_codepoints(text))
+  case characters {
+    [] -> True
+    [last, ..before] ->
+      case classify(last) {
+        Space | Delimiter(_) -> even_backslashes(before)
+        Backslash | Other -> False
+      }
+  }
+}
+
+/// Where a token of node text is.
+type Place {
+  /// The first value of the text.
+  Top
+  /// After `{`: the name of the node.
+  NodeName
+  /// In a node, before its first label: words or a label.
+  BeforeLabel
+  /// In a node, after a value: a label or `}`.
+  AfterValue
+  /// After a label: its value.
+  Value(label: String)
+  /// After `:constvalue N`: the `[`.
+  DatumOpen
+  /// In `[ ... ]`: bytes or `]`.
+  DatumBytes
+  /// After `:eclass` or `:rinfos`: integers, a label or `}`.
+  IntegerRun
+  /// After `(`: the kind of a list of numbers, an item or `)`.
+  ListStart
+  /// In a list: an item or `)`.
+  ListItems
+  /// In a list of numbers: numbers or `)`.
+  NumberItems
+  /// In an extensible node, at a depth of nesting.
+  Unchecked(depth: Int)
+}
+
+/// The places after the tokens, or `Error(Nil)` when a token breaks a
+/// rule.
+fn check_tokens(
+  tokens: List(Token),
+  places: List(Place),
+) -> Result(List(Place), Nil) {
+  case tokens, places {
+    [], _ -> Ok(places)
+    [token, ..rest], [place, ..outer] ->
+      step(token, place, outer) |> try(check_tokens(rest, _))
+    [_, ..], [] -> Error(Nil)
+  }
+}
+
+/// The places after `token` at `place`, with `outer` the places around it.
+fn step(
+  token: Token,
+  place: Place,
+  outer: List(Place),
+) -> Result(List(Place), Nil) {
+  case place, token {
+    _, Unclosed(_) -> Error(Nil)
+    Unchecked(depth), OpenNode | Unchecked(depth), OpenList ->
+      Ok([Unchecked(depth + 1), ..outer])
+    Unchecked(0), CloseNode -> Ok(outer)
+    Unchecked(depth), CloseNode | Unchecked(depth), CloseList ->
+      Ok([Unchecked(depth - 1), ..outer])
+    Unchecked(_), Word(..) -> Ok([place, ..outer])
+    NodeName, Word(raw: "EXTENSIBLENODE", ..) -> Ok([Unchecked(0), ..outer])
+    NodeName, Word(..) -> Ok([BeforeLabel, ..outer])
+    BeforeLabel, Word(raw: ":" <> label, ..) if label != "" ->
+      Ok([label_place(label), ..outer])
+    BeforeLabel, Word(..) -> Ok([BeforeLabel, ..outer])
+    BeforeLabel, CloseNode | AfterValue, CloseNode | IntegerRun, CloseNode ->
+      Ok(outer)
+    AfterValue, Word(raw: ":" <> label, ..)
+    | IntegerRun, Word(raw: ":" <> label, ..)
+      if label != ""
+    -> Ok([label_place(label), ..outer])
+    IntegerRun, Word(raw:, ..) -> number_place(raw, IntegerRun, outer)
+    Value("constvalue"), Word(raw: "<>", ..) -> Ok([AfterValue, ..outer])
+    Value("constvalue"), Word(raw:, ..) -> number_place(raw, DatumOpen, outer)
+    DatumOpen, Word(raw: "[", ..) -> Ok([DatumBytes, ..outer])
+    DatumBytes, Word(raw: "]", ..) -> Ok([AfterValue, ..outer])
+    DatumBytes, Word(raw:, ..) -> number_place(raw, DatumBytes, outer)
+    Value(_), _ -> value_step(token, [AfterValue, ..outer])
+    Top, _ -> value_step(token, outer)
+    ListStart, Word(raw: "i", ..)
+    | ListStart, Word(raw: "o", ..)
+    | ListStart, Word(raw: "x", ..)
+    | ListStart, Word(raw: "b", ..)
+    -> Ok([NumberItems, ..outer])
+    ListStart, CloseList | ListItems, CloseList | NumberItems, CloseList ->
+      Ok(outer)
+    ListStart, _ | ListItems, _ -> value_step(token, [ListItems, ..outer])
+    NumberItems, Word(raw:, ..) -> number_place(raw, NumberItems, outer)
+    _, _ -> Error(Nil)
+  }
+}
+
+/// A value: a token, `<>`, a node or a list. `after` is where the text
+/// goes on after the value.
+fn value_step(token: Token, after: List(Place)) -> Result(List(Place), Nil) {
+  case token {
+    Word(..) -> Ok(after)
+    OpenNode -> Ok([NodeName, ..after])
+    OpenList -> Ok([ListStart, ..after])
+    CloseNode | CloseList | Unclosed(_) -> Error(Nil)
+  }
+}
+
+fn label_place(label: String) -> Place {
+  case label {
+    "eclass" | "rinfos" -> IntegerRun
+    _ -> Value(label)
+  }
+}
+
+fn number_place(
+  raw: String,
+  next: Place,
+  outer: List(Place),
+) -> Result(List(Place), Nil) {
+  int.parse(raw) |> result.replace([next, ..outer])
 }
 
 /// Returns a readable message for a parse error.
@@ -230,14 +450,35 @@ fn read_word_from(
 
 /// `raw` and `text` hold the characters in reverse order. A token that
 /// starts with a quote is a string: its text is without the first and the
-/// last character.
+/// last character, and the last character is a quote that no backslash
+/// escapes.
 fn make_word(raw: List(UtfCodepoint), text: List(UtfCodepoint)) -> Token {
-  let raw = from_utf_codepoints(reverse(raw))
-  let text = case starts_with(raw, "\""), text {
-    True, [_last, _, ..] -> text |> drop(1) |> reverse |> drop(1)
-    _, _ -> reverse(text)
+  let written = from_utf_codepoints(reverse(raw))
+  case starts_with(written, "\""), raw {
+    False, _ -> Word(raw: written, text: from_utf_codepoints(reverse(text)))
+    True, [last, _, ..] -> {
+      let closed =
+        utf_codepoint_to_int(last) == 34 && even_backslashes(drop(raw, 1))
+      case closed {
+        True ->
+          Word(
+            raw: written,
+            text: text |> drop(1) |> reverse |> drop(1) |> from_utf_codepoints,
+          )
+        False -> Unclosed(written)
+      }
+    }
+    True, _ -> Unclosed(written)
   }
-  Word(raw:, text: from_utf_codepoints(text))
+}
+
+/// True when the run of backslashes at the start of `characters` is even.
+fn even_backslashes(characters: List(UtfCodepoint)) -> Bool {
+  let run =
+    take_while(characters, fn(character) {
+      utf_codepoint_to_int(character) == 92
+    })
+  length(run) % 2 == 0
 }
 
 fn classify(character: UtfCodepoint) -> CharacterClass {
@@ -258,7 +499,7 @@ fn token_to_string(token: Token) -> String {
     CloseNode -> "}"
     OpenList -> "("
     CloseList -> ")"
-    Word(raw:, ..) -> raw
+    Word(raw:, ..) | Unclosed(raw) -> raw
   }
 }
 

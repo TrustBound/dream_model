@@ -17,14 +17,14 @@ import dream_model/nullability.{
   hint_error_to_string,
 }
 import dream_model/nullability/reason.{NotNullInSchema}
-import dream_model/postgres/tree.{TokenTooLong}
+import dream_model/postgres/tree.{WrongQueryCount}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
 import fixtures/model_database.{url}
 import gleam/list.{append}
 import gleam/result
-import gleam/string.{inspect, repeat}
+import gleam/string.{inspect}
 
 const folder = "src/app/models/user/"
 
@@ -363,10 +363,14 @@ fn refusal_tests(version: Int) {
     ),
     #(
       "gives another error of the analysis at the statement",
-      "long.sql",
-      "-- returns: one\nselect 1 as \"" <> repeat("(", 40) <> "\"",
+      "quiet.sql",
+      "-- returns: none\ninsert into quiet values (1)",
       [
-        problem("long.sql", 2, error_to_string(TreeFailed(TokenTooLong))),
+        problem(
+          "quiet.sql",
+          2,
+          error_to_string(TreeFailed(WrongQueryCount(0, 0))),
+        ),
       ],
     ),
     #(

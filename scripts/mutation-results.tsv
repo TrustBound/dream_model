@@ -24,6 +24,7 @@ model error hints: refuse the old not found hint	16	1184569a5a722e8c	4950de1+cha
 model error hints: refuse the old unique hint	16	1184569a5a722e8c	4950de1+changes	killed	2	own modules
 model error: Conflict keeps the cause	16	91ec0e4ee68818e0	4950de1+changes	killed	1	own modules
 model error: Failed keeps the cause	16	d4f74b759affa2e8	4950de1+changes	killed	1	own modules
+model error: a foreign key or check violation is Invalid	16	88eb902e26ef463b	82c3701+changes	killed	4	own modules
 model error: a hinted unique violation is Conflict	16	91ec0e4ee68818e0	4950de1+changes	killed	1	own modules
 model error: a hinted violation carries its variant	16	91ec0e4ee68818e0	4950de1+changes	killed	1	own modules
 model error: a timeout is Timeout	16	d4f74b759affa2e8	4950de1+changes	killed	1	own modules
@@ -75,6 +76,19 @@ parameter: target is not a table	16	21c407f521e3a1bb	a48fefc	killed	1	own module
 parameter: target or partition is not a table	16	37eed5935000a6da	a48fefc	killed	5	own modules
 parameter: view WITH CHECK OPTION	16	21c407f521e3a1bb	a48fefc	killed	2	own modules
 parameter: whole-row CHECK	16	05681e27118cf212	a48fefc	killed	3	own modules
+rejoin: a label has one value	16	ca9ed8558a0c3ae3	82c3701+changes	killed	12	own modules
+rejoin: a newline is text only after a backslash	16	fb592b2d4ff12c36	82c3701+changes	killed	3	own modules
+rejoin: a reading that the node writer cannot write is dropped	16	e48a6469cb76a808	82c3701+changes	killed	4	own modules
+rejoin: a short line drops a space only before a run with no space	16	aaaeb670cfd64245	82c3701+changes	killed	14	own modules
+rejoin: a short line ends at a dropped space	16	e48a6469cb76a808	82c3701+changes	killed	52	own modules
+rejoin: a space next to a delimiter gives the same tokens	16	3c1a32249b2031cf	82c3701+changes	killed	1	own modules
+rejoin: a string token ends with its own quote	16	ca9ed8558a0c3ae3	82c3701+changes	killed	4	own modules
+rejoin: each reading is checked with format	16	11ff0b6edd1857ec	82c3701+changes	killed	24	own modules
+rejoin: format breaks at the last space	16	c2e0a94981db4749	82c3701+changes	killed	47	own modules
+rejoin: format drops the space after a full line	16	c2e0a94981db4749	82c3701+changes	killed	53	own modules
+rejoin: the catalog column names choose a reading	16	d92b3b709609705b	82c3701+changes	killed	1	own modules
+rejoin: the range table entries choose a reading	16	ebf0973bb65e0168	82c3701+changes	killed	2	own modules
+rejoin: two agreeing readings are refused	16	d08ac93ce327a9eb	82c3701+changes	killed	1	own modules
 trigger: INSTEAD OF row bit	16	ce77ddd6bbe804d2	a48fefc	killed	1	own modules
 trigger: statement-level BEFORE	16	ce77ddd6bbe804d2	a48fefc	killed	1	own modules
 types: array elements: Option type	16	f52b0cd8ef947025	066a7ef+changes	killed	2	own modules

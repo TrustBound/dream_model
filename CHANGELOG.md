@@ -169,6 +169,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The guides: Getting started, Hints, Why is this column Option?, Types,
   Errors, CI and schema drift, and Command reference.
 
+- A name of any length reads back from PostgreSQL's analyzed query. The
+  refusal of a token of 77 bytes or more is gone. PostgreSQL's
+  `format_node_dump` breaks the notice text into lines of 78 bytes, and
+  `dream_model/postgres/node_dump` undoes its three rules exactly: a line
+  shorter than 78 bytes, or of 78 bytes with a space at a position from 1
+  to 77, ends where a space was dropped. A line of 78 bytes with no such
+  space can also end in a token, and a newline after a backslash can be a
+  newline of a name. A reading must be text that the node writer
+  (outfuncs.c) can write: one value after each field label, and a closed
+  quote at the end of each string. Its result column names must be the
+  names from Describe, its tables must have the column names of the
+  catalog, and each range table entry must have one column name for each
+  of its columns, with the names of its alias first. When two readings
+  still agree, `capture` refuses the query with `AmbiguousLineBreak` and
+  names the token. The tests on PostgreSQL 16 to 19 found no query with
+  two such readings.
+- A space of a name at a line break was read as a newline. It is a space
+  again.
+- A UTF-8 character that a line break splits no longer fails the
+  connection: a notice keeps its fields as bytes.
+
 ### Testing
 - The constraint types, on PostgreSQL 16, 17, 18 and 19: 3415 tests, 0
   failed, 100.0% line coverage (2765 of 2765 lines). `make check` took

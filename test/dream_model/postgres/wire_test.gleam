@@ -24,7 +24,7 @@ import fixtures/fake_server.{
   start, start_with_query,
 }
 import fixtures/servers.{default_database}
-import gleam/list.{append, filter_map}
+import gleam/list.{append, filter_map, key_find}
 import gleam/option.{None, Some}
 import gleam/result.{map_error, try, unwrap}
 import gleam/string.{inspect}
@@ -320,11 +320,11 @@ fn server_tests(version: Int) {
         wire.describe(connection, "select 1")
         |> result.map(fn(description) {
           filter_map(description.notices, fn(notice) {
-            get_field(notice.fields, "M")
+            key_find(notice.fields, "M")
           })
         })
       },
-      Ok(["parse tree:"]),
+      Ok([<<"parse tree:":utf8>>]),
     ),
     it("connect sends the startup options", fn() {
       // Arrange
@@ -761,7 +761,7 @@ fn malformed_message_tests() {
         message("N", <<"M":utf8, "hello":utf8, 0, 0>>),
         message("n", <<>>),
       ],
-      Ok(Description([], [], [Notice([#("M", "hello")])])),
+      Ok(Description([], [], [Notice([#("M", <<"hello":utf8>>)])])),
     ),
   ])
 }

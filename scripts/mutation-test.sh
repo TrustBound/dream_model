@@ -108,6 +108,11 @@ model="src/dream_model/generator/model.gleam"
 command="src/dream_model/command.gleam"
 wire="src/dream_model/postgres/wire.gleam"
 scram="src/dream_model/postgres/scram.gleam"
+node_dump="src/dream_model/postgres/node_dump.gleam"
+tree="src/dream_model/postgres/tree.gleam"
+node="src/dream_model/postgres/node.gleam"
+# The test files that kill the mutants of the line breaks.
+rejoin_tests="test/dream_model/postgres/node_test.gleam test/dream_model/postgres/node_dump_test.gleam test/fixtures/line_breaks.gleam test/dream_model/postgres/rejoin_test.gleam test/dream_model/postgres/tree_test.gleam"
 database_types="src/dream_model/generator/database_types.gleam"
 # The test files that kill the mutants of the NULL rules.
 rule_tests="test/dream_model/nullability/attack_test.gleam test/fixtures/attack_database.gleam test/fixtures/harness.gleam test/dream_model/nullability/rules_test.gleam test/dream_model/command_test.gleam"
@@ -302,6 +307,73 @@ mutant() {
   printf '%s' "$5" > "$definition/replacement"
   printf '%s' "$6" > "$definition/tests"
 }
+
+# --- Line breaks of the analyzed query ---------------------------------------
+
+mutant "rejoin: format drops the space after a full line" "16" "$node_dump" \
+  'case byte_at(rest, line_length) == space {' \
+  'case False {' \
+  "$rejoin_tests"
+
+mutant "rejoin: format breaks at the last space" "16" "$node_dump" \
+  'case last_space(line, line_length - 1) {' \
+  'case Error(Nil) {' \
+  "$rejoin_tests"
+
+mutant "rejoin: each reading is checked with format" "16" "$node_dump" \
+  '|> list.filter(fn(text) { format(text) == output })' \
+  '|> list.filter(fn(_text) { True })' \
+  "$rejoin_tests"
+
+mutant "rejoin: a newline is text only after a backslash" "16" "$node_dump" \
+  'position < line_length && before == backslash' \
+  'position < line_length' \
+  "$rejoin_tests"
+
+mutant "rejoin: a short line drops a space only before a run with no space" "16" "$node_dump" \
+  'case no_space(next, 0, line_length - position) {' \
+  'case True {' \
+  "$rejoin_tests"
+
+mutant "rejoin: a short line ends at a dropped space" "16" "$node_dump" \
+  '    True -> <<line:bits, space>>' \
+  '    True -> line' \
+  "$rejoin_tests"
+
+mutant "rejoin: a space next to a delimiter gives the same tokens" "16" "$node_dump" \
+  '  last_is_delimiter || { is_delimiter(next) && !escapes_next }' \
+  '  last_is_delimiter && { is_delimiter(next) && !escapes_next }' \
+  "$rejoin_tests"
+
+mutant "rejoin: a reading that the node writer cannot write is dropped" "16" "$node_dump" \
+  '    Error(Nil) -> []' \
+  '    Error(Nil) -> read_lines(next, previous, pieces, node.writer())' \
+  "$rejoin_tests"
+
+mutant "rejoin: the range table entries choose a reading" "16" "$tree" \
+  '    list.take(names, length(alias)) == alias && counted' \
+  '    True' \
+  "$rejoin_tests"
+
+mutant "rejoin: the catalog column names choose a reading" "16" "$tree" \
+  '        name && columns == relation.columns' \
+  '        name || columns != relation.columns' \
+  "$rejoin_tests"
+
+mutant "rejoin: two agreeing readings are refused" "16" "$tree" \
+  '          Error(AmbiguousLineBreak(differing_token(reading.0, other.0)))' \
+  '          Ok(other.1)' \
+  "$rejoin_tests"
+
+mutant "rejoin: a string token ends with its own quote" "16" "$node" \
+  '    _, Unclosed(_) -> Error(Nil)' \
+  '    _, Unclosed(_) -> Ok([place, ..outer])' \
+  "$rejoin_tests"
+
+mutant "rejoin: a label has one value" "16" "$node" \
+  '    Value(_), _ -> value_step(token, [AfterValue, ..outer])' \
+  '    Value(_), _ -> value_step(token, [BeforeLabel, ..outer])' \
+  "$rejoin_tests"
 
 # --- Result columns ---------------------------------------------------------
 
