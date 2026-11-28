@@ -1,7 +1,7 @@
 <div align="center">
   <img src="https://raw.githubusercontent.com/TrustBound/dream/main/ricky_and_lucy.png" alt="Ricky Moony and Lucy, a moon shaped mascot for Dream with the star shaped mascot for Gleam, each with cute cartoon eyes and a smile" width="200">
 
-<b>Typed PostgreSQL models for Gleam, written from your SQL files</b>
+<b>Your SQL, as typed Gleam functions.</b>
 
 </div>
 
@@ -20,7 +20,7 @@
 
 ## What is Dream Model?
 
-Dream Model writes the database layer of any Gleam app from your SQL. You write one `.sql` file for each query, and it checks each statement against your PostgreSQL database and writes one typed Gleam module with a function for each file. A column is an `Option` only when PostgreSQL can return NULL for it, and every failure comes back as a Dream Errors value your app can match on. It runs at development time, so your app does not run it.
+Dream Model turns the SQL you write into typed Gleam functions. You write the queries in plain SQL, and it writes the code that runs them, with types that match your real database. It checks every query against that database, so you find out about a mistake before your users do. It works at development time, so your app ships with plain code and nothing extra to run.
 
 ## Features
 
