@@ -4,15 +4,14 @@
 import dream_model/postgres/node.{
   type Node, type ParseError, Bitmapset, Empty, IntegerList, Integers, NodeList,
   NotAnInteger, Oids, Record, Token, TransactionIds, UnexpectedEnd,
-  UnexpectedToken, feed, finished, get_field, get_item, integer, integers, items,
-  node_name, parse, remove_locations, tokens, valid_prefix, writer,
+  UnexpectedToken, get_field, get_item, integer, integers, items, node_name,
+  parse, remove_locations, tokens,
 }
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
 import gleam/dict.{from_list}
-import gleam/list.{try_fold}
-import gleam/result.{map, unwrap}
+import gleam/result.{unwrap}
 
 pub fn tests() -> TestSuite {
   describe("dream_model/postgres/node", [
@@ -20,148 +19,7 @@ pub fn tests() -> TestSuite {
     name_tests(),
     parse_error_tests(),
     accessor_tests(),
-    valid_prefix_tests(),
     tokens_tests(),
-    writer_tests(),
-  ])
-}
-
-fn writer_case(
-  name: String,
-  pieces: List(BitArray),
-  expected: Result(Bool, Nil),
-) {
-  it("writer " <> name, fn() {
-    // Act
-    let result =
-      try_fold(pieces, writer(), feed)
-      |> map(finished)
-
-    // Assert
-    result
-    |> should
-    |> be_equal(expected)
-    |> or_fail_with("Expected the writer's check")
-  })
-}
-
-fn writer_tests() {
-  group("writer", [
-    writer_case(
-      "accepts node text in pieces",
-      [<<"({A :b x":utf8>>, <<"y})":utf8>>],
-      Ok(True),
-    ),
-    writer_case(
-      "accepts an empty first piece",
-      [<<>>, <<"(a)":utf8>>],
-      Ok(True),
-    ),
-    writer_case(
-      "accepts an empty piece",
-      [<<"(a":utf8>>, <<>>, <<")":utf8>>],
-      Ok(True),
-    ),
-    writer_case(
-      "waits for the rest of a UTF-8 character",
-      [<<"(a", 0xC3>>, <<0xA9, ")">>],
-      Ok(True),
-    ),
-    writer_case(
-      "refuses text that ends inside a character",
-      [<<"(a", 0xC3>>],
-      Ok(False),
-    ),
-    writer_case(
-      "refuses bytes that are not UTF-8",
-      [<<"(a", 0xC3, " b", 0xA9, ")">>],
-      Error(Nil),
-    ),
-    writer_case(
-      "refuses a token that breaks a rule",
-      [<<"{A :b 1 2 ":utf8>>],
-      Error(Nil),
-    ),
-    writer_case("refuses text that is not closed", [<<"(a":utf8>>], Ok(False)),
-  ])
-}
-
-fn prefix_case(name: String, text: String, expected: Bool) {
-  it("valid_prefix " <> name, fn() {
-    // Act
-    let valid = valid_prefix(text)
-
-    // Assert
-    valid
-    |> should
-    |> be_equal(expected)
-    |> or_fail_with("Expected the check of the node writer's rules")
-  })
-}
-
-/// Each text ends with a token that is not checked.
-fn valid_prefix_tests() {
-  group("valid_prefix", [
-    prefix_case(
-      "accepts each kind of value",
-      "({QUERY :a 1 :b <> :c (i 1 2) :d (1 \"x\") :e {X} :f () :g :h}) x",
-      True,
-    ),
-    prefix_case("refuses two values after a label", "{A :b 1 2 :c 3} x", False),
-    prefix_case(
-      "accepts a datum",
-      "{CONST :constvalue 4 [ 1 0 0 0 ] :x 1} x",
-      True,
-    ),
-    prefix_case("accepts a NULL datum", "{CONST :constvalue <> :x 1} x", True),
-    prefix_case(
-      "refuses a datum with no length",
-      "{CONST :constvalue x} x",
-      False,
-    ),
-    prefix_case(
-      "refuses a datum with no bracket",
-      "{CONST :constvalue 4 ( } x",
-      False,
-    ),
-    prefix_case(
-      "refuses a datum with a word",
-      "{CONST :constvalue 1 [ a ] } x",
-      False,
-    ),
-    prefix_case(
-      "accepts the integers of :eclass and :rinfos",
-      "{FKEY :eclass 1 0 1 :rinfos 2 3} x",
-      True,
-    ),
-    prefix_case("refuses a word after :eclass", "{FKEY :eclass a} x", False),
-    prefix_case(
-      "accepts words before the first label",
-      "{AEXPR IN :name 1} x",
-      True,
-    ),
-    prefix_case("accepts a node with no field", "{AEXPR} x", True),
-    prefix_case(
-      "does not check an extensible node",
-      "{EXTENSIBLENODE :extnodename x :y 1 2 3 {A} (b) ((1)) } x",
-      True,
-    ),
-    prefix_case(
-      "refuses a string with no closing quote",
-      "{A :b \"abc def} x",
-      False,
-    ),
-    prefix_case(
-      "refuses a string that ends with an escaped quote",
-      "(\"a\\\" b) x",
-      False,
-    ),
-    prefix_case("refuses a closing parenthesis first", ") x", False),
-    prefix_case("refuses a word in a list of numbers", "(i a) x", False),
-    prefix_case("refuses a brace that closes a list", "(1 }) x", False),
-    prefix_case("refuses a token after the first value", "1 2 x", False),
-    prefix_case("refuses a node with no name", "{( x", False),
-    prefix_case("refuses a closing brace after a label", "{A :b } x", False),
   ])
 }
 

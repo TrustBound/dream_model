@@ -110,9 +110,8 @@ wire="src/dream_model/postgres/wire.gleam"
 scram="src/dream_model/postgres/scram.gleam"
 node_dump="src/dream_model/postgres/node_dump.gleam"
 tree="src/dream_model/postgres/tree.gleam"
-node="src/dream_model/postgres/node.gleam"
 # The test files that kill the mutants of the line breaks.
-rejoin_tests="test/dream_model/postgres/node_test.gleam test/dream_model/postgres/node_dump_test.gleam test/fixtures/pretty_format.gleam test/dream_model/postgres/rejoin_test.gleam test/dream_model/postgres/tree_test.gleam"
+rejoin_tests="test/dream_model/postgres/node_dump_test.gleam test/fixtures/pretty_format.gleam test/dream_model/postgres/hostile_names_test.gleam test/dream_model/postgres/rejoin_test.gleam test/dream_model/postgres/tree_test.gleam"
 database_types="src/dream_model/generator/database_types.gleam"
 # The test files that kill the mutants of the NULL rules.
 rule_tests="test/dream_model/nullability/attack_test.gleam test/fixtures/attack_database.gleam test/fixtures/harness.gleam test/dream_model/nullability/rules_test.gleam test/dream_model/command_test.gleam"
@@ -338,16 +337,6 @@ mutant "rejoin: the count of labels decides the space after a name" "16" "$node_
 mutant "rejoin: each label after a name is counted" "16" "$node_dump" \
   '        NodeFrame(joint: Some(joint), labels: labels + 1),' \
   '        NodeFrame(joint: Some(joint), labels:),' \
-  "$rejoin_tests"
-
-mutant "rejoin: a string token ends with its own quote" "16" "$node" \
-  '    _, Unclosed(_) -> Error(Nil)' \
-  '    _, Unclosed(_) -> Ok([place, ..outer])' \
-  "$rejoin_tests"
-
-mutant "rejoin: a label has one value" "16" "$node" \
-  '    Value(_), _ -> value_step(token, [AfterValue, ..outer])' \
-  '    Value(_), _ -> value_step(token, [BeforeLabel, ..outer])' \
   "$rejoin_tests"
 
 # --- Result columns ---------------------------------------------------------
