@@ -1,325 +1,433 @@
-//// The line breaks that PostgreSQL puts into the node text of a LOG
-//// notice, and their exact inverse.
+//// Reads the node text back from the lines of a LOG notice.
 ////
-//// With `debug_pretty_print=off`, `elog_node_display` sends the node text
-//// through `format_node_dump` (src/backend/nodes/print.c, line 97 in
-//// PostgreSQL 16, 17, 18 and 19; the function is the same in all four).
-//// It copies up to 78 bytes into a line, and then:
+//// With `debug_pretty_print=on`, `elog_node_display` sends the node text
+//// through `pretty_format_node_dump` (src/backend/nodes/print.c, lines 151
+//// to 245 in PostgreSQL 16, 17, 18 and 19; the function is the same in all
+//// four). It copies the text one byte at a time into lines of at most 78
+//// bytes, and ends each line with a newline:
 ////
-//// 1. when the next byte is a space, it ends the line there and drops
-////    that space;
-//// 2. else, when the line has a space at a position from 1 to 77, it ends
-////    the line at the last such space and drops that space;
-//// 3. else, it ends the line after the 78 bytes and drops nothing.
+//// - a `{` starts a new line, one indent level deeper (line 210);
+//// - a `:` starts a new line (line 224);
+//// - a `}` goes alone on a new line, one indent level less, and the
+////   spaces after it are dropped (line 176);
+//// - a `)` that no `)` follows ends the line, and the spaces after it are
+////   dropped (line 199);
+//// - a line of 78 bytes ends where it is full, and drops nothing.
 ////
-//// Each line ends with a newline, also the last one. A line of less than
-//// 78 bytes thus ends where a space was dropped. A line of 78 bytes that has
-//// a space at a position from 1 to 77 also ends where a space was dropped
-//// (rule 1). Only a line of 78 bytes with no space at a position from 1 to
-//// 77 has two readings: rule 1 dropped a space, or rule 3 dropped nothing.
+//// An indent level is 3 spaces, and an indent is at most 60 spaces. The
+//// formatter does not know escapes, so it counts `\{` and `\}` too.
 ////
-//// The node text can also hold newline bytes of its own: `outToken`
-//// writes a newline of a name as a backslash and the newline. So a newline
-//// is a line break only where the rules put one.
+//// So the lines are the node text, with newlines and indents added, and
+//// without the spaces after `)` and `}`. `read` takes the newlines and
+//// indents out, and then puts the spaces back. Each step reads the text
+//// once, and each has one result.
 
-import dream_model/postgres/node.{type Writer, feed, finished, writer}
-import gleam/bit_array.{byte_size}
-import gleam/list.{reverse, unique}
-import gleam/result
+import gleam/bit_array.{byte_size, slice}
+import gleam/int.{is_odd, min}
+import gleam/list.{drop, reverse}
+import gleam/option.{type Option, None, Some}
+import gleam/result.{try}
 
-/// The width of a line of `format_node_dump`.
+/// The width of a line of `pretty_format_node_dump`.
 pub const line_length = 78
 
+/// The spaces of one indent level.
+pub const indent_step = 3
+
+/// The widest indent.
+pub const widest_indent = 60
+
 const space = 32
+
+const tab = 9
 
 const newline = 10
 
 const backslash = 92
 
-/// Breaks the node text into lines exactly as PostgreSQL's
-/// `format_node_dump` does.
-pub fn format(dump: BitArray) -> BitArray {
-  format_lines(dump, [])
+const colon = 58
+
+const open_parenthesis = 40
+
+const close_parenthesis = 41
+
+const open_brace = 123
+
+const close_brace = 125
+
+/// Returns the node text that PostgreSQL formatted into `output`, byte for
+/// byte, or `Error(Nil)` when no node text gives these lines.
+pub fn read(output: BitArray) -> Result(BitArray, Nil) {
+  output |> join_lines |> try(restore_spaces)
 }
 
-fn format_lines(rest: BitArray, lines: List(BitArray)) -> BitArray {
-  let size = byte_size(rest)
-  case size {
-    0 -> bit_array.concat(reverse(lines))
-    _ if size <= line_length ->
-      bit_array.concat(reverse([<<newline>>, rest, ..lines]))
-    _ -> {
-      let line = part(rest, 0, line_length)
-      case byte_at(rest, line_length) == space {
-        True ->
-          format_lines(after(rest, line_length + 1), [
-            <<newline>>,
-            line,
-            ..lines
-          ])
-        False ->
-          case last_space(line, line_length - 1) {
-            Ok(position) ->
-              format_lines(after(rest, position + 1), [
-                <<newline>>,
-                part(line, 0, position),
-                ..lines
-              ])
-            Error(Nil) ->
-              format_lines(after(rest, line_length), [
-                <<newline>>,
-                line,
-                ..lines
-              ])
-          }
-      }
-    }
+// --- Step 1: take the newlines and the indents out --------------------------
+
+/// The node text so far: its bytes, the formatter's indent level after
+/// them, and the number of backslashes at their end.
+type Joined {
+  Joined(text: BitArray, level: Int, backslashes: Int)
+}
+
+/// Removes the newlines and the indents that the formatter added. The
+/// result is the node text without the spaces after `)` and `}`.
+fn join_lines(output: BitArray) -> Result(BitArray, Nil) {
+  start_line(output, Joined(text: <<>>, level: 0, backslashes: 0))
+}
+
+/// Removes the indent of the line that starts `rest`. A line that starts
+/// with `{` shows the indent of its new level, so all its spaces go.
+fn start_line(rest: BitArray, joined: Joined) -> Result(BitArray, Nil) {
+  let spaces = leading_spaces(rest, 0)
+  let indent = case slice(rest, spaces, 1) {
+    Ok(<<byte>>) if byte == open_brace -> spaces
+    _ -> min(joined.level * indent_step, widest_indent)
+  }
+  case rest, spaces >= indent {
+    <<>>, _ -> Ok(joined.text)
+    _, True -> read_line(after(rest, indent), indent, joined)
+    _, False -> Error(Nil)
   }
 }
 
-/// The last space at a position from `position` down to 1.
-fn last_space(line: BitArray, position: Int) -> Result(Int, Nil) {
-  case position > 0 {
-    False -> Error(Nil)
-    True ->
-      case byte_at(line, position) == space {
-        True -> Ok(position)
-        False -> last_space(line, position - 1)
-      }
-  }
-}
-
-/// Every node text that PostgreSQL's node writer can write and that
-/// `format` turns into `output`, each one time, up to the space between
-/// two tokens: where a space and no space give the same tokens (a
-/// delimiter on one side, with no backslash to escape it), only the
-/// reading with the space is given. The two readings have the same
-/// tokens, so they give the same node.
-///
-/// It reads the output line by line. A newline is a line break only where
-/// one of the three rules can put one, and it is a byte of the text only
-/// after a backslash. Each line goes to a `node.Writer`, which checks each
-/// token that ends in it by the rules of the node writer, so a reading
-/// that breaks a rule stops at the line after the break. Each reading is
-/// checked with `format` at the end, so a reading is never a text that
-/// PostgreSQL would break in another way.
-///
-/// The time is linear in the length of the output when each line break
-/// has one reading that the node writer can write. Two readings that the
-/// node writer can both write, such as `"a" "b"` and `"a""b"` in a list,
-/// double the readings for each such break.
-pub fn readings(output: BitArray) -> List(BitArray) {
-  read_with_steps(output).0
-}
-
-/// The readings of `output`, and the number of steps of the reader: one
-/// step for each byte that it looks at to find the end of a line. The
-/// tests check the bound of the reader with it.
-pub fn read_with_steps(output: BitArray) -> #(List(BitArray), Int) {
-  let #(found, steps) = read_lines(output, space, [], writer())
-  let texts =
-    found
-    |> list.map(fn(pieces) { bit_array.concat(reverse(pieces)) })
-    |> unique
-    |> list.filter(fn(text) { format(text) == output })
-  #(texts, steps)
-}
-
-/// The readings and the steps of two ways to read on.
-fn both(
-  first: #(List(List(BitArray)), Int),
-  second: #(List(List(BitArray)), Int),
-) -> #(List(List(BitArray)), Int) {
-  #(append_lists(first.0, second.0), first.1 + second.1)
-}
-
-/// The pieces of each reading, in reverse order, and the steps. `previous`
-/// is the last byte of the text before this line, and `writer` has checked
-/// the text before this line by the rules of PostgreSQL's node writer.
-fn read_lines(
-  rest: BitArray,
-  previous: Int,
-  pieces: List(BitArray),
-  writer: Writer,
-) -> #(List(List(BitArray)), Int) {
-  read_line(rest, 0, previous, pieces, writer)
-}
-
-/// Looks for the end of the line that starts `rest`, from `position` on.
+/// Copies the bytes of a line, up to the newline that ends it. `column` is
+/// the place of the first byte of `rest` in the line.
 fn read_line(
   rest: BitArray,
-  position: Int,
-  previous: Int,
-  pieces: List(BitArray),
-  writer: Writer,
-) -> #(List(List(BitArray)), Int) {
-  case position > line_length || position >= byte_size(rest) {
-    True -> #([], 1)
-    False ->
-      case byte_at(rest, position) == newline {
-        False -> {
-          let #(found, steps) =
-            read_line(rest, position + 1, previous, pieces, writer)
-          #(found, steps + 1)
-        }
-        True -> {
-          let before = case position {
-            0 -> previous
-            _ -> byte_at(rest, position - 1)
-          }
-          let as_text = case position < line_length && before == backslash {
-            True -> read_line(rest, position + 1, previous, pieces, writer)
-            False -> #([], 0)
-          }
-          let #(found, steps) =
-            both(breaks(rest, position, previous, pieces, writer), as_text)
-          #(found, steps + 1)
-        }
-      }
+  column: Int,
+  joined: Joined,
+) -> Result(BitArray, Nil) {
+  case rest {
+    <<byte, next:bytes>> if byte == newline -> read_newline(next, column, joined)
+    <<byte, next:bytes>> -> read_line(next, column + 1, keep(joined, byte))
+    _ -> Error(Nil)
   }
 }
 
-/// The readings where the newline at `position` ends the line.
-fn breaks(
-  rest: BitArray,
-  position: Int,
-  previous: Int,
-  pieces: List(BitArray),
-  writer: Writer,
-) -> #(List(List(BitArray)), Int) {
-  let line = part(rest, 0, position)
-  let next = after(rest, position + 1)
-  let last = case position {
-    0 -> previous
-    _ -> byte_at(line, position - 1)
+/// A newline is the formatter's, except after a backslash that escapes
+/// it, in a line that is not full, and before a line that does not start
+/// with a brace: then it is a byte of a name. The formatter puts its own
+/// newline before each brace.
+fn read_newline(
+  next: BitArray,
+  column: Int,
+  joined: Joined,
+) -> Result(BitArray, Nil) {
+  let escaped =
+    column < line_length
+    && is_odd(joined.backslashes)
+    && !starts_with_brace(next)
+  case escaped {
+    True -> read_line(next, column + 1, keep(joined, newline))
+    False -> start_line(next, joined)
   }
-  case position, byte_size(next) {
-    0, _ -> #([], 0)
-    _, 0 ->
-      case feed(writer, line) |> result.map(finished) {
-        Ok(True) -> #([[line, ..pieces]], 0)
-        _ -> #([], 0)
-      }
-    _, _ if position < line_length ->
-      case no_space(next, 0, line_length - position) {
-        True ->
-          go_on(next, space, [<<space>>, line, ..pieces], writer, line, True)
-        False -> #([], 0)
-      }
-    _, _ -> {
-      let with_space =
-        go_on(next, space, [<<space>>, line, ..pieces], writer, line, True)
-      let two_readings =
-        byte_at(next, 0) != space
-        && !same_tokens([line, ..pieces], last, byte_at(next, 0))
-      case two_readings {
-        False -> with_space
-        True ->
-          both(
-            with_space,
-            go_on(next, last, [line, ..pieces], writer, line, False),
-          )
-      }
+}
+
+/// Adds a byte to the text, with the indent level that the formatter
+/// counts and the run of backslashes at the end.
+fn keep(joined: Joined, byte: Int) -> Joined {
+  Joined(
+    text: <<joined.text:bits, byte>>,
+    level: level_after(joined.level, byte),
+    backslashes: backslashes_after(joined.backslashes, byte),
+  )
+}
+
+fn level_after(level: Int, byte: Int) -> Int {
+  case byte {
+    _ if byte == open_brace -> level + 1
+    _ if byte == close_brace && level > 0 -> level - 1
+    _ -> level
+  }
+}
+
+fn backslashes_after(count: Int, byte: Int) -> Int {
+  case byte == backslash {
+    True -> count + 1
+    False -> 0
+  }
+}
+
+fn leading_spaces(bytes: BitArray, count: Int) -> Int {
+  case slice(bytes, count, 1) {
+    Ok(<<byte>>) if byte == space -> leading_spaces(bytes, count + 1)
+    _ -> count
+  }
+}
+
+fn starts_with_brace(bytes: BitArray) -> Bool {
+  case slice(bytes, leading_spaces(bytes, 0), 1) {
+    Ok(<<byte>>) -> byte == open_brace || byte == close_brace
+    _ -> False
+  }
+}
+
+// --- Step 2: put the spaces back ---------------------------------------------
+
+/// A token of node text, with the place after it.
+type Token {
+  Opening(end: Int, frame: Frame)
+  Closing(end: Int)
+  Word(end: Int, start: Int)
+}
+
+/// A list, or a node. In a node, `joint` is the place of an open space:
+/// the end of a name that ends in `)` or `}` and runs on into a field
+/// label, such as `a\):colnames`. `labels` counts the field labels after
+/// it.
+type Frame {
+  ListFrame
+  NodeFrame(joint: Option(Int), labels: Int)
+}
+
+/// The lists and nodes that are open, the places of the spaces to put
+/// back (the last one first), and the end of the last token when it is a
+/// `)` or a `}`.
+type Spacing {
+  Spacing(frames: List(Frame), spaces: List(Int), closed_at: Option(Int))
+}
+
+/// Puts back the spaces that the formatter dropped after `)` and `}`.
+///
+/// After a real `)` or `}`, the node writer writes a space unless a `)` or
+/// a `}` follows. After an escaped one, a space can only end a name that
+/// is the value of a field, before the next field label. Each field has
+/// one value, so the labels from there to the next token that is not a
+/// label are field, value, field, ..., field: an odd count before a value
+/// and an even count before a `}`. Only one of "space" and "no space"
+/// gives that count.
+///
+/// Each space is decided before the next token that is not a label, so
+/// the places come in order.
+fn restore_spaces(text: BitArray) -> Result(BitArray, Nil) {
+  use spacing <- try(read_tokens(text, 0, Spacing([], [], None)))
+  Ok(insert_spaces(text, reverse(spacing.spaces), 0, <<>>))
+}
+
+fn read_tokens(
+  text: BitArray,
+  position: Int,
+  spacing: Spacing,
+) -> Result(Spacing, Nil) {
+  case next_token(text, position) {
+    Error(Nil) -> Ok(spacing)
+    Ok(token) -> {
+      use next <- try(take_token(text, token, spacing))
+      read_tokens(text, token.end, next)
     }
   }
 }
 
-/// Feeds the line, and the dropped space when there is one, to the writer,
-/// and reads the next lines when the node writer can have written them.
-fn go_on(
-  next: BitArray,
-  previous: Int,
-  pieces: List(BitArray),
-  writer: Writer,
-  line: BitArray,
-  dropped: Bool,
-) -> #(List(List(BitArray)), Int) {
-  let bytes = case dropped {
-    True -> <<line:bits, space>>
-    False -> line
-  }
-  case feed(writer, bytes) {
-    Ok(writer) -> read_lines(next, previous, pieces, writer)
-    Error(Nil) -> #([], 0)
+fn take_token(
+  text: BitArray,
+  token: Token,
+  spacing: Spacing,
+) -> Result(Spacing, Nil) {
+  let after_close = restore_after_close(spacing, token)
+  case token {
+    Opening(frame:, ..) -> Ok(open_frame(after_close, frame))
+    Closing(end:) -> close_frame(after_close, end)
+    Word(start:, end:) ->
+      Ok(take_word(after_close, part(text, start, end - start), start))
   }
 }
 
-/// True when a space between the last byte of the text so far and `next`
-/// gives the same tokens as no space: one of the two is a delimiter, and
-/// no backslash escapes it. Then the reading with the dropped space stands
-/// for both.
-fn same_tokens(pieces: List(BitArray), last: Int, next: Int) -> Bool {
-  // The line of 78 bytes is the first piece: count the backslashes before
-  // its last byte, and with that byte when it is a backslash.
-  let end = case last == backslash {
-    True -> line_length
-    False -> line_length - 1
-  }
-  let run = trailing_backslashes(pieces, end, 0)
-  let last_is_delimiter = is_delimiter(last) && run % 2 == 0
-  let escapes_next = last == backslash && run % 2 == 1
-  last_is_delimiter || { is_delimiter(next) && !escapes_next }
-}
-
-/// The number of backslashes at the end of the text so far. For a last
-/// byte that is not a backslash, the run before it.
-/// The number of backslashes before byte `end` of the last piece, also
-/// in the pieces before it when the run reaches the start of a piece.
-fn trailing_backslashes(pieces: List(BitArray), end: Int, count: Int) -> Int {
-  case pieces {
-    [] -> count
-    [piece, ..before] ->
-      case end > 0 && byte_at(piece, end - 1) == backslash {
-        True -> trailing_backslashes(pieces, end - 1, count + 1)
-        False ->
-          case end == 0 {
-            True ->
-              trailing_backslashes(before, byte_size_of_first(before), count)
-            False -> count
-          }
-      }
+/// The space after a `)` or a `}`, unless a `)` or a `}` follows.
+fn restore_after_close(spacing: Spacing, token: Token) -> Spacing {
+  case spacing.closed_at, token {
+    Some(end), Opening(..) | Some(end), Word(..) ->
+      Spacing(..spacing, spaces: [end, ..spacing.spaces], closed_at: None)
+    _, _ -> Spacing(..spacing, closed_at: None)
   }
 }
 
-fn byte_size_of_first(pieces: List(BitArray)) -> Int {
-  case pieces {
-    [piece, ..] -> byte_size(piece)
-    [] -> 0
+fn open_frame(spacing: Spacing, frame: Frame) -> Spacing {
+  let settled = settle(spacing, False)
+  Spacing(..settled, frames: [frame, ..settled.frames])
+}
+
+fn close_frame(spacing: Spacing, end: Int) -> Result(Spacing, Nil) {
+  case spacing.frames {
+    [] -> Error(Nil)
+    [_, ..] -> {
+      let settled = settle(spacing, True)
+      Ok(
+        Spacing(
+          ..settled,
+          frames: drop(settled.frames, 1),
+          closed_at: Some(end),
+        ),
+      )
+    }
   }
 }
 
-fn is_delimiter(byte: Int) -> Bool {
-  byte == 40 || byte == 41 || byte == 123 || byte == 125
-}
-
-/// True when the `count` bytes of `bytes` from `start` exist and none of
-/// them is a space.
-fn no_space(bytes: BitArray, start: Int, count: Int) -> Bool {
-  case byte_size(bytes) >= start + count {
-    False -> False
-    True -> no_space_from(bytes, start, start + count)
+/// A word in a node: a field label after an open space is counted; any
+/// other word settles the open space, and can open one of its own.
+fn take_word(spacing: Spacing, word: BitArray, start: Int) -> Spacing {
+  case spacing.frames, is_label(word) {
+    [NodeFrame(joint: Some(joint), labels:), ..outer], True ->
+      Spacing(..spacing, frames: [
+        NodeFrame(joint: Some(joint), labels: labels + 1),
+        ..outer
+      ])
+    [NodeFrame(..), ..], False ->
+      open_joint(settle(spacing, False), word, start)
+    _, _ -> spacing
   }
 }
 
-fn no_space_from(bytes: BitArray, position: Int, end: Int) -> Bool {
-  case position >= end {
-    True -> True
-    False ->
-      byte_at(bytes, position) != space
-      && no_space_from(bytes, position + 1, end)
+fn open_joint(spacing: Spacing, word: BitArray, start: Int) -> Spacing {
+  case spacing.frames, joint_length(word) {
+    [NodeFrame(..), ..outer], Ok(length) ->
+      Spacing(..spacing, frames: [
+        NodeFrame(joint: Some(start + length), labels: 0),
+        ..outer
+      ])
+    _, _ -> spacing
   }
 }
 
-fn append_lists(first: List(a), second: List(a)) -> List(a) {
-  case second {
-    [] -> first
-    _ -> list.append(first, second)
+/// Decides the open space of the innermost node at the first token after
+/// it that is not a label: a value when `closing` is False, the `}` of
+/// the node when it is True.
+fn settle(spacing: Spacing, closing: Bool) -> Spacing {
+  case spacing.frames {
+    [NodeFrame(joint: Some(joint), labels:), ..outer] ->
+      Spacing(
+        ..spacing,
+        frames: [NodeFrame(joint: None, labels: 0), ..outer],
+        spaces: add_space(spacing.spaces, joint, is_odd(labels) == closing),
+      )
+    _ -> spacing
   }
 }
 
-/// The byte at `position`. Each caller checks the size first.
-@external(erlang, "binary", "at")
-fn byte_at(bytes: BitArray, position: Int) -> Int
+fn add_space(spaces: List(Int), place: Int, wanted: Bool) -> List(Int) {
+  case wanted {
+    True -> [place, ..spaces]
+    False -> spaces
+  }
+}
+
+/// The token from `position` on, or `Error(Nil)` at the end of the text.
+fn next_token(text: BitArray, position: Int) -> Result(Token, Nil) {
+  case slice(text, position, 1) {
+    Ok(<<byte>>) if byte == space || byte == newline || byte == tab ->
+      next_token(text, position + 1)
+    Ok(<<byte>>) if byte == open_parenthesis ->
+      Ok(Opening(end: position + 1, frame: ListFrame))
+    Ok(<<byte>>) if byte == open_brace ->
+      Ok(Opening(end: position + 1, frame: NodeFrame(joint: None, labels: 0)))
+    Ok(<<byte>>) if byte == close_parenthesis || byte == close_brace ->
+      Ok(Closing(end: position + 1))
+    Ok(_) -> Ok(Word(end: word_end(text, position), start: position))
+    Error(Nil) -> Error(Nil)
+  }
+}
+
+/// The end of the word at `position`. A backslash makes the next byte part
+/// of the word.
+fn word_end(text: BitArray, position: Int) -> Int {
+  case slice(text, position, 1) {
+    Ok(<<byte>>) if byte == backslash ->
+      word_end(text, min(position + 2, byte_size(text)))
+    Ok(<<byte>>) if byte == space || byte == newline || byte == tab -> position
+    Ok(<<byte>>) if byte == open_parenthesis || byte == close_parenthesis ->
+      position
+    Ok(<<byte>>) if byte == open_brace || byte == close_brace -> position
+    Ok(_) -> word_end(text, position + 1)
+    Error(Nil) -> position
+  }
+}
+
+/// True for a field label: `:`, a letter or `_`, and then letters, digits
+/// and `_`.
+fn is_label(word: BitArray) -> Bool {
+  case word {
+    <<byte, first, rest:bytes>> if byte == colon ->
+      is_label_start(first) && all_label_bytes(rest)
+    _ -> False
+  }
+}
+
+/// The length of the name in a word that is a name ending in `)` or `}`
+/// and then a field label, such as 3 for `a\):colnames`.
+fn joint_length(word: BitArray) -> Result(Int, Nil) {
+  let label_start = label_tail_start(word, byte_size(word))
+  let joined =
+    is_closer_and_colon(slice(word, label_start - 2, 2))
+    && starts_label(slice(word, label_start, 1))
+  case joined {
+    True -> Ok(label_start - 1)
+    False -> Error(Nil)
+  }
+}
+
+/// The place of the first byte of the run of label bytes that ends at
+/// `end`.
+fn label_tail_start(word: BitArray, end: Int) -> Int {
+  case ends_with_label_byte(slice(word, end - 1, 1)) {
+    True -> label_tail_start(word, end - 1)
+    False -> end
+  }
+}
+
+fn ends_with_label_byte(found: Result(BitArray, Nil)) -> Bool {
+  case found {
+    Ok(<<byte>>) -> is_label_byte(byte)
+    _ -> False
+  }
+}
+
+fn is_closer_and_colon(found: Result(BitArray, Nil)) -> Bool {
+  case found {
+    Ok(<<closer, separator>>) ->
+      { closer == close_parenthesis || closer == close_brace }
+      && separator == colon
+    _ -> False
+  }
+}
+
+fn starts_label(found: Result(BitArray, Nil)) -> Bool {
+  case found {
+    Ok(<<byte>>) -> is_label_start(byte)
+    _ -> False
+  }
+}
+
+fn all_label_bytes(bytes: BitArray) -> Bool {
+  case bytes {
+    <<byte, rest:bytes>> -> is_label_byte(byte) && all_label_bytes(rest)
+    _ -> True
+  }
+}
+
+fn is_label_start(byte: Int) -> Bool {
+  { byte >= 65 && byte <= 90 } || { byte >= 97 && byte <= 122 } || byte == 95
+}
+
+fn is_label_byte(byte: Int) -> Bool {
+  is_label_start(byte) || { byte >= 48 && byte <= 57 }
+}
+
+/// Copies `text` with a space at each place, in order.
+fn insert_spaces(
+  text: BitArray,
+  places: List(Int),
+  copied: Int,
+  output: BitArray,
+) -> BitArray {
+  case places {
+    [] -> <<output:bits, after(text, copied):bits>>
+    [place, ..rest] ->
+      insert_spaces(text, rest, place, <<
+        output:bits,
+        part(text, copied, place - copied):bits,
+        space,
+      >>)
+  }
+}
 
 /// The `count` bytes from `start`. Each caller checks the size first.
 @external(erlang, "binary", "part")

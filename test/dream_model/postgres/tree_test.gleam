@@ -3,11 +3,10 @@
 import dream_model/postgres/node.{
   NotAnInteger, UnexpectedEnd, UnexpectedToken, node_name,
 }
-import dream_model/postgres/node_dump.{format}
 import dream_model/postgres/tree.{
-  type TreeError, AmbiguousLineBreak, NoTreeNotice, QueryFailed, UnknownVersion,
-  UnreadableLines, UnreadableTree, VersionNotTested, VersionTooOld,
-  WrongQueryCount, capture, check_version, error_to_string, tree_options,
+  type TreeError, NoTreeNotice, QueryFailed, UnknownVersion, UnreadableLines,
+  UnreadableTree, VersionNotTested, VersionTooOld, WrongQueryCount, capture,
+  check_version, error_to_string, tree_options,
 }
 import dream_model/postgres/wire.{
   type Connection, Config, ServerError, TlsRefused, close, parse_url,
@@ -20,7 +19,6 @@ import fixtures/fake_server.{
   ReceiveMessage, ReceiveStartup, Send, authentication_ok, message, ready, start,
 }
 import fixtures/servers.{default_database}
-import gleam/bit_array.{from_string}
 import gleam/list.{filter}
 import gleam/result.{map, map_error, replace, try}
 import gleam/string.{inspect, repeat}
@@ -154,90 +152,17 @@ fn capture_tests(version: Int) {
       |> be_equal(Error(NoTreeNotice))
       |> or_fail_with("Expected NoTreeNotice")
     }),
-    capture_case(
-      "chooses a reading by the columns of a join",
-      version,
-      "select 1",
-      "select 1 as one from (select 1 as "
-        <> "\""
-        <> repeat("(", 37)
-        <> "a\""
-        <> ", 2 as b) s cross join (select 3 as c) t",
-      Ok("QUERY"),
-    ),
-    capture_case(
-      "chooses a reading by the columns of the functions of a range",
-      version,
-      "select 1",
-      "select 1 as one from rows from (generate_series(1, 2), generate_series(1, 2)) as f("
-        <> "\""
-        <> repeat("(", 37)
-        <> "a\""
-        <> ", b)",
-      Ok("QUERY"),
-    ),
-    capture_case(
-      "chooses a reading by the columns of a VALUES list",
-      version,
-      "select 1",
-      "select 1 as one from (values (1, 2)) as v("
-        <> "\""
-        <> repeat("(", 37)
-        <> "a\""
-        <> ", b)",
-      Ok("QUERY"),
-    ),
-    capture_case(
-      "chooses a reading by the columns of a CTE",
-      version,
-      "select 1",
-      "with c("
-        <> "\""
-        <> repeat("(", 37)
-        <> "a\""
-        <> ", b) as (select 1, 2) select 1 as one from c",
-      Ok("QUERY"),
-    ),
-    capture_case(
-      "chooses a reading by the catalog, with a table alias, a dropped column and a table with no column",
-      version,
-      "create temporary table zero_columns (); create temporary table two_columns (a int, x int, b int, c int); alter table two_columns drop column x",
-      "select 1 as one from zero_columns, two_columns as t("
-        <> "\""
-        <> repeat("(", 37)
-        <> "a\""
-        <> ", b)",
-      Ok("QUERY"),
-    ),
     fake_case(
       "returns UnreadableLines for a notice whose lines PostgreSQL cannot write",
       <<"({QUERY":utf8>>,
       Error(UnreadableLines),
     ),
     fake_case(
-      "returns UnreadableLines when no reading of a line break is node text",
-      <<repeat("(", 78):utf8, "\nb\n":utf8>>,
+      "returns UnreadableLines when the names are not UTF-8",
+      <<"(\"":utf8, 255, "\")\n":utf8>>,
       Error(UnreadableLines),
     ),
-    fake_case(
-      "returns UnreadableLines when no reading has the columns of its entry",
-      format(from_string(
-        "({QUERY :commandType 1 :canSetTag true :rtable ({RANGETBLENTRY :eref {ALIAS :aliasname s :colnames (\""
-        <> repeat("\\(", 37)
-        <> "a\" \"b\")} :rtekind 1 :subquery {QUERY :targetList ({TARGETENTRY :resjunk false} {TARGETENTRY :resjunk false} {TARGETENTRY :resjunk false})}})})",
-      )),
-      Error(UnreadableLines),
-    ),
-    fake_case(
-      "returns AmbiguousLineBreak when two readings of a list agree",
-      format(from_string(
-        "({QUERY :commandType 1 :canSetTag true :targetList <> :x (\""
-        <> repeat("\\(", 37)
-        <> "a\" \"b\")})",
-      )),
-      Error(AmbiguousLineBreak("\"" <> repeat("\\(", 37) <> "a\"\"b\"")),
-    ),
-    it("returns UnreadableLines for a notice that is not node text", fn() {
+    it("returns UnreadableTree for a notice that is not whole node text", fn() {
       // Arrange
       let notice =
         message("N", <<
@@ -265,8 +190,8 @@ fn capture_tests(version: Int) {
       captured
       |> replace(Nil)
       |> should
-      |> be_equal(Error(UnreadableLines))
-      |> or_fail_with("Expected UnreadableLines")
+      |> be_equal(Error(UnreadableTree(UnexpectedEnd)))
+      |> or_fail_with("Expected UnreadableTree")
     }),
   ])
 }
@@ -342,15 +267,11 @@ fn error_to_string_tests() {
     ),
     text_case(
       NoTreeNotice,
-      "PostgreSQL sent no analyzed query; the connection must use the options -c debug_print_rewritten=on -c debug_pretty_print=off -c client_min_messages=log",
+      "PostgreSQL sent no analyzed query; the connection must use the options -c debug_print_rewritten=on -c debug_pretty_print=on -c client_min_messages=log",
     ),
     text_case(
       UnreadableLines,
-      "cannot read PostgreSQL's analyzed query: its lines are not lines that PostgreSQL's format_node_dump writes",
-    ),
-    text_case(
-      AmbiguousLineBreak("\\(\\("),
-      "cannot read PostgreSQL's analyzed query: PostgreSQL broke a line inside or next to the name \\(\\(, and the text has two readings that both agree with the catalog and with the column names that PostgreSQL gives; change the name",
+      "cannot read PostgreSQL's analyzed query: its lines are not lines that PostgreSQL's pretty_format_node_dump writes",
     ),
     text_case(
       UnreadableTree(UnexpectedEnd),

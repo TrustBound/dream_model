@@ -112,7 +112,7 @@ node_dump="src/dream_model/postgres/node_dump.gleam"
 tree="src/dream_model/postgres/tree.gleam"
 node="src/dream_model/postgres/node.gleam"
 # The test files that kill the mutants of the line breaks.
-rejoin_tests="test/dream_model/postgres/node_test.gleam test/dream_model/postgres/node_dump_test.gleam test/fixtures/line_breaks.gleam test/dream_model/postgres/rejoin_test.gleam test/dream_model/postgres/tree_test.gleam"
+rejoin_tests="test/dream_model/postgres/node_test.gleam test/dream_model/postgres/node_dump_test.gleam test/fixtures/pretty_format.gleam test/dream_model/postgres/rejoin_test.gleam test/dream_model/postgres/tree_test.gleam"
 database_types="src/dream_model/generator/database_types.gleam"
 # The test files that kill the mutants of the NULL rules.
 rule_tests="test/dream_model/nullability/attack_test.gleam test/fixtures/attack_database.gleam test/fixtures/harness.gleam test/dream_model/nullability/rules_test.gleam test/dream_model/command_test.gleam"
@@ -310,69 +310,34 @@ mutant() {
 
 # --- Line breaks of the analyzed query ---------------------------------------
 
-mutant "rejoin: format drops the space after a full line" "16" "$node_dump" \
-  'case byte_at(rest, line_length) == space {' \
-  'case False {' \
+mutant "rejoin: an escaped newline is a byte of a name" "16" "$node_dump" \
+  '    && is_odd(joined.backslashes)' \
+  '    && False' \
   "$rejoin_tests"
 
-mutant "rejoin: format breaks at the last space" "16" "$node_dump" \
-  'case last_space(line, line_length - 1) {' \
-  'case Error(Nil) {' \
-  "$rejoin_tests"
-
-mutant "rejoin: each reading is checked with format" "16" "$node_dump" \
-  '|> list.filter(fn(text) { format(text) == output })' \
-  '|> list.filter(fn(_text) { True })' \
-  "$rejoin_tests"
-
-mutant "rejoin: a newline is text only after a backslash" "16" "$node_dump" \
-  'position < line_length && before == backslash' \
-  'position < line_length' \
-  "$rejoin_tests"
-
-mutant "rejoin: a short line drops a space only before a run with no space" "16" "$node_dump" \
-  'case no_space(next, 0, line_length - position) {' \
-  'case True {' \
-  "$rejoin_tests"
-
-mutant "rejoin: a short line ends at a dropped space" "16" "$node_dump" \
-  '    True -> <<line:bits, space>>' \
-  '    True -> line' \
-  "$rejoin_tests"
-
-mutant "rejoin: a space next to a delimiter gives the same tokens" "16" "$node_dump" \
-  '  last_is_delimiter || { is_delimiter(next) && !escapes_next }' \
-  '  last_is_delimiter && { is_delimiter(next) && !escapes_next }' \
-  "$rejoin_tests"
-
-mutant "rejoin: a reading that the node writer cannot write is dropped" "16" "$node_dump" \
-  '    Error(Nil) -> #([], 0)' \
-  '    Error(Nil) -> read_lines(next, previous, pieces, node.writer())' \
-  "$rejoin_tests"
-
-mutant "rejoin: the range table entries choose a reading" "16" "$tree" \
-  '    take(names, length(alias)) == alias && counted' \
+mutant "rejoin: a full line ends at the formatter's newline" "16" "$node_dump" \
+  '    column < line_length' \
   '    True' \
   "$rejoin_tests"
 
-mutant "rejoin: the catalog column names choose a reading" "16" "$tree" \
-  '    name && columns == with_aliases(relation.columns, alias)' \
-  '    name || columns != with_aliases(relation.columns, alias)' \
+mutant "rejoin: a line loses the indent of its level" "16" "$node_dump" \
+  '    _ -> min(joined.level * indent_step, widest_indent)' \
+  '    _ -> 0' \
   "$rejoin_tests"
 
-mutant "rejoin: the columns of a CTE choose a reading" "16" "$tree" \
-  '    && length(names) == length(integers(get_field(cte, "ctecoltypes")))' \
-  '    && True' \
+mutant "rejoin: a space comes back after a closing token" "16" "$node_dump" \
+  '      Spacing(..spacing, spaces: [end, ..spacing.spaces], closed_at: None)' \
+  '      Spacing(..spacing, closed_at: None)' \
   "$rejoin_tests"
 
-mutant "rejoin: the names of a table alias come first" "16" "$tree" \
-  '  list.append(alias, drop(columns, length(alias)))' \
-  '  columns' \
+mutant "rejoin: the count of labels decides the space after a name" "16" "$node_dump" \
+  '        spaces: add_space(spacing.spaces, joint, is_odd(labels) == closing),' \
+  '        spaces: add_space(spacing.spaces, joint, True),' \
   "$rejoin_tests"
 
-mutant "rejoin: two agreeing readings are refused" "16" "$tree" \
-  '          Error(AmbiguousLineBreak(differing_token(reading.0, other.0)))' \
-  '          Ok(other.1)' \
+mutant "rejoin: each label after a name is counted" "16" "$node_dump" \
+  '        NodeFrame(joint: Some(joint), labels: labels + 1),' \
+  '        NodeFrame(joint: Some(joint), labels:),' \
   "$rejoin_tests"
 
 mutant "rejoin: a string token ends with its own quote" "16" "$node" \

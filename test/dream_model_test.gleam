@@ -46,6 +46,7 @@ import dream_model/nullability/reason_test
 import dream_model/nullability/rules_test
 import dream_model/nullability_test
 import dream_model/postgres/catalog_test
+import dream_model/postgres/hostile_names_test
 import dream_model/postgres/node_dump_test
 import dream_model/postgres/node_test
 import dream_model/postgres/parameter_column_test
@@ -116,6 +117,7 @@ fn entries() -> List(Entry) {
     PerVersion("rules_test", rules_test.tests),
     PerVersion("attack_test", attack_test.tests),
     PerVersion("rejoin_test", rejoin_test.tests),
+    PerVersion("hostile_names_test", hostile_names_test.tests),
     PerVersion("gleam_type_test", gleam_type_test.tests),
     PerVersion("database_types_test", database_types_test.tests),
     PerVersion("parameter_column_test", parameter_column_test.tests),

@@ -10,7 +10,6 @@ import dream_model/nullability/reason.{
   ColumnAllowsNull, Computed, CountAggregate, NotNullHint, NotNullInSchema,
   Table,
 }
-import dream_model/postgres/node_dump.{format}
 import dream_model/postgres/tree.{
   UnreadableLines, VersionNotTested, VersionTooOld,
 }
@@ -24,6 +23,7 @@ import fixtures/fake_server.{
   type Step, ReceiveMessage, ReceiveStartup, Send, authentication_ok, message,
   ready, start, start_for_connections,
 }
+import fixtures/pretty_format.{pretty_format}
 import fixtures/servers.{default_database}
 import gleam/bit_array.{from_string}
 import gleam/option.{None, Some}
@@ -168,7 +168,7 @@ fn connect_tests(version: Int) {
                 "rewritten parse tree:":utf8,
                 0,
                 "D":utf8,
-                format(from_string(tree_text)):bits,
+                pretty_format(from_string(tree_text)):bits,
                 0,
                 0,
               >>),
@@ -283,7 +283,7 @@ fn error_to_string_tests() {
     ),
     text_case(
       TreeFailed(UnreadableLines),
-      "cannot read PostgreSQL's analyzed query: its lines are not lines that PostgreSQL's format_node_dump writes",
+      "cannot read PostgreSQL's analyzed query: its lines are not lines that PostgreSQL's pretty_format_node_dump writes",
     ),
     text_case(
       ColumnCountMismatch(1, 2),

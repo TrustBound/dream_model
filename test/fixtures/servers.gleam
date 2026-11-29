@@ -11,8 +11,9 @@
 //// prefixes can then use the same servers at the same time. The default is
 //// no prefix. The prefix can hold only lowercase letters, digits and `_`.
 
+import dream_model/postgres/tree.{tree_options}
 import dream_model/postgres/wire.{
-  type Connection, close, error_to_string, parse_url,
+  type Connection, Config, close, error_to_string, parse_url,
 }
 import gleam/int.{parse, to_string}
 import gleam/list.{all, filter_map}
@@ -75,6 +76,15 @@ pub fn url(version: Int, database: String) -> String {
 pub fn connect(version: Int, database: String) -> Connection {
   let assert Ok(config) = parse_url(url(version, database))
   let assert Ok(connection) = wire.connect(config)
+  connection
+}
+
+/// Connects to the default database of a version with `tree_options`, so
+/// that PostgreSQL sends the query tree of each statement.
+pub fn tree_connection(version: Int) -> Connection {
+  let assert Ok(config) = parse_url(url(version, default_database))
+  let assert Ok(connection) =
+    wire.connect(Config(..config, options: tree_options))
   connection
 }
 

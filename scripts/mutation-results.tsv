@@ -77,20 +77,7 @@ parameter: target or partition is not a table	16	37eed5935000a6da	a48fefc	killed
 parameter: view WITH CHECK OPTION	16	21c407f521e3a1bb	a48fefc	killed	2	own modules
 parameter: whole-row CHECK	16	05681e27118cf212	a48fefc	killed	3	own modules
 rejoin: a label has one value	16	b771d3fe85bc03d5	ab8159d+changes	killed	13	own modules
-rejoin: a newline is text only after a backslash	16	2b563bc0ab6d6468	ab8159d+changes	killed	2	own modules
-rejoin: a reading that the node writer cannot write is dropped	16	c7e6ef7091be7b76	ab8159d+changes	killed	4	own modules
-rejoin: a short line drops a space only before a run with no space	16	4f11af3d7b347ad5	ab8159d+changes	killed	15	own modules
-rejoin: a short line ends at a dropped space	16	c7e6ef7091be7b76	ab8159d+changes	killed	53	own modules
-rejoin: a space next to a delimiter gives the same tokens	16	5a3f51e9b2f391a8	ab8159d+changes	killed	1	own modules
 rejoin: a string token ends with its own quote	16	b771d3fe85bc03d5	ab8159d+changes	killed	3	own modules
-rejoin: each reading is checked with format	16	84735db6c4318b84	ab8159d+changes	killed	24	own modules
-rejoin: format breaks at the last space	16	67e5d9b506f74a85	ab8159d+changes	killed	47	own modules
-rejoin: format drops the space after a full line	16	67e5d9b506f74a85	ab8159d+changes	killed	53	own modules
-rejoin: the catalog column names choose a reading	16	ea558055586b258d	ab8159d+changes	killed	2	own modules
-rejoin: the columns of a CTE choose a reading	16	5b35ae8d445285ee	ab8159d+changes	killed	1	own modules
-rejoin: the names of a table alias come first	16	5caaac913b57d6b4	ab8159d+changes	killed	1	own modules
-rejoin: the range table entries choose a reading	16	c5e8988eac2536ce	ab8159d+changes	killed	6	own modules
-rejoin: two agreeing readings are refused	16	4d05d6f4434d8d62	ab8159d+changes	killed	1	own modules
 trigger: INSTEAD OF row bit	16	ce77ddd6bbe804d2	a48fefc	killed	1	own modules
 trigger: statement-level BEFORE	16	ce77ddd6bbe804d2	a48fefc	killed	1	own modules
 types: array elements: Option type	16	f52b0cd8ef947025	066a7ef+changes	killed	2	own modules
