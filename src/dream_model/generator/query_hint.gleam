@@ -15,6 +15,9 @@
 ////   these array result columns are never NULL. Each one is a `List(T)`,
 ////   not a `List(Option(T))`, and the generated code checks the promise
 ////   on each row.
+//// - `-- nullable elements: tags` lets the elements of these array
+////   parameters be NULL. Each one is a `List(Option(T))`, not a
+////   `List(T)`.
 ////
 //// The old forms `-- unique <constraint>: <message>` and `-- not found:
 //// <text>` are refused, with the new form in the message.
@@ -80,6 +83,8 @@ pub type QueryHints {
     column_names: List(NamedLine),
     /// Each name of the `-- not null elements:` lines, with its line.
     element_names: List(NamedLine),
+    /// Each name of the `-- nullable elements:` lines, with its line.
+    nullable_element_names: List(NamedLine),
   )
 }
 
@@ -105,6 +110,7 @@ pub fn parse(sql: String) -> Result(QueryHints, List(HintError)) {
       parameters_line: None,
       column_names: [],
       element_names: [],
+      nullable_element_names: [],
     )
   let #(hints, errors) = fold(lines, #(empty, []), add_line)
   case errors {
@@ -157,6 +163,7 @@ fn add_line(
     "params" -> Ok(QueryHints(..hints, parameters_line: Some(line.number)))
     "not null" | "nullable" -> Ok(add_column_names(hints, line))
     "not null elements" -> Ok(add_element_names(hints, line))
+    "nullable elements" -> Ok(add_nullable_element_names(hints, line))
     "unique" -> add_unique(hints, line)
     "unique " <> constraint ->
       Error(
@@ -185,6 +192,16 @@ fn add_element_names(hints: QueryHints, line: Line) -> QueryHints {
   QueryHints(
     ..hints,
     element_names: append(hints.element_names, named_lines(line)),
+  )
+}
+
+fn add_nullable_element_names(hints: QueryHints, line: Line) -> QueryHints {
+  QueryHints(
+    ..hints,
+    nullable_element_names: append(
+      hints.nullable_element_names,
+      named_lines(line),
+    ),
   )
 }
 

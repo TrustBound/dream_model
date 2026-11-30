@@ -21,7 +21,8 @@ import dream_model/nullability/reason.{
   type ColumnReason, type Origin, type ParameterReason, Table,
 }
 import dream_model/nullability/rules.{
-  collect_catalog_oids, decide_parameters, output_entries, trace_output_columns,
+  collect_catalog_oids, collect_type_oids, decide_parameters, output_entries,
+  trace_output_columns,
 }
 import dream_model/postgres/catalog.{type Catalog}
 import dream_model/postgres/parameter_column.{
@@ -89,6 +90,9 @@ pub type Analysis {
     /// The tables that the statement writes (INSERT, UPDATE, DELETE,
     /// MERGE, also in a CTE), sorted.
     written_relations: List(String),
+    /// Each type that a node of the query tree has, also a type that the
+    /// statement names only in a cast, such as `$1::mood`, by oid.
+    types: List(Int),
   )
 }
 
@@ -257,7 +261,13 @@ pub fn analyze(
     find_written_relations(query)
     |> relation_names(catalog)
   Ok(#(
-    Analysis(columns:, parameters:, relations:, written_relations:),
+    Analysis(
+      columns:,
+      parameters:,
+      relations:,
+      written_relations:,
+      types: collect_type_oids(query),
+    ),
     analyzer,
   ))
 }

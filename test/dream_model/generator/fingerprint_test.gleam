@@ -17,12 +17,12 @@ pub fn tests(version: Int) -> TestSuite {
         let tables = ["public.posts", "public.users"]
 
         // Act
-        let found = compute(version, tables)
+        let found = compute(version, tables, [])
 
         // Assert
         found
         |> should
-        |> be_equal(expected(version, tables))
+        |> be_equal(expected(version, tables, []))
         |> or_fail_with("Expected the hash of dream_postgres")
       }),
       it("equals client.schema_fingerprint for a quoted name", fn() {
@@ -30,12 +30,47 @@ pub fn tests(version: Int) -> TestSuite {
         let tables = ["public.\"Odd Names\"", "public.events"]
 
         // Act
-        let found = compute(version, tables)
+        let found = compute(version, tables, [])
 
         // Assert
         found
         |> should
-        |> be_equal(expected(version, tables))
+        |> be_equal(expected(version, tables, []))
+        |> or_fail_with("Expected the hash of dream_postgres")
+      }),
+    ]),
+    group("compute with types", [
+      it(
+        "equals client.schema_fingerprint for enums, composites and ranges",
+        fn() {
+          // Arrange
+          let tables = ["public.users"]
+          let types = [
+            "archive.mood", "public.\"9types\"", "public.float_range",
+            "public.mood", "public.nested_place",
+          ]
+
+          // Act
+          let found = compute(version, tables, types)
+
+          // Assert
+          #(found, found == compute(version, tables, []))
+          |> should
+          |> be_equal(#(expected(version, tables, types), False))
+          |> or_fail_with("Expected the hash of dream_postgres, with the types")
+        },
+      ),
+      it("equals client.schema_fingerprint for a type that is missing", fn() {
+        // Arrange
+        let types = ["public.no_such_type"]
+
+        // Act
+        let found = compute(version, [], types)
+
+        // Assert
+        found
+        |> should
+        |> be_equal(expected(version, [], types))
         |> or_fail_with("Expected the hash of dream_postgres")
       }),
     ]),
@@ -54,9 +89,13 @@ pub fn tests(version: Int) -> TestSuite {
   ])
 }
 
-fn compute(version: Int, tables: List(String)) -> Result(String, Nil) {
+fn compute(
+  version: Int,
+  tables: List(String),
+  types: List(String),
+) -> Result(String, Nil) {
   let assert Ok(analyzer) = connect(url(version))
-  let found = fingerprint.compute(analyzer, tables)
+  let found = fingerprint.compute(analyzer, tables, types)
   let _ = close(analyzer)
   case found {
     Ok(hash) -> Ok(hash)
@@ -64,9 +103,13 @@ fn compute(version: Int, tables: List(String)) -> Result(String, Nil) {
   }
 }
 
-fn expected(version: Int, tables: List(String)) -> Result(String, Nil) {
+fn expected(
+  version: Int,
+  tables: List(String),
+  types: List(String),
+) -> Result(String, Nil) {
   let assert Ok(connection) = from_url(url(version))
-  case schema_fingerprint(connection, tables) {
+  case schema_fingerprint(connection, tables, types) {
     Ok(hash) -> Ok(hash)
     Error(_) -> Error(Nil)
   }

@@ -49,11 +49,13 @@ Say what the query returns, in the file that holds it. [Read more](https://githu
 
 Every failure is a `dream_errors.Error`, with the original database error as its cause. [Read more](https://github.com/TrustBound/dream_model/blob/main/docs/guides/errors.md).
 
-| Feature                          | What you get                                                                            |
-| -------------------------------- | --------------------------------------------------------------------------------------- |
-| 🔍 **NotFound and Conflict**     | No row gives `NotFound`, and a violation of a hinted unique constraint gives `Conflict` |
-| ⏳ **Timeout and Unavailable**   | A timeout and a lost connection each have their own error                               |
-| 🧾 **Everything else is Failed** | Any other failure keeps the original database error as its cause                        |
+| Feature                          | What you get                                                                                                |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| 🔍 **NotFound and Conflict**     | No row gives `NotFound`, and a violation of a hinted unique constraint gives `Conflict`                     |
+| 🧩 **Named constraints**         | Each hinted constraint is a constructor of a generated type, so the compiler checks that the app handles it |
+| 🚫 **Invalid**                   | A foreign key, check or exclusion violation gives `Invalid`                                                 |
+| ⏳ **Timeout and Unavailable**   | A timeout and a lost connection each have their own error                                                   |
+| 🧾 **Everything else is Failed** | Any other failure keeps the original database error as its cause                                            |
 
 ### Safe against change
 
@@ -76,7 +78,7 @@ Put the `.sql` file of a query in a folder with the name of the model, here `src
 select id, email, nickname from users where id = $1
 ```
 
-**Run this:** `gleam run -m dream_model` with `DATABASE_URL` set to a database with your schema → `src/app/models/user.gleam`, with a `User` record type and `find(db, id) -> Result(User, Error(QueryError))`.
+**Run this:** `gleam run -m dream_model` with `DATABASE_URL` set to a database with your schema → `src/app/models/user.gleam`, with a `User` record type and `find(db, id) -> Result(User, Error(UserCause))`.
 
 ## Installation
 
@@ -103,7 +105,7 @@ The generated modules import `dream_postgres` and `dream_errors`, so the app nee
 - Gleam 1.19.2 or newer, with the `gleam` program on the `PATH` to format the modules.
 - Erlang/OTP 28 (the version CI uses).
 - PostgreSQL 16, 17, 18 or 19. Dream Model refuses PostgreSQL 15 and older.
-- `dream_postgres` 2.1.0 or newer and `dream_errors` 1.0.0 or newer in the app, because the generated modules use them.
+- `dream_postgres` 3.0.0 or newer and `dream_errors` 1.0.0 or newer in the app, because the generated modules use them.
 
 ## About Dream
 

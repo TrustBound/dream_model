@@ -4,7 +4,7 @@ import dream_model/postgres/node.{
   NotAnInteger, UnexpectedEnd, UnexpectedToken, node_name,
 }
 import dream_model/postgres/tree.{
-  type TreeError, NoTreeNotice, QueryFailed, TokenTooLong, UnknownVersion,
+  type TreeError, NoTreeNotice, QueryFailed, UnknownVersion, UnreadableLines,
   UnreadableTree, VersionNotTested, VersionTooOld, WrongQueryCount, capture,
   check_version, error_to_string, tree_options,
 }
@@ -124,11 +124,11 @@ fn capture_tests(version: Int) {
       Error(QueryFailed(ServerError([#("C", "42703")]))),
     ),
     capture_case(
-      "returns TokenTooLong for a name of 77 bytes or more with escapes",
+      "reads a name of 80 bytes with its escapes",
       version,
       "select 1",
       "select 1 as \"" <> repeat("(", 40) <> "\"",
-      Error(TokenTooLong),
+      Ok("QUERY"),
     ),
     capture_case(
       "returns WrongQueryCount when a rule leaves no query",
@@ -152,12 +152,22 @@ fn capture_tests(version: Int) {
       |> be_equal(Error(NoTreeNotice))
       |> or_fail_with("Expected NoTreeNotice")
     }),
-    it("returns UnreadableTree for a notice that is not node text", fn() {
+    fake_case(
+      "returns UnreadableLines for a notice whose lines PostgreSQL cannot write",
+      <<"({QUERY":utf8>>,
+      Error(UnreadableLines),
+    ),
+    fake_case(
+      "returns UnreadableLines when the names are not UTF-8",
+      <<"(\"":utf8, 255, "\")\n":utf8>>,
+      Error(UnreadableLines),
+    ),
+    it("returns UnreadableTree for a notice that is not whole node text", fn() {
       // Arrange
       let notice =
         message("N", <<
-          "M":utf8, "rewritten parse tree:":utf8, 0, "D":utf8, "({QUERY":utf8, 0,
-          0,
+          "M":utf8, "rewritten parse tree:":utf8, 0, "D":utf8, "({QUERY\n":utf8,
+          0, 0,
         >>)
       let url =
         start([
@@ -184,6 +194,41 @@ fn capture_tests(version: Int) {
       |> or_fail_with("Expected UnreadableTree")
     }),
   ])
+}
+
+/// Captures on a fake server that sends a tree notice with `detail` and no
+/// result columns.
+fn fake_case(name: String, detail: BitArray, expected: Result(Nil, TreeError)) {
+  it(name, fn() {
+    // Arrange
+    let notice =
+      message("N", <<
+        "M":utf8, "rewritten parse tree:":utf8, 0, "D":utf8, detail:bits, 0, 0,
+      >>)
+    let url =
+      start([
+        ReceiveStartup,
+        Send(authentication_ok()),
+        Send(ready()),
+        ReceiveMessage,
+        ReceiveMessage,
+        ReceiveMessage,
+        Send(notice),
+        Send(ready()),
+      ])
+    let assert Ok(connection) = parse_url(url) |> try(wire.connect)
+
+    // Act
+    let captured = capture(connection, "select 1")
+    let _ = close(connection)
+
+    // Assert
+    captured
+    |> replace(Nil)
+    |> should
+    |> be_equal(expected)
+    |> or_fail_with("Expected the capture result")
+  })
 }
 
 fn text_case(error: TreeError, expected: String) {
@@ -222,11 +267,11 @@ fn error_to_string_tests() {
     ),
     text_case(
       NoTreeNotice,
-      "PostgreSQL sent no analyzed query; the connection must use the options -c debug_print_rewritten=on -c debug_pretty_print=off -c client_min_messages=log",
+      "PostgreSQL sent no analyzed query; the connection must use the options -c debug_print_rewritten=on -c debug_pretty_print=on -c client_min_messages=log",
     ),
     text_case(
-      TokenTooLong,
-      "the query has a name that is too long to read from PostgreSQL's analyzed query (77 bytes or more with its escapes); use a shorter name",
+      UnreadableLines,
+      "cannot read PostgreSQL's analyzed query: its lines are not lines that PostgreSQL's pretty_format_node_dump writes",
     ),
     text_case(
       UnreadableTree(UnexpectedEnd),

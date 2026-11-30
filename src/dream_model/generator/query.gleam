@@ -58,7 +58,14 @@ pub type Field {
 
 /// A parameter of the generated function.
 pub type Argument {
-  Argument(name: String, gleam_type: GleamType, optional: Bool)
+  Argument(
+    name: String,
+    gleam_type: GleamType,
+    optional: Bool,
+    /// True when a `-- nullable elements:` hint names this array
+    /// parameter: its elements are `Option`.
+    nullable_elements: Bool,
+  )
 }
 
 /// What one row gives.
@@ -89,6 +96,10 @@ pub type Query {
     unique: List(String),
     /// The relations whose catalog facts the analysis read.
     relations: List(String),
+    /// The enums, composite types, ranges and multiranges that the
+    /// statement uses, also only in a cast, such as `$1::mood`, for the
+    /// schema fingerprint: see `gleam_type.fingerprint_types`.
+    types: List(String),
   )
 }
 
@@ -292,10 +303,11 @@ fn describe(
   analysis: Analysis,
 ) -> Result(Query, List(Problem)) {
   let oids =
-    append(
+    flatten([
       list.map(analysis.columns, fn(column) { column.type_oid }),
       list.map(analysis.parameters, fn(parameter) { parameter.type_oid }),
-    )
+      analysis.types,
+    ])
   use types <- try(
     gleam_type.load(analyzer, oids)
     |> map_error(fn(error) { [database_problem(context, error)] }),
@@ -320,6 +332,7 @@ fn describe(
     arguments:,
     unique:,
     relations: analysis.relations,
+    types: gleam_type.fingerprint_types(types, oids),
   )
 }
 
@@ -400,17 +413,14 @@ fn resolve_columns(
   list.map(columns, fn(column) {
     gleam_type.resolve(types, column.type_oid)
     |> result.map(TypedColumn(column, _, False))
-    |> map_error(fn(type_name) {
+    |> map_error(fn(refusal) {
       Problem(
         file: context.file,
         line: context.statement_line,
         message: "the column '"
           <> column.name
-          <> "' has the PostgreSQL type "
-          <> type_name
-          <> ", which dream_model does not support; cast it in the SQL to a supported type, for example "
-          <> column.name
-          <> "::text",
+          <> "' "
+          <> gleam_type.refusal_text(refusal, column.name, False),
       )
     })
   })
@@ -774,73 +784,90 @@ fn resolve_arguments(
   let named = name_parameters(context, parameters)
   let typed =
     list.map(parameters, fn(parameter) {
-      gleam_type.resolve(types, parameter.type_oid)
-      |> map_error(fn(type_name) {
-        let placeholder = "$" <> to_string(parameter.position)
+      let placeholder = "$" <> to_string(parameter.position)
+      let problem = fn(message) {
         Problem(
           file: context.file,
           line: parameter_line(context, parameter.position),
-          message: "the parameter "
-            <> placeholder
-            <> " has the PostgreSQL type "
-            <> type_name
-            <> ", which dream_model does not support; cast it in the SQL from a supported type, for example "
-            <> placeholder
-            <> "::text::"
-            <> type_name,
+          message: "the parameter " <> placeholder <> " " <> message,
         )
+      }
+      gleam_type.resolve(types, parameter.type_oid)
+      |> map_error(fn(refusal) {
+        problem(gleam_type.refusal_text(refusal, placeholder, True))
       })
     })
     |> collect_all
-    |> try(refuse_numeric_arrays(context, parameters, _))
-  case named, typed {
-    Ok(names), Ok(types) ->
-      Ok(
-        zip(parameters, zip(names, types))
-        |> list.map(fn(entry) {
-          let #(parameter, #(argument_name, gleam_type)) = entry
-          Argument(
-            name: argument_name,
-            gleam_type:,
-            optional: parameter.optional,
-          )
-        }),
-      )
+  use #(names, types) <- try(case named, typed {
+    Ok(names), Ok(types) -> Ok(#(names, types))
     _, _ -> Error(append(error_list(named), error_list(typed)))
-  }
+  })
+  let arguments =
+    zip(parameters, zip(names, types))
+    |> list.map(fn(entry) {
+      let #(parameter, #(argument_name, gleam_type)) = entry
+      Argument(
+        name: argument_name,
+        gleam_type:,
+        optional: parameter.optional,
+        nullable_elements: False,
+      )
+    })
+  nullable_elements(context, arguments)
 }
 
-/// Refuses an array of `numeric` as a parameter. A `numeric` parameter is
-/// sent as text, and the driver sends an array in binary, where a `numeric`
-/// element as text is not possible.
-fn refuse_numeric_arrays(
+/// Marks the array parameters that a `-- nullable elements:` hint names.
+/// Refuses a name that is not a parameter, or a parameter that is not an
+/// array.
+fn nullable_elements(
   context: Context,
-  parameters: List(Parameter),
-  types: List(GleamType),
-) -> Result(List(GleamType), List(Problem)) {
-  zip(parameters, types)
-  |> list.map(fn(pair) {
-    case pair {
-      #(parameter, gleam_type.ListType(element)) ->
-        case gleam_type.has_numeric(element) {
-          True -> {
-            let placeholder = "$" <> to_string(parameter.position)
-            Error(Problem(
-              file: context.file,
-              line: parameter_line(context, parameter.position),
-              message: "the parameter "
-                <> placeholder
-                <> " is an array of numeric, which dream_model cannot send exactly; take a text array and cast it in the SQL, for example "
-                <> placeholder
-                <> "::text[]::numeric[], and the parameter is a List(Option(String))",
-            ))
-          }
-          False -> Ok(pair.1)
-        }
-      #(_, other) -> Ok(other)
-    }
+  arguments: List(Argument),
+) -> Result(List(Argument), List(Problem)) {
+  let named = context.hints.nullable_element_names
+  use Nil <- result.map(
+    list.map(named, check_nullable_name(context, arguments, _))
+    |> collect_all
+    |> replace(Nil),
+  )
+  list.map(arguments, fn(argument) {
+    Argument(
+      ..argument,
+      nullable_elements: any(named, fn(hinted) { hinted.name == argument.name }),
+    )
   })
-  |> collect_all
+}
+
+fn check_nullable_name(
+  context: Context,
+  arguments: List(Argument),
+  hinted: NamedLine,
+) -> Result(Nil, Problem) {
+  let problem = fn(message) {
+    Problem(
+      file: context.file,
+      line: hinted.line,
+      message: "hint 'nullable elements: " <> hinted.name <> "' " <> message,
+    )
+  }
+  case
+    find(arguments, fn(argument) { argument.name == hinted.name }),
+    arguments
+  {
+    Ok(Argument(gleam_type: gleam_type.ListType(_), ..)), _ -> Ok(Nil)
+    Ok(argument), _ ->
+      Error(problem(
+        "names a parameter that is not an array: its Gleam type is "
+        <> gleam_type.parameter_type_text(argument.gleam_type, False)
+        <> "; the hint is only for array parameters",
+      ))
+    Error(Nil), [] ->
+      Error(problem("names a parameter, and the statement has no parameters"))
+    Error(Nil), _ ->
+      Error(problem(
+        "names an unknown parameter; the parameters are "
+        <> join(list.map(arguments, fn(argument) { argument.name }), ", "),
+      ))
+  }
 }
 
 fn name_parameters(

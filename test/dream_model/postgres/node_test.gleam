@@ -5,7 +5,7 @@ import dream_model/postgres/node.{
   type Node, type ParseError, Bitmapset, Empty, IntegerList, Integers, NodeList,
   NotAnInteger, Oids, Record, Token, TransactionIds, UnexpectedEnd,
   UnexpectedToken, get_field, get_item, integer, integers, items, node_name,
-  parse, remove_locations,
+  parse, remove_locations, tokens,
 }
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
@@ -19,6 +19,22 @@ pub fn tests() -> TestSuite {
     name_tests(),
     parse_error_tests(),
     accessor_tests(),
+    tokens_tests(),
+  ])
+}
+
+fn tokens_tests() {
+  group("tokens", [
+    it("gives the tokens as they are written", fn() {
+      // Act
+      let found = tokens("({A :b \\ c\n\"d\"})")
+
+      // Assert
+      found
+      |> should
+      |> be_equal(["(", "{", "A", ":b", "\\ c", "\"d\"", "}", ")"])
+      |> or_fail_with("Expected each token")
+    }),
   ])
 }
 
@@ -98,7 +114,6 @@ fn parse_tests() {
       "(\"a\" \"\")",
       NodeList([Token("a"), Token("")]),
     ),
-    parse_case("reads a lone quote as a token", "\"", Token("\"")),
   ])
 }
 
@@ -164,6 +179,16 @@ fn error_case(name: String, text: String, expected: ParseError) {
 
 fn parse_error_tests() {
   group("parse errors", [
+    error_case(
+      "refuses a lone quote: the node writer escapes a quote at the start",
+      "\"",
+      UnexpectedToken("\""),
+    ),
+    error_case(
+      "refuses a string whose last quote is escaped",
+      "(\"a\\\")",
+      UnexpectedToken("\"a\\\""),
+    ),
     error_case("refuses empty text", "", UnexpectedEnd),
     error_case("refuses a node without its end", "{A :b 1", UnexpectedEnd),
     error_case("refuses a node without its name", "{", UnexpectedToken("{")),

@@ -1,5 +1,5 @@
 //// The schema fingerprint of a generated module: the SHA-256 hash of the
-//// catalog facts of its tables, the same value that
+//// catalog facts of its tables and types, the same value that
 //// `dream_postgres/client.schema_fingerprint` gives for the database.
 ////
 //// The SQL is `client.schema_fingerprint_sql` of dream_postgres, run with
@@ -15,15 +15,18 @@ import gleam/string.{concat, join, replace}
 @external(erlang, "dream_model_ffi", "sha256_hex")
 fn sha256_hex(text: String) -> String
 
-/// Returns the fingerprint of the tables, each written as
-/// `quote_ident(schema).quote_ident(table)`, for example `public.users`.
+/// Returns the fingerprint of the tables and the types, each written as
+/// `quote_ident(schema).quote_ident(name)`, for example `public.users` or
+/// `public.mood`.
 pub fn compute(
   analyzer: Analyzer,
   tables: List(String),
+  types: List(String),
 ) -> Result(String, AnalysisError) {
   use rows <- result.map(
     execute(analyzer, schema_fingerprint_sql, [
       Some(text_array_literal(tables)),
+      Some(text_array_literal(types)),
     ]),
   )
   // The query always gives one row with one text.

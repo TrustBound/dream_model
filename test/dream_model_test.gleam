@@ -32,6 +32,7 @@ import dream_model/corpus_test
 import dream_model/docs_test
 import dream_model/e2e_test
 import dream_model/fuzz_test
+import dream_model/generator/database_types_test
 import dream_model/generator/fingerprint_test
 import dream_model/generator/gleam_type_test
 import dream_model/generator/model_test
@@ -45,8 +46,11 @@ import dream_model/nullability/reason_test
 import dream_model/nullability/rules_test
 import dream_model/nullability_test
 import dream_model/postgres/catalog_test
+import dream_model/postgres/hostile_names_test
+import dream_model/postgres/node_dump_test
 import dream_model/postgres/node_test
 import dream_model/postgres/parameter_column_test
+import dream_model/postgres/rejoin_test
 import dream_model/postgres/scram_test
 import dream_model/postgres/tree_test
 import dream_model/postgres/wire_test
@@ -98,6 +102,7 @@ type Entry {
 fn entries() -> List(Entry) {
   [
     Unit("node_test", fn(_) { node_test.tests() }),
+    Unit("node_dump_test", fn(_) { node_dump_test.tests() }),
     Unit("scram_test", fn(_) { scram_test.tests() }),
     Unit("hint_test", fn(_) { hint_test.tests() }),
     Unit("query_hint_test", fn(_) { query_hint_test.tests() }),
@@ -111,7 +116,10 @@ fn entries() -> List(Entry) {
     PerVersion("catalog_test", catalog_test.tests),
     PerVersion("rules_test", rules_test.tests),
     PerVersion("attack_test", attack_test.tests),
+    PerVersion("rejoin_test", rejoin_test.tests),
+    PerVersion("hostile_names_test", hostile_names_test.tests),
     PerVersion("gleam_type_test", gleam_type_test.tests),
+    PerVersion("database_types_test", database_types_test.tests),
     PerVersion("parameter_column_test", parameter_column_test.tests),
     PerVersion("query_test", query_test.tests),
     PerVersion("fingerprint_test", fingerprint_test.tests),

@@ -6,21 +6,23 @@
 //// connection, and reads the tree from that notice.
 
 import dream_model/postgres/node.{
-  type Node, type ParseError, items, parse_error_to_string,
+  type Node, type ParseError, get_field, items, parse, parse_error_to_string,
+  text,
 }
+import dream_model/postgres/node_dump.{read}
 import dream_model/postgres/wire.{
   type Connection, type Description, type Notice, type WireError, describe,
 }
-import gleam/bit_array.{from_string}
-import gleam/int.{max, to_string}
-import gleam/list.{filter, filter_map, last, length, take_while}
+import gleam/bit_array
+import gleam/int.{to_string}
+import gleam/list.{filter, filter_map, key_find, last, length, take_while}
 import gleam/result.{is_ok, map_error, replace_error, try}
 import gleam/string.{concat, to_graphemes}
 
 /// The startup `options` of a connection that sends the rewritten query
 /// tree of each statement as a LOG notice.
 pub const tree_options =
-  "-c debug_print_rewritten=on -c debug_pretty_print=off -c client_min_messages=log"
+  "-c debug_print_rewritten=on -c debug_pretty_print=on -c client_min_messages=log"
 
 /// The oldest PostgreSQL major version that dream_model supports.
 pub const oldest_version = 16
@@ -53,10 +55,9 @@ pub type TreeError {
   /// The connection did not get the notice with the query tree. It was not
   /// opened with `tree_options`.
   NoTreeNotice
-  /// The tree holds a token too long to read safely. PostgreSQL breaks the
-  /// notice text into lines of 78 bytes, and in a token longer than that it
-  /// puts a line break inside the token.
-  TokenTooLong
+  /// The notice text is not text that PostgreSQL's
+  /// `pretty_format_node_dump` writes: no node text gives these lines.
+  UnreadableLines
   /// The notice text is not valid node text.
   UnreadableTree(error: ParseError)
   /// Rewriting gave `queries` queries, and `main` of them return the
@@ -90,14 +91,11 @@ pub fn capture(
   sql: String,
 ) -> Result(Captured, TreeError) {
   use description <- try(describe(connection, sql) |> map_error(QueryFailed))
-  use text <- try(find_tree_text(description.notices))
-  use Nil <- try(check_token_lengths(text))
-  use parsed <- try(node.parse(text) |> map_error(UnreadableTree))
+  use output <- try(find_tree_text(description.notices))
+  use parsed <- try(read_tree(output))
   let queries = items(parsed)
   let main =
-    filter(queries, fn(query) {
-      node.text(node.get_field(query, "canSetTag")) == "true"
-    })
+    filter(queries, fn(query) { text(get_field(query, "canSetTag")) == "true" })
   case main {
     [query] -> Ok(Captured(query:, description:, queries: length(queries)))
     _ -> Error(WrongQueryCount(length(queries), length(main)))
@@ -127,8 +125,8 @@ pub fn error_to_string(error: TreeError) -> String {
     NoTreeNotice ->
       "PostgreSQL sent no analyzed query; the connection must use the options "
       <> tree_options
-    TokenTooLong ->
-      "the query has a name that is too long to read from PostgreSQL's analyzed query (77 bytes or more with its escapes); use a shorter name"
+    UnreadableLines ->
+      "cannot read PostgreSQL's analyzed query: its lines are not lines that PostgreSQL's pretty_format_node_dump writes"
     UnreadableTree(error) ->
       "cannot read PostgreSQL's analyzed query: "
       <> parse_error_to_string(error)
@@ -141,11 +139,12 @@ pub fn error_to_string(error: TreeError) -> String {
   }
 }
 
-fn find_tree_text(notices: List(Notice)) -> Result(String, TreeError) {
+fn find_tree_text(notices: List(Notice)) -> Result(BitArray, TreeError) {
   notices
   |> filter_map(fn(notice) {
-    case wire.get_field(notice.fields, "M") {
-      Ok("rewritten parse tree" <> _) -> wire.get_field(notice.fields, "D")
+    case key_find(notice.fields, "M") {
+      Ok(<<"rewritten parse tree":utf8, _:bytes>>) ->
+        key_find(notice.fields, "D")
       _ -> Error(Nil)
     }
   })
@@ -153,24 +152,9 @@ fn find_tree_text(notices: List(Notice)) -> Result(String, TreeError) {
   |> replace_error(NoTreeNotice)
 }
 
-/// PostgreSQL's `format_node_dump` breaks the tree text into lines of at
-/// most 78 bytes. It breaks at a space when the line has one, so a line
-/// break is then only white space. A token of 78 bytes or more gets a line
-/// break inside it, which changes the token. This refuses any run of 77
-/// bytes or more without a space or a line break.
-fn check_token_lengths(text: String) -> Result(Nil, TreeError) {
-  case longest_run(from_string(text), 0, 0) >= 77 {
-    True -> Error(TokenTooLong)
-    False -> Ok(Nil)
-  }
-}
-
-fn longest_run(bytes: BitArray, current: Int, longest: Int) -> Int {
-  case bytes {
-    <<32, rest:bytes>> | <<10, rest:bytes>> | <<9, rest:bytes>> ->
-      longest_run(rest, 0, longest)
-    <<_, rest:bytes>> ->
-      longest_run(rest, current + 1, max(longest, current + 1))
-    _ -> longest
-  }
+/// Reads the node text back from PostgreSQL's lines, and reads the tree.
+fn read_tree(output: BitArray) -> Result(Node, TreeError) {
+  use dump <- try(read(output) |> replace_error(UnreadableLines))
+  use text <- try(bit_array.to_string(dump) |> replace_error(UnreadableLines))
+  parse(text) |> map_error(UnreadableTree)
 }

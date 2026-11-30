@@ -3,9 +3,14 @@
 //// Gleam module next to each folder. With `--check` it writes nothing and
 //// lists every module that is missing or differs.
 ////
+//// The enums and composite types that the models of a folder use get one
+//// more module in that folder, `database_types.gleam`
+//// (`dream_model/generator/database_types`).
+////
 //// A generated module starts with a header line that names its folder. A
 //// module whose folder holds no `.sql` file any more is stale: generation
-//// removes it, and `--check` lists it. The command never overwrites or
+//// removes it, and `--check` lists it. So is a `database_types.gleam` that
+//// no model of its folder needs any more. The command never overwrites or
 //// removes a file without the header line.
 ////
 //// The settings are in the `[tools.dream_model]` table of the app's
@@ -16,6 +21,7 @@
 //// - `models`: the model folders, for example `["src/app/models/user"]`.
 ////   The default is every folder under `src` that holds a `.sql` file.
 
+import dream_model/generator/database_types
 import dream_model/generator/fingerprint.{compute}
 import dream_model/generator/model.{type Unit, Unit}
 import dream_model/generator/name.{to_type_name}
@@ -156,9 +162,12 @@ fn execute(
   )
   let generated = generate(analyzer, directory, folders)
   let closed = close(analyzer)
-  use modules <- try(generated)
+  use #(modules, notes) <- try(generated)
   use Nil <- try(check_closed(closed))
-  finish(mode, directory, modules, stale)
+  let paths = list.map(modules, fn(module) { module.path })
+  let stale = filter(stale, fn(path) { !contains(paths, path) })
+  use output <- result.map(finish(mode, directory, modules, stale))
+  concat(list.map(notes, fn(note) { "note: " <> note <> "\n" })) <> output
 }
 
 /// The analysis is complete, so a failed goodbye to the server changes no
@@ -277,9 +286,19 @@ pub fn find_folders(
   })
   let refused =
     filter(folders, fn(folder) { is_error(module_of_folder(folder)) })
-  case refused {
-    [] -> Ok(sort(folders, compare))
-    _ ->
+  let types_named =
+    filter(folders, fn(folder) {
+      last(split(folder, "/")) == Ok(gleam_type_alias)
+    })
+  case refused, types_named {
+    [], [] -> Ok(sort(folders, compare))
+    [], _ ->
+      Error(
+        "these model folders have the name database_types, which dream_model gives the module of the database types of their folder: "
+        <> string.join(types_named, ", ")
+        <> "; rename each folder\n",
+      )
+    _, _ ->
       Error(
         "these model folders are not Gleam module paths under src: "
         <> string.join(refused, ", ")
@@ -287,6 +306,8 @@ pub fn find_folders(
       )
   }
 }
+
+const gleam_type_alias = "database_types"
 
 fn discover_folders(directory: String) -> Result(List(String), String) {
   use files <- result.map(source_files(directory))
@@ -318,23 +339,40 @@ fn source_files(directory: String) -> Result(List(String), String) {
   })
 }
 
-/// The generated modules whose folder holds no `.sql` file: each `.gleam`
-/// file under `src` that starts with the header line of its folder, the
-/// path without `.gleam`.
+/// The generated modules that can be stale: each `.gleam` file under
+/// `src` that starts with the header line of a model module and whose
+/// folder holds no `.sql` file, and each module of database types. A
+/// module of database types that this run writes again is not stale.
 fn find_stale_modules(directory: String) -> Result(List(String), String) {
   use files <- result.map(source_files(directory))
   filter(files, fn(file) {
     let folder = drop_end(file, string.length(".gleam"))
-    ends_with(file, ".gleam")
-    && starts_with_header(directory, file, folder)
-    && sql_files(directory, folder) |> result.unwrap([]) == []
+    let is_model =
+      ends_with(file, ".gleam")
+      && starts_with_header(directory, file)
+      && sql_files(directory, folder) |> result.unwrap([]) == []
+    is_model || is_types_module(directory, file)
   })
   |> sort(compare)
 }
 
-fn starts_with_header(directory: String, path: String, folder: String) -> Bool {
+fn is_types_module(directory: String, file: String) -> Bool {
+  ends_with(file, "/" <> database_types.file_name)
+  && starts_with_header(directory, file)
+}
+
+/// Returns the header line that the generated module at `path` starts
+/// with.
+fn header_of(path: String) -> String {
+  case ends_with(path, "/" <> database_types.file_name) {
+    True -> database_types.header_line(directory_name(path))
+    False -> model.header_line(drop_end(path, string.length(".gleam")))
+  }
+}
+
+fn starts_with_header(directory: String, path: String) -> Bool {
   read(filepath.join(directory, path))
-  |> result.map(starts_with(_, model.header_line(folder) <> "\n"))
+  |> result.map(starts_with(_, header_of(path) <> "\n"))
   |> result.unwrap(False)
 }
 
@@ -387,7 +425,7 @@ fn generate(
   analyzer: Analyzer,
   directory: String,
   folders: List(String),
-) -> Result(List(Generated), String) {
+) -> Result(#(List(Generated), List(String)), String) {
   let #(units, problems, analyzer) =
     fold(folders, #([], [], analyzer), fn(state, folder) {
       let #(units, problems, analyzer) = state
@@ -398,7 +436,54 @@ fn generate(
   use Nil <- try(refuse_problems(problems))
   use Nil <- try(refuse_problems(model.check_types(units)))
   use texts <- try(render_units(analyzer, units))
-  format(directory, texts)
+  use #(types, notes) <- try(render_types(analyzer, units))
+  list.append(texts, types)
+  |> sort(fn(first, second) { compare(first.path, second.path) })
+  |> format(directory, _)
+  |> result.map(fn(modules) { #(modules, notes) })
+}
+
+/// Renders the module of database types of each folder of models whose
+/// models use an enum or a composite type, with the notes of the modules.
+fn render_types(
+  analyzer: Analyzer,
+  units: List(Unit),
+) -> Result(#(List(Generated), List(String)), String) {
+  let folders =
+    list.map(units, fn(unit) { model.types_folder(unit.folder) })
+    |> unique
+  use rendered <- result.map(
+    try_map(folders, fn(folder) {
+      let own =
+        filter(units, fn(unit) { model.types_folder(unit.folder) == folder })
+      let prefix =
+        "dream_model cannot read the schema fingerprint of "
+        <> folder
+        <> "/"
+        <> database_types.file_name
+        <> ": "
+      use <- guard(database_types.used_types(own) == [], Ok(None))
+      use hash <- try(
+        compute(
+          analyzer,
+          database_types.relations(own),
+          database_types.fingerprint_types(own),
+        )
+        |> map_error(error_to_string)
+        |> map_error(string.append(prefix, _))
+        |> map_error(string.append(_, "\n")),
+      )
+      database_types.render(folder, own, hash)
+      |> map_error(fn(problems) {
+        refuse_problems(problems) |> unwrap_error("")
+      })
+    }),
+  )
+  let modules = option.values(rendered)
+  #(
+    list.map(modules, fn(module) { Generated(module.path, module.text) }),
+    flat_map(modules, fn(module) { module.notes }),
+  )
 }
 
 fn analyze_folder(
@@ -468,16 +553,16 @@ fn render_units(
   units: List(Unit),
 ) -> Result(List(Generated), String) {
   try_map(units, fn(unit) {
-    let tables =
-      flat_map(unit.queries, fn(found) { found.relations })
-      |> unique
-      |> sort(compare)
     let prefix =
       "dream_model cannot read the schema fingerprint of "
       <> unit.folder
       <> ": "
     use hash <- try(
-      compute(analyzer, tables)
+      compute(
+        analyzer,
+        model.fingerprint_tables(unit),
+        model.fingerprint_types(unit),
+      )
       |> map_error(error_to_string)
       |> map_error(string.append(prefix, _))
       |> map_error(string.append(_, "\n")),
@@ -595,9 +680,8 @@ fn refuse_foreign_files(
 ) -> Result(Nil, String) {
   let foreign =
     filter(modules, fn(module) {
-      let folder = drop_end(module.path, string.length(".gleam"))
       is_file(filepath.join(directory, module.path)) == Ok(True)
-      && !starts_with_header(directory, module.path, folder)
+      && !starts_with_header(directory, module.path)
     })
   case foreign {
     [] -> Ok(Nil)
@@ -607,7 +691,7 @@ fn refuse_foreign_files(
           "dream_model will not overwrite "
           <> module.path
           <> ": the file does not start with the line '"
-          <> model.header_line(drop_end(module.path, string.length(".gleam")))
+          <> header_of(module.path)
           <> "', so dream_model did not write it; move the file, and run the command again\n"
         })
         |> concat

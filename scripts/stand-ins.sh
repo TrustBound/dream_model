@@ -2,9 +2,10 @@
 # Puts local copies of the packages that are not on Hex yet into the build
 # folders, so that the build and the tests run with no Hex request.
 #
-# dream_model needs dream_postgres 2.1.0, which needs dream_postgres_client
-# 1.1.0, dream_postgres_driver 1.1.0 (the exact text of numeric) and
-# dream_errors 1.0.0. The generated modules of the end-to-end app import
+# dream_model needs dream_postgres 3.0.0, which needs dream_postgres_client
+# 2.0.0, dream_postgres_driver 1.2.0 (the exact text of numeric and the
+# codecs of the new types), dream_errors 1.0.0 and youid (with
+# gleam_crypto). The generated modules of the end-to-end app import
 # dream_errors too. The
 # end-to-end app in e2e/model_app also needs Dream 3.0.0 and dream_model
 # 1.0.0. manifest.toml and e2e/model_app/manifest.toml already name these
@@ -18,10 +19,10 @@
 # real checksums into the manifests.
 #
 # The sources (each one can be changed with an environment variable):
-#   DREAM_POSTGRES_SOURCE  a dream_postgres checkout at version 2.1.0,
+#   DREAM_POSTGRES_SOURCE  a dream_postgres checkout at version 3.0.0,
 #                          after `gleam build` there (its build/packages
-#                          gives dream_postgres_client 1.1.0,
-#                          dream_postgres_driver 1.1.0, dream_errors 1.0.0
+#                          gives dream_postgres_client 2.0.0,
+#                          dream_postgres_driver 1.2.0, dream_errors 1.0.0
 #                          and the other
 #                          packages of dream_postgres)
 #   DREAM_SOURCE           a git clone of Dream
@@ -39,7 +40,7 @@ dream_source="${DREAM_SOURCE:-$root/../dream-u770}"
 dream_commit="${DREAM_COMMIT:-516c919}"
 dream_packages="${DREAM_PACKAGES:-$dream_source/build/packages}"
 
-dream_postgres_packages="dream_postgres_client dream_postgres_driver dream_errors backoff opentelemetry_api pg_types exception"
+dream_postgres_packages="dream_postgres_client dream_postgres_driver dream_errors backoff opentelemetry_api pg_types exception youid gleam_crypto"
 dream_dependency_packages="dream_http_server dream_socket_server gleam_http gleam_yielder marceau gramps gleam_crypto hpack_erl logging"
 
 # copy_package <from folder> <to packages folder> <name>

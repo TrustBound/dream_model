@@ -108,6 +108,11 @@ model="src/dream_model/generator/model.gleam"
 command="src/dream_model/command.gleam"
 wire="src/dream_model/postgres/wire.gleam"
 scram="src/dream_model/postgres/scram.gleam"
+node_dump="src/dream_model/postgres/node_dump.gleam"
+tree="src/dream_model/postgres/tree.gleam"
+# The test files that kill the mutants of the line breaks.
+rejoin_tests="test/dream_model/postgres/node_dump_test.gleam test/fixtures/pretty_format.gleam test/dream_model/postgres/hostile_names_test.gleam test/dream_model/postgres/rejoin_test.gleam test/dream_model/postgres/tree_test.gleam"
+database_types="src/dream_model/generator/database_types.gleam"
 # The test files that kill the mutants of the NULL rules.
 rule_tests="test/dream_model/nullability/attack_test.gleam test/fixtures/attack_database.gleam test/fixtures/harness.gleam test/dream_model/nullability/rules_test.gleam test/dream_model/command_test.gleam"
 
@@ -301,6 +306,38 @@ mutant() {
   printf '%s' "$5" > "$definition/replacement"
   printf '%s' "$6" > "$definition/tests"
 }
+
+# --- Line breaks of the analyzed query ---------------------------------------
+
+mutant "rejoin: an escaped newline is a byte of a name" "16" "$node_dump" \
+  '    && is_odd(joined.backslashes)' \
+  '    && False' \
+  "$rejoin_tests"
+
+mutant "rejoin: a full line ends at the formatter's newline" "16" "$node_dump" \
+  '    column < line_length' \
+  '    True' \
+  "$rejoin_tests"
+
+mutant "rejoin: a line loses the indent of its level" "16" "$node_dump" \
+  '    _ -> min(joined.level * indent_step, widest_indent)' \
+  '    _ -> 0' \
+  "$rejoin_tests"
+
+mutant "rejoin: a space comes back after a closing token" "16" "$node_dump" \
+  '      Spacing(..spacing, spaces: [end, ..spacing.spaces], closed_at: None)' \
+  '      Spacing(..spacing, closed_at: None)' \
+  "$rejoin_tests"
+
+mutant "rejoin: the count of labels decides the space after a name" "16" "$node_dump" \
+  '        spaces: add_space(spacing.spaces, joint, is_odd(labels) == closing),' \
+  '        spaces: add_space(spacing.spaces, joint, True),' \
+  "$rejoin_tests"
+
+mutant "rejoin: each label after a name is counted" "16" "$node_dump" \
+  '        NodeFrame(joint: Some(joint), labels: labels + 1),' \
+  '        NodeFrame(joint: Some(joint), labels:),' \
+  "$rejoin_tests"
 
 # --- Result columns ---------------------------------------------------------
 
@@ -616,36 +653,54 @@ mutant "model error: no row is NotFound" "16" "$model" \
   "test/dream_model/generator/model_test.gleam"
 
 mutant "model error: a hinted unique violation is Conflict" "16" "$model" \
-  'Ok(_), _, _, _ -> dream_errors.Conflict(described, query_error)' \
-  'Ok(_), _, _, _ -> dream_errors.Failed(described, query_error)' \
+  'dream_errors.Conflict(described, Violated(constraint:, error: query_error))' \
+  'dream_errors.Failed(described, Violated(constraint:, error: query_error))' \
+  "test/dream_model/generator/model_test.gleam"
+
+mutant "model error: a hinted violation carries its variant" "16" "$model" \
+  'dream_errors.Conflict(described, Violated(constraint:, error: query_error))' \
+  'dream_errors.Conflict(described, Query(query_error))' \
   "test/dream_model/generator/model_test.gleam"
 
 mutant "model error: Conflict keeps the cause" "16" "$model" \
-  'Ok(_), _, _, _ -> dream_errors.Conflict(described, query_error)' \
-  'Ok(_), _, _, _ -> dream_errors.Conflict(described, client.more_than_one_row(0))' \
+  'dream_errors.Conflict(described, Violated(constraint:, error: query_error))' \
+  'dream_errors.Conflict(described, Violated(constraint:, error: client.more_than_one_row(0)))' \
+  "test/dream_model/generator/model_test.gleam"
+
+mutant "model error: the violated constraint gives its own variant" "16" "$model" \
+  'Ok(name), [#(hinted, constraint), ..] if hinted == name -> Ok(constraint)' \
+  'Ok(name), [#(hinted, constraint), ..] if hinted != name -> Ok(constraint)' \
+  "test/dream_model/generator/model_test.gleam"
+
+mutant "model error: every hinted constraint is a variant" "16" "$model" \
+  '|> sort(fn(first, second) { compare(first.name, second.name) })' \
+  '|> take(1)' \
   "test/dream_model/generator/model_test.gleam"
 
 mutant "model error: a timeout is Timeout" "16" "$model" \
-  'dream_errors.Timeout(described, query_error)' \
-  'dream_errors.Failed(described, query_error)' \
+  'dream_errors.Timeout(described, Query(query_error))' \
+  'dream_errors.Failed(described, Query(query_error))' \
   "test/dream_model/generator/model_test.gleam"
 
 mutant "model error: no connection is Unavailable" "16" "$model" \
-  'dream_errors.Unavailable(described, query_error)' \
-  'dream_errors.Failed(described, query_error)' \
+  'dream_errors.Unavailable(described, Query(query_error))' \
+  'dream_errors.Failed(described, Query(query_error))' \
   "test/dream_model/generator/model_test.gleam"
 
+mutant "model error: a foreign key or check violation is Invalid" "16" "$model" \
+  'dream_errors.Invalid(described, Query(query_error))' \
+  'dream_errors.Failed(described, Query(query_error))' \
+  "test/dream_model/generator/model_test.gleam test/dream_model/e2e_test.gleam"
+
 mutant "model error: Failed keeps the cause" "16" "$model" \
-  'Error(Nil), Error(Nil), Error(Nil), _ ->
-      dream_errors.Failed(described, query_error)' \
-  'Error(Nil), Error(Nil), Error(Nil), _ ->
-      dream_errors.Failed(described, client.more_than_one_row(0))' \
+  '-> dream_errors.Failed(described, Query(query_error))' \
+  '-> dream_errors.Failed(described, Query(client.more_than_one_row(0)))' \
   "test/dream_model/generator/model_test.gleam"
 
 mutant "model error: unique hints reach the helper" "16" "$model" \
-  '"[" <> string.join(list.map(found.unique, string_literal), ", ") <> "]"' \
-  '"[]"' \
-  "test/dream_model/e2e_test.gleam e2e/model_app/src/app/models/user.gleam e2e/model_app/src/app/models/sample.gleam"
+  'case contains(found.unique, constraint.name) {' \
+  'case False {' \
+  "test/dream_model/generator/model_test.gleam test/dream_model/e2e_test.gleam e2e/model_app/src/app/models/user.gleam e2e/model_app/src/app/models/sample.gleam"
 
 mutant "model error hints: refuse the old not found hint" "16" "$query_hint" \
   '    "not found" ->' \
@@ -656,22 +711,6 @@ mutant "model error hints: refuse the old unique hint" "16" "$query_hint" \
   '    "unique " <> constraint ->' \
   '    "unique (off) " <> constraint ->' \
   "test/dream_model/generator/query_hint_test.gleam"
-
-mutant "array elements: Option type" "16" "$gleam_type" \
-  'ListType(element) -> "List(Option(" <> type_text(element) <> "))"' \
-  'ListType(element) -> "List(" <> type_text(element) <> ")"' \
-  "test/dream_model/generator/gleam_type_test.gleam"
-
-mutant "array elements: optional decoder" "16" "$gleam_type" \
-  '"decode.list(decode.optional("' \
-  '"decode.list(("' \
-  "test/dream_model/generator/gleam_type_test.gleam"
-
-mutant "array elements: nullable value function" "16" "$gleam_type" \
-  '"client.nullable(" <> encoder_text(element) <> ", _)"' \
-  'encoder_text(element)' \
-  "test/dream_model/generator/gleam_type_test.gleam"
-
 
 # --- Numeric text and the not null elements hint ----------------------------
 
@@ -689,11 +728,6 @@ mutant "numeric: Float value function" "16" "$gleam_type" \
   'NumericType -> "client.numeric_text"' \
   'NumericType -> "client.float"' \
   "test/dream_model/generator/gleam_type_test.gleam"
-
-mutant "numeric: numeric[] parameter allowed" "16" "$generator_query" \
-  'case gleam_type.has_numeric(element) {' \
-  'case False {' \
-  "test/dream_model/generator/query_test.gleam"
 
 mutant "not null elements: hint ignored" "16" "$query_hint" \
   '"not null elements" -> Ok(add_element_names(hints, line))' \
@@ -715,6 +749,200 @@ mutant "not null elements: any column type" "16" "$generator_query" \
   'Ok(TypedColumn(gleam_type: gleam_type.ListType(_), ..)) -> Ok(Nil)' \
   'Ok(_) -> Ok(Nil)' \
   "test/dream_model/generator/query_test.gleam"
+
+# --- Types: enums, composite types, ranges and array parameters -------------
+
+gt_tests="test/dream_model/generator/gleam_type_test.gleam"
+
+mutant "types: array elements: Option type" "16" "$gleam_type" \
+  'ListType(element) -> "List(Option(" <> type_text_in(element, prefix) <> "))"' \
+  'ListType(element) -> "List(" <> type_text_in(element, prefix) <> ")"' \
+  "$gt_tests"
+
+mutant "types: array elements: optional decoder" "16" "$gleam_type" \
+  '"decode.list(decode.optional("' \
+  '"decode.list(("' \
+  "$gt_tests"
+
+mutant "types: array parameter: nullable elements by default" "16" "$gleam_type" \
+  '    False -> encoder_text_in(element, nullable_elements, prefix)' \
+  '    False -> "client.nullable(" <> encoder_text_in(element, nullable_elements, prefix) <> ", _)"' \
+  "$gt_tests"
+
+mutant "types: array parameter: Option type by default" "16" "$gleam_type" \
+  '"List(" <> parameter_type_text(element, False) <> ")"' \
+  '"List(Option(" <> parameter_type_text(element, False) <> "))"' \
+  "$gt_tests"
+
+mutant "types: nullable elements: hint ignored" "16" "$query_hint" \
+  '"nullable elements" -> Ok(add_nullable_element_names(hints, line))' \
+  '"nullable elements" -> Ok(hints)' \
+  "test/dream_model/generator/query_hint_test.gleam test/dream_model/generator/query_test.gleam"
+
+mutant "types: nullable elements: any parameter type" "16" "$generator_query" \
+  'Ok(Argument(gleam_type: gleam_type.ListType(_), ..)), _ -> Ok(Nil)' \
+  'Ok(_), _ -> Ok(Nil)' \
+  "test/dream_model/generator/query_test.gleam"
+
+mutant "types: nullable elements: hint not applied" "16" "$generator_query" \
+  'nullable_elements: any(named, fn(hinted) { hinted.name == argument.name }),' \
+  'nullable_elements: False,' \
+  "test/dream_model/generator/query_test.gleam test/dream_model/generator/model_test.gleam"
+
+mutant "types: enum: String" "16" "$gleam_type" \
+  '"e", _ -> resolve_enum(facts)' \
+  '"e", _ -> Ok(StringType)' \
+  "$gt_tests"
+
+mutant "types: enum: labels in the order of their names" "16" "$gleam_type" \
+  'order by 1, 5"' \
+  'order by 1, 3"' \
+  "$gt_tests"
+
+mutant "types: enum: a label with no Gleam name accepted" "16" "$gleam_type" \
+  '      label_variant(label)
+      |> result.map' \
+  '      Ok(label)
+      |> result.map' \
+  "$gt_tests"
+
+mutant "types: enum: a clashing constructor keeps its name" "16" "$database_types" \
+  'True -> #(enum, label, enum_type_name(types, enum) <> base)' \
+  'True -> entry' \
+  "test/dream_model/generator/database_types_test.gleam"
+
+mutant "types: composite: fields not Option" "16" "$database_types" \
+  'field.0 <> ": Option(" <> local_type_text(field.1) <> ")"' \
+  'field.0 <> ": " <> local_type_text(field.1)' \
+  "test/dream_model/e2e_test.gleam e2e/model_app/src/app/models/database_types.gleam"
+
+mutant "types: composite: field decoder not optional" "16" "$database_types" \
+  '<> ", decode.optional("' \
+  '<> ", (("' \
+  "test/dream_model/e2e_test.gleam e2e/model_app/src/app/models/database_types.gleam"
+
+mutant "types: range: a list of the subtype" "16" "$gleam_type" \
+  '      resolve(types, facts.subtype)
+      |> result.map(RangeType)' \
+  '      resolve(types, facts.subtype)
+      |> result.map(ListType)' \
+  "$gt_tests"
+
+mutant "types: range: the decoder of a multirange" "16" "$gleam_type" \
+  '"client.range_decoder("' \
+  '"client.multirange_decoder("' \
+  "$gt_tests"
+
+mutant "types: multirange: one range" "16" "$gleam_type" \
+  '|> result.map(MultirangeType)' \
+  '|> result.map(RangeType)' \
+  "$gt_tests"
+
+mutant "types: numeric: not found in a composite type" "16" "$gleam_type" \
+  'CompositeType(definition) ->
+      any(definition.fields, fn(field) { has_numeric(field.1) })' \
+  'CompositeType(_) -> False' \
+  "$gt_tests"
+
+mutant "types: numeric: not found in a range" "16" "$gleam_type" \
+  'ListType(element) | RangeType(element) | MultirangeType(element) ->
+      has_numeric(element)' \
+  'ListType(element) -> has_numeric(element)' \
+  "$gt_tests"
+
+mutant "types: extension: matched by the type name only" "16" "$gleam_type" \
+  'facts.extension == extension && name == type_name && facts.send == send' \
+  'name == type_name' \
+  "$gt_tests"
+
+mutant "types: composite value: fields in reverse order" "16" "$database_types" \
+  '      let values =
+        list.map(definition.fields, fn(field) {' \
+  '      let values =
+        list.map(list.reverse(definition.fields), fn(field) {' \
+  "test/dream_model/generator/database_types_test.gleam"
+
+mutant "types: composite value: own functions with the module" "16" "$gleam_type" \
+  'encoder_text_in(gleam_type, True, "")' \
+  'encoder_text_in(gleam_type, True, types_alias <> ".")' \
+  "$gt_tests test/dream_model/generator/database_types_test.gleam"
+
+mutant "types: composite value: array elements not nullable" "16" "$gleam_type" \
+  'encoder_text_in(gleam_type, True, "")' \
+  'encoder_text_in(gleam_type, False, "")' \
+  "$gt_tests test/dream_model/generator/database_types_test.gleam"
+
+mutant "types: domain over a composite type refused" "16" "$gleam_type" \
+  '    "d", _ -> resolve(types, facts.base)' \
+  '    "d", _ ->
+      case get(types, facts.base) {
+        Ok(base) if base.kind == "c" ->
+          Error(Unsupported(facts.display_name, facts.extension))
+        _ -> resolve(types, facts.base)
+      }' \
+  "test/dream_model/generator/query_test.gleam"
+
+mutant "types: range: no finite_range" "16" "$gleam_type" \
+  '        Ok(bound) ->
+          finite("client.finite_range", range_of(bound), column_literal)' \
+  '        Ok(bound) -> range_of(bound)' \
+  "$gt_tests"
+
+mutant "types: multirange: no finite_range" "16" "$gleam_type" \
+  '          <> finite("client.finite_range", range_of(bound), column_literal)' \
+  '          <> range_of(bound)' \
+  "$gt_tests"
+
+mutant "types: range: timestamp without finite_range" "16" "$gleam_type" \
+  'TimestampType -> Ok("client.timestamp_decoder()")' \
+  'TimestampType -> Error(Nil)' \
+  "$gt_tests"
+
+mutant "types: range: timestamptz without finite_range" "16" "$gleam_type" \
+  'TimestampWithTimeZoneType -> Ok("client.timestamp_with_time_zone_decoder()")' \
+  'TimestampWithTimeZoneType -> Error(Nil)' \
+  "$gt_tests"
+
+mutant "types: range: date without finite_range" "16" "$gleam_type" \
+  'DateType -> Ok("client.calendar_date_decoder()")' \
+  'DateType -> Error(Nil)' \
+  "$gt_tests"
+
+mutant "fingerprint types: no types of the tree" "16" "$rules" \
+  'let own = list.map(type_fields, get_integer(value, _))' \
+  'let own = []' \
+  "test/dream_model/generator/query_test.gleam"
+
+mutant "fingerprint types: no cast types in the query" "16" "$generator_query" \
+  '      analysis.types,
+    ])' \
+  '    ])' \
+  "test/dream_model/generator/query_test.gleam"
+
+mutant "fingerprint types: only enums and composites" "16" "$gleam_type" \
+  'const fingerprint_kinds = ["e", "c", "r", "m"]' \
+  'const fingerprint_kinds = ["e", "c"]' \
+  "$gt_tests"
+
+mutant "fingerprint types: pg_catalog types listed" "16" "$gleam_type" \
+  'contains(fingerprint_kinds, facts.kind) && facts.schema != "pg_catalog"' \
+  'contains(fingerprint_kinds, facts.kind)' \
+  "$gt_tests"
+
+mutant "fingerprint types: no inner types" "16" "$gleam_type" \
+  '|> flat_map(fingerprint_type(types, _))' \
+  '|> flat_map(fn(_) { [] })' \
+  "$gt_tests"
+
+mutant "fingerprint types: model hash without types" "16" "$command" \
+  '        model.fingerprint_types(unit),' \
+  '        [],' \
+  "test/dream_model/e2e_test.gleam"
+
+mutant "fingerprint types: database_types hash without types" "16" "$command" \
+  '          database_types.fingerprint_types(own),' \
+  '          [],' \
+  "test/dream_model/e2e_test.gleam"
 
 # --- Running ----------------------------------------------------------------
 

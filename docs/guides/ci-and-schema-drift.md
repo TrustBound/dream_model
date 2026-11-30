@@ -42,22 +42,23 @@ The CI job needs a database with the schema of the app:
 
 ## Step 2: Check the schema at start-up
 
-Each module holds `schema_fingerprint`: its module name, the tables that its functions read and write, and the fingerprint hash of those tables when dream_model generated it.
+Each module holds `schema_fingerprint`: its module name, the tables that its functions read and write, the types that they use, and the fingerprint hash of those tables and types when dream_model generated it. The types are the enums, composite types, ranges and multiranges of the queries, each as `schema.name`, also a type that a query names only in a cast, such as `$1::mood`.
 
-### The fingerprint of the user module <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L20-L25"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The fingerprint of the user module <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L21-L27"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 pub const schema_fingerprint =
   SchemaFingerprint(
     module: "app/models/user",
     tables: ["public.users"],
+    types: [],
     hash: "41437081a0c965016a4ec7e8d4f16e650be16bea5d22317d552c0e782c7e6988",
   )
 ```
 
-Give the fingerprints of every module to `client.check_schema` right after the pool starts:
+Give the fingerprints of every module to `client.check_schema` right after the pool starts, also the fingerprint of `database_types`. It covers the tables of each query that uses an enum or a composite type, each composite type, and the types of those queries:
 
-### Compare the models with the database <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/startup.gleam#L10-L18"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### Compare the models with the database <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/startup.gleam#L11-L20"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 /// Compares the schema fingerprint of each model with the database.
@@ -66,6 +67,7 @@ pub fn check_models(db: Connection) -> Result(Nil, String) {
     user.schema_fingerprint,
     post.schema_fingerprint,
     sample.schema_fingerprint,
+    database_types.schema_fingerprint,
   ])
   |> map_error(format_schema_check_error)
 }
@@ -73,7 +75,7 @@ pub fn check_models(db: Connection) -> Result(Nil, String) {
 
 `check_schema` reads the fingerprint of the tables of each module from the database, and compares it with the hash in the module. When a migration changed a table after the generation, the result is an error. `client.format_schema_check_error` gives a message with one line for each module that changed:
 
-### The first line after a new column <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/expected_output.txt#L53"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The first line after a new column <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/expected_output.txt#L84"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```text
 | startup.check_models after a new column: Error("The database schema changed after dream_model generated these modules. Regenerate them with dream_model:")

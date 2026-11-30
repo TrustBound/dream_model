@@ -1,6 +1,6 @@
 | startup.check_models: Ok(Nil)
 | user.create: Ok(User(1, "ann@example.com", Some("Ann")))
-| user.create of a taken email: conflict user.create: the query violated the constraint users_email_key (cause: ConstraintViolated of users_email_key)
+| user.create of a taken email: conflict user.create: the query violated the unique constraint users_email_key (cause: Violated UsersEmailKey, ConstraintViolated of users_email_key)
 | user.create without a nickname: Ok(User(3, "bob@example.com", None))
 | user.find: Ok(User(1, "ann@example.com", Some("Ann")))
 | user.find of a missing user: not_found user.find found no row
@@ -29,8 +29,9 @@
 | post.total: Ok(1)
 | post.total of a user with no posts: failed the SQL file src/app/models/post/total.sql promised the column total is never NULL, and PostgreSQL returned NULL (cause: UnexpectedResultType)
 | sample.insert: Ok(1)
-| sample.get: Ok(Sample(1, Some(7), Some(9000000000), Some(42), Some(1.5), Some(2.25), Some("12.50"), Some("first"), Some("abc"), Some("short"), Some("Mixed"), Some("{\"a\": 1}"), Some("{\"b\": [1, 2]}"), Some("happy"), Some(True), Some("\u{0001}\u{0002}\u{0003}"), Some("\u{0000}\u{0000}\u{0000}\u{0000}\u{0000}\u{0000}\u{0000}\u{0000}\u{0000}\u{0000}\u{0000}\u{0000}\u{0000}\u{0000}\u{0000}\u{0001}"), Some(Timestamp(1709212455, 0)), Some(Timestamp(1709212455, 0)), Some(Date(2024, February, 29)), Some(TimeOfDay(13, 14, 15, 0)), Some([Some("a"), None]), Some([Some(1), Some(2)]), Some(5)))
+| sample.get: Ok(Sample(1, Some(7), Some(9000000000), Some(42), Some(1.5), Some(2.25), Some("12.50"), Some("first"), Some("abc"), Some("short"), Some("Mixed"), Some(Json("{\"a\": 1}")), Some(Json("{\"b\": [1, 2]}")), Some(Happy), Some(True), Some("\u{0001}\u{0002}\u{0003}"), Some(Uuid(<<1, 143, 44, 78, 123, 58, 124, 45, 158, 79, 1, 35, 69, 103, 137, 171>>)), Some(Timestamp(1709212455, 0)), Some(Timestamp(1709212455, 0)), Some(Date(2024, February, 29)), Some(TimeOfDay(13, 14, 15, 0)), Some([Some("a"), None]), Some([Some(1), Some(2)]), Some(5)))
 | timestamp round trip: Ok(True)
+| json and uuid round trip: Ok(#(Some("{\"b\": [1, 2]}"), Some("018f2c4e-7b3a-7c2d-9e4f-0123456789ab")))
 | array with a NULL element round trip: Ok(True)
 | sample.get of an infinite timestamp: failed sample.get: the column happened_at holds infinity, which the Gleam type Timestamp cannot hold (cause: UnexpectedResultType)
 | sample.get of an infinite timestamptz: failed sample.get: the column happened_at_zone holds -infinity, which the Gleam type Timestamp cannot hold (cause: UnexpectedResultType)
@@ -43,11 +44,41 @@
 | sample.echo_amount of Infinity: Ok(#("Infinity", True))
 | sample.echo_amount of -Infinity: Ok(#("-Infinity", True))
 | sample.echo_amount of text that is not a number: failed sample.echo_amount: the database failed the query with invalid_text_representation (22P02): invalid input syntax for type numeric: "12,50" (cause: PostgresqlError)
-| sample.amounts of a text array: Ok(Some([Some("1.50"), None, Some("-0.001")]))
+| sample.amounts of a text array: Ok(Some([Some("1.50"), Some("-0.001")]))
+| sample.echo_amounts of a numeric array: Ok(Some([Some("1.50"), Some("123456789012345678901234567890.000001"), Some("NaN")]))
 | sample.get of a large amount: Ok(Some("99999999999999999999.99"))
 | sample.tags with a NULL element: failed the SQL file src/app/models/sample/tags.sql promised the elements of tags are never NULL, and PostgreSQL returned NULL (cause: UnexpectedResultType)
 | sample.tags with no NULL element: Ok(Some(["a", "b"]))
 | sample.tags of a NULL array: Ok(None)
-| sample.insert of a taken label: conflict sample.insert: the query violated the constraint samples_label_index (cause: ConstraintViolated of samples_label_index)
-| user.delete of a user with posts: failed user.delete: the query violated the constraint posts_user_id_fkey (cause: ConstraintViolated of posts_user_id_fkey)
+| sample.insert of a taken label: conflict sample.insert: the query violated the unique constraint samples_label_index (cause: Violated SamplesLabelIndex, ConstraintViolated of samples_label_index)
+| sample.set_typed: Ok(Nil)
+| sample.typed: Ok(TypedSample(1, Some(Interval(14, 3, 4000005)), Some(IpNetwork(Ipv4(203, 0, 113, 9), 32)), Some(IpNetwork(Ipv6(8193, 3512, 0, 0, 0, 0, 0, 0), 32)), Some(MacAddress6(8, 0, 43, 1, 2, 3)), Some(MacAddress8(8, 0, 43, 1, 2, 3, 4, 5)), Some(Point(1.5, -2.0)), Some(Line(1.0, -1.0, 0.5)), Some(LineSegment(Point(0.0, 0.0), Point(1.0, 1.0))), Some(Box(Point(2.0, 2.0), Point(0.0, 0.0))), Some(Path(True, [Point(0.0, 0.0), Point(1.0, 2.0)])), Some(Polygon([Point(0.0, 0.0), Point(1.0, 0.0), Point(0.0, 1.0)])), Some(Circle(Point(0.0, 0.0), 2.5)), Some([Lexeme("fat", [#(1, WeightA)]), Lexeme("rat", [#(2, WeightB), #(5, WeightD)])]), Some(And(Term("fat", [], False), Term("rat", [WeightA], True))), Some(TimeWithOffset(TimeOfDay(13, 14, 15, 0), 3600)), Some(<<5:size(3)>>), Some(<<11:size(4)>>), Some(#(3, 7)), Some(12345), Some(16777216), Some(42), Some("<a>b</a>"), Some("$.\"a\"[*]"), Some("x"), Some("top.science.astronomy"), Some("*.science.*"), Some("astronomy & !biology"), Some(Range(Inclusive(1), Exclusive(5))), Some(Range(Unbounded, Exclusive(9000000001))), Some(Range(Inclusive("1.50"), Exclusive("2.250"))), Some(Range(Inclusive(Date(2024, February, 1)), Exclusive(Date(2024, March, 1)))), Some(Range(Inclusive(Timestamp(1709212455, 0)), Unbounded)), Some(EmptyRange), Some(Range(Exclusive(0.5), Inclusive(1.5))), Some(Address(Some("Main St"), Some("Springfield"), None)), Some(Place(Some("cafe"), Some(Address(Some("Elm"), None, Some("12345"))), Some(Happy), Some([Some("a"), None]), Some(Point(1.0, 2.0)), Some("1.50"))), Some([Some(Happy), None, Some(Sad)]), Some(InviteRoleOwner), Some(Member), Some([Some(Range(Inclusive(1), Exclusive(4))), Some(EmptyRange)])))
+| the server text of the typed columns: Ok("203.0.113.9 2001:db8::/32 08:00:2b:01:02:03 08:00:2b:01:02:03:04:05 'fat':1A 'rat':2B,5 'fat' & 'rat':*A [1,5) (,9000000001) [1.50,2.250) [2024-02-01,2024-03-01) (\"Main St\",Springfield,) (cafe,\"(Elm,,12345)\",happy,\"{a,NULL}\",\"(1,2)\",1.50) {\"[1,4)\",empty}")
+| inet, cidr and mac texts: Ok(#(Some("203.0.113.9"), Some("2001:db8::/32"), Some("08:00:2b:01:02:03:04:05")))
+| mood_to_string: "sad"
+| mood_from_string of a label: Ok(Happy)
+| mood_from_string of another text: Error(Nil)
+| membership_role_to_string of the prefixed constructor: "owner"
+| each mood: [Happy, Sad]
+| sample.set_typed of a cidr with host bits: failed sample.set_typed: the database failed the query with invalid_binary_representation (22P03): invalid external "cidr" value (cause: PostgresqlError)
+| sample.get of a label that the type does not know: failed sample.get: a row did not decode: expected Mood, found String at 13 (cause: UnexpectedResultType)
+| sample.typed of a point with NaN: failed sample.typed: a row did not decode: expected point, found non_finite_coordinate at location (cause: UnexpectedResultType)
+| oddity.many_labels count: 100
+| oddity.many_labels first and last: #(Ok(Label1), Ok(Label100))
+| each of the 100 labels round trip: True
+| many_labels_to_string of Label1 and Label100: #("label_1", "label_100")
+| oddity.odd_labels: [WithSpace, ItS, NaVe, Upper, KebabCase, Type, OddLabelOk]
+| the text of each odd label: ["with space", "it's", "naïve", "UPPER", "kebab-case", "type", "Ok"]
+| each odd label through a parameter: [True, True, True, True, True, True, True]
+| oddity.composites: Ok(Composites(Some(Address(None, None, None)), None, Some([Some(Address(Some("a"), None, Some("z"))), None]), Some(Place(Some("cafe"), Some(Address(Some("Elm"), None, None)), Some(Sad), Some([]), Some(Point(0.0, 0.0)), Some("0.10"))), Some([]), Some(Address(Some("x"), None, None))))
+| oddity.infinite_days: failed oddity.infinite_days: the column days holds a range bound of infinity, which the Gleam type Range cannot hold (cause: UnexpectedResultType)
+| oddity.infinite_periods: failed oddity.infinite_periods: the column periods holds a range bound of infinity, which the Gleam type Range cannot hold (cause: UnexpectedResultType)
+| oddity.edges: Edges(Uuid("\u{0000}\u{0000}\u{0000}\u{0000}\u{0000}\u{0000}\u{0000}\u{0000}\u{0000}\u{0000}\u{0000}\u{0000}\u{0000}\u{0000}\u{0000}\u{0000}"), Uuid(<<255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255>>), Json("{\"a\": 2, \"b\": [10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000, 0, null]}"), Json("{\"a\": 1,  \"a\": 2, \"c\": \"A\"}"), Range(Unbounded, Unbounded), Range(Unbounded, Exclusive(6)), EmptyRange, Range(Inclusive("1.50"), Inclusive("1.50")), Interval(-2136000000, 0, 0), Interval(14, -3, 14706789012), IpNetwork(Ipv4(0, 0, 0, 0), 0), IpNetwork(Ipv6(0, 0, 0, 0, 0, 0, 0, 0), 0), IpNetwork(Ipv6(65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535), 128), IpNetwork(Ipv6(0, 0, 0, 0, 0, 65535, 258, 772), 120), [], [Lexeme("a", [#(16383, WeightD)]), Lexeme("zebra", [#(1, WeightA), #(2, WeightB), #(3, WeightC)])], Or(Not(Phrase(3, Term("a", [], False), Term("b", [], False))), Term("c", [WeightA, WeightB], True)), "", <<1:size(1)>>, <<170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 170, 10:size(4)>>, -9223372036854775808, #(0, 0), 0, 18446744073709551615, 18446744073709551615, Point(-0.0, 1.0e300), Circle(Point(0.0, 0.0), 0.0), Polygon([Point(1.0, 1.0)]), Path(True, [Point(0.0, 0.0)]), TimeWithOffset(TimeOfDay(0, 0, 0, 0), -57540), dict.from_list([#("", Some("")), #("b", Some("x y"))]), dict.from_list([]), [], [Range(Inclusive(1), Exclusive(3)), Range(Inclusive(5), Exclusive(8))], [Range(Inclusive("1.50"), Exclusive("2.250"))], ItS, [Some(NaVe), None, Some(OddLabelOk)], "ÄÖü", "a.b_c.ä")
+| each edge through a parameter: True
+| oddity.insert: Ok(1)
+| oddity.get: Ok(Oddity(1, Some(WithSpace), Some([Some(Type), None]), Some(Label100), Some(Sad), Some(Interval(0, 1, -1)), Some(Address(Some("1 Main"), None, Some("z"))), Some(Range(Inclusive(1), Exclusive(999))), Some(IpNetwork(Ipv4(192, 168, 0, 0), 16)), Some(dict.from_list([#("", Some("")), #("k", Some("v"))])), Some([Range(Inclusive(1), Exclusive(3)), Range(Inclusive(7), Unbounded)]), Some([Range(Exclusive("0.10"), Inclusive("0.20"))]), Some([]), Some([Range(Inclusive(-1.5), Exclusive(1.5))]), Some([Some(Place(Some("park"), Some(Address(None, Some("Elm"), None)), None, Some([None, Some("b")]), None, Some("0.5"))), Some(Place(None, None, Some(Sad), None, None, None))])))
+| oddity.null_value_pairs: Ok(dict.from_list([#("a", None), #("b", Some("x"))]))
+| oddity.insert of an hstore value that is NULL: Ok 2
+| oddity.insert of a span that its domain refuses: failed oddity.insert: the database failed the query with check_violation (23514): value for domain short_span violates check constraint "short_span_check" (cause: PostgresqlError)
+| user.delete of a user with posts: invalid user.delete: the query violated the foreign key constraint posts_user_id_fkey (cause: ConstraintViolated of posts_user_id_fkey)
 | startup.check_models after a new column: Error("The database schema changed after dream_model generated these modules. Regenerate them with dream_model:")

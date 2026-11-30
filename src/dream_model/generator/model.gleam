@@ -5,8 +5,8 @@
 //// with `gleam format` before it writes it.
 
 import dream_model/generator/gleam_type.{
-  ListType, decoder_text, encode_call, has_numeric, promised_list_text,
-  type_text,
+  ListType, decoder_text, encode_call, has_numeric, parameter_type_text,
+  promised_list_text, type_text, types_alias,
 }
 import dream_model/generator/name
 import dream_model/generator/query.{
@@ -65,6 +65,26 @@ type Record {
   )
 }
 
+/// A unique constraint that a `-- unique:` hint of the model names. It
+/// gives one constructor of the constraint type of the module.
+type Constraint {
+  Constraint(
+    /// The name of the constraint in the database, for example
+    /// `users_email_key`.
+    name: String,
+    /// The constructor, for example `UsersEmailKey`, or `Error(Nil)` when
+    /// the name gives no Gleam name.
+    constructor: Result(String, Nil),
+    /// The first file of the model that names the constraint.
+    file: String,
+  )
+}
+
+/// The constructors of the cause type of each generated module.
+const violated_constructor = "Violated"
+
+const query_constructor = "Query"
+
 /// The names of the helpers that a generated module can hold.
 pub const helper_names = [
   "one_row", "single_row", "maybe_row", "optional_row", "many_rows", "no_rows",
@@ -74,7 +94,8 @@ pub const helper_names = [
 /// The aliases of the modules that a generated module can import, besides
 /// the modules of other models.
 pub const standard_aliases = [
-  "client", "decode", "dream_errors", "option", "result",
+  "client", "database_types", "decode", "dict", "dream_errors", "option",
+  "result",
 ]
 
 /// The type and constructor names that a type of the module itself cannot
@@ -276,7 +297,8 @@ pub fn render(unit: Unit, hash: String) -> Result(String, List(Problem)) {
   let imports = model_imports(unit)
   let records = unit_records(unit, imports)
   let decoders = decoder_names(unit, records)
-  use Nil <- result.map(check_names(unit, imports, records))
+  let constraints = unit_constraints(unit)
+  use Nil <- result.map(check_names(unit, imports, records, constraints))
   let functions =
     list.map(unit.queries, render_function(unit, _, records, decoders))
   let used_helpers = list.map(unit.queries, helper_of) |> unique
@@ -285,13 +307,15 @@ pub fn render(unit: Unit, hash: String) -> Result(String, List(Problem)) {
       render_fingerprint(unit, hash),
       ..flatten([
         filter_map(records, render_type(unit, _)),
+        render_cause_types(unit, constraints),
         functions,
         render_decoders(unit, records, decoders),
-        render_helpers(used_helpers),
+        render_helpers(unit, used_helpers, constraints),
       ])
     ]
     |> join("\n\n")
-  let #(import_lines, code) = unqualify(code, import_modules(imports, records))
+  let #(import_lines, code) =
+    unqualify(code, import_modules(unit, imports, records))
   [header(unit), render_imports(unit, import_lines), code]
   |> join("\n\n")
   |> string.append("\n")
@@ -333,6 +357,7 @@ fn module_alias(module: String) -> String {
 /// of them give, for example `client.int` and `decode.int`, keeps its
 /// module on both sides.
 fn import_modules(
+  unit: Unit,
   imports: List(#(String, String)),
   records: List(Record),
 ) -> List(Import) {
@@ -357,7 +382,9 @@ fn import_modules(
     Import(
       path: "dream_errors",
       alias: "dream_errors",
-      constructors: ["Conflict", "Failed", "NotFound", "Timeout", "Unavailable"],
+      constructors: [
+        "Conflict", "Failed", "Invalid", "NotFound", "Timeout", "Unavailable",
+      ],
       records: [],
     ),
     Import(
@@ -367,15 +394,46 @@ fn import_modules(
       records: [],
     ),
     Import(path: "gleam/result", alias: "result", constructors: [], records: []),
+    Import(path: "gleam/dict", alias: "dict", constructors: [], records: []),
+    Import(
+      path: types_module(unit.folder),
+      alias: types_alias,
+      constructors: [],
+      records: [],
+    ),
     ..models
   ]
+}
+
+/// Returns the folder of the module `database_types` of a model folder:
+/// the folder that holds the model folder, for example `src/app/models`
+/// for `src/app/models/user`.
+pub fn types_folder(folder: String) -> String {
+  split(folder, "/")
+  |> reverse
+  |> drop(1)
+  |> reverse
+  |> join("/")
+}
+
+/// Returns the module path of the module `database_types` of a model
+/// folder, for example `app/models/database_types`.
+pub fn types_module(folder: String) -> String {
+  case types_folder(folder) {
+    "src/" <> parent -> parent <> "/" <> types_alias
+    _ -> types_alias
+  }
 }
 
 fn render_imports(unit: Unit, import_lines: List(String)) -> String {
   let has_option =
     any(unit.queries, fn(found) {
-      any(output_fields(found), fn(field) { field.optional })
-      || any(found.arguments, fn(argument) { argument.optional })
+      any(output_fields(found), fn(field) {
+        string.contains(field_type_text(field), "Option(")
+      })
+      || any(found.arguments, fn(argument) {
+        string.contains(argument_type_text(argument), "Option(")
+      })
     })
   let has_maybe = any(unit.queries, fn(found) { found.returns == ReturnsMaybe })
   let option_import = case has_maybe, has_option {
@@ -399,13 +457,15 @@ fn output_fields(found: Query) -> List(Field) {
 // --- Names -----------------------------------------------------------------
 
 /// Refuses a function name that a helper, a decoder or an import uses, two
-/// imported models with the same alias, a type name that the prelude or
-/// an import uses, and two record types with the same decoder name. The
+/// imported models with the same alias, a type name that the prelude, an
+/// import or the cause types use, two record types with the same decoder
+/// name, and a unique constraint that gives no constructor of its own. The
 /// query refuses a parameter name that the body of a function uses.
 fn check_names(
   unit: Unit,
   imports: List(#(String, String)),
   records: List(Record),
+  constraints: List(Constraint),
 ) -> Result(Nil, List(Problem)) {
   let aliases = list.map(imports, fn(entry) { entry.1 })
   let taken =
@@ -469,9 +529,25 @@ fn check_names(
         _, _ -> Error(Nil)
       }
     })
+  let generated = generated_names(unit, constraints)
   let type_problems =
     filter_map(records, fn(record) {
       case record.alias, contains(reserved_type_names, record.name) {
+        None, False ->
+          key_find(generated, record.name)
+          |> result.map(fn(used) {
+            Problem(
+              file: record.file,
+              line: record.line,
+              message: "the type name '"
+                <> record.name
+                <> "' is the name of "
+                <> used
+                <> " of the generated module; write another type name in the 'returns' hint, for example 'returns: one "
+                <> record.name
+                <> "Row', or rename the model folder",
+            )
+          })
         None, True ->
           Ok(Problem(
             file: record.file,
@@ -512,6 +588,7 @@ fn check_names(
       field_problems,
       type_problems,
       decoder_problems,
+      constraint_problems(unit, records, constraints),
     ])
   {
     [] -> Ok(Nil)
@@ -529,6 +606,189 @@ fn first_file_of_module(unit: Unit, module: String) -> String {
   })
   |> result.map(fn(found) { found.file })
   |> unwrap(unit.folder)
+}
+
+// --- Constraints -----------------------------------------------------------
+
+/// The unique constraints of the hints of every file of the model, each
+/// once, sorted by name.
+fn unit_constraints(unit: Unit) -> List(Constraint) {
+  flat_map(unit.queries, fn(found) {
+    list.map(found.unique, fn(constraint) {
+      Constraint(
+        name: constraint,
+        constructor: name.to_value_name(constraint)
+          |> result.map(name.to_type_name),
+        file: found.file,
+      )
+    })
+  })
+  |> fold([], fn(kept: List(Constraint), constraint) {
+    case any(kept, fn(earlier) { earlier.name == constraint.name }) {
+      True -> kept
+      False -> list.append(kept, [constraint])
+    }
+  })
+  |> sort(fn(first, second) { compare(first.name, second.name) })
+}
+
+/// The name of the type of the causes of the errors of the module, for
+/// example `UserCause`.
+fn cause_type_name(unit: Unit) -> String {
+  unit.model.type_name <> "Cause"
+}
+
+/// The name of the type of the hinted constraints, for example
+/// `UserConstraint`.
+fn constraint_type_name(unit: Unit) -> String {
+  unit.model.type_name <> "Constraint"
+}
+
+/// The type and constructor names that the cause types of the module use,
+/// each with the words that name its use in a refusal.
+fn generated_names(
+  unit: Unit,
+  constraints: List(Constraint),
+) -> List(#(String, String)) {
+  let cause = cause_type_name(unit)
+  let constraint_type = case constraints {
+    [] -> []
+    [_, ..] -> [
+      #(constraint_type_name(unit), "the constraint type"),
+      #(violated_constructor, "a constructor of the type " <> cause),
+    ]
+  }
+  [
+    #(cause, "the cause type"),
+    #(query_constructor, "a constructor of the type " <> cause),
+    ..constraint_type
+  ]
+}
+
+/// Refuses a constraint name that gives no Gleam name, a constructor that
+/// another name of the module uses, and two constraints that give the same
+/// constructor.
+fn constraint_problems(
+  unit: Unit,
+  records: List(Record),
+  constraints: List(Constraint),
+) -> List(Problem) {
+  let generated = generated_names(unit, constraints)
+  let local_records =
+    filter_map(records, fn(record) {
+      case record.alias {
+        None -> Ok(#(record.name, "the record type " <> record.name))
+        Some(_) -> Error(Nil)
+      }
+    })
+  let taken = list.append(generated, local_records)
+  index_map(constraints, fn(constraint, index) {
+    let problem = fn(message) {
+      Problem(file: constraint.file, line: 1, message:)
+    }
+    case constraint.constructor {
+      Error(Nil) ->
+        Ok(problem(
+          "the unique constraint '"
+          <> constraint.name
+          <> "' gives no Gleam constructor name, because the name holds no letter or digit, or starts with a digit; rename the constraint in the schema",
+        ))
+      Ok(constructor) ->
+        constructor_problem(
+          constraint,
+          constructor,
+          take(constraints, index),
+          taken,
+        )
+        |> result.map(problem)
+    }
+  })
+  |> result.values
+}
+
+fn constructor_problem(
+  constraint: Constraint,
+  constructor: String,
+  earlier: List(Constraint),
+  taken: List(#(String, String)),
+) -> Result(String, Nil) {
+  let start =
+    "the unique constraint '"
+    <> constraint.name
+    <> "' gives the constructor "
+    <> constructor
+  let same = find(earlier, fn(other) { other.constructor == Ok(constructor) })
+  case contains(reserved_type_names, constructor) {
+    True ->
+      Ok(
+        start
+        <> ", which is a type or a constructor of the Gleam prelude or of an import of the generated module; rename the constraint in the schema",
+      )
+    False ->
+      case key_find(taken, constructor), same {
+        Ok(used), Ok(_) | Ok(used), Error(Nil) ->
+          Ok(
+            start
+            <> ", which is the name of "
+            <> used
+            <> " of the generated module; rename the constraint in the schema",
+          )
+        Error(Nil), Ok(other) ->
+          Ok(
+            start
+            <> ", and so does the unique constraint '"
+            <> other.name
+            <> "'; rename one of them in the schema",
+          )
+        Error(Nil), Error(Nil) -> Error(Nil)
+      }
+  }
+}
+
+/// The constraint type, when the model hints a constraint, and the cause
+/// type of the module.
+fn render_cause_types(
+  unit: Unit,
+  constraints: List(Constraint),
+) -> List(String) {
+  let cause = cause_type_name(unit)
+  let constraint_type = constraint_type_name(unit)
+  let query_variant = "  " <> query_constructor <> "(error: client.QueryError)"
+  case constraints {
+    [] -> [
+      "/// The cause of each error of the functions of this module: the error of
+/// the database. The model hints no unique constraint, so a unique violation
+/// is `dream_errors.Failed` too.
+pub type " <> cause <> " {
+" <> query_variant <> "
+}",
+    ]
+    [_, ..] -> [
+      "/// The unique constraints that the `-- unique:` hints of this model name.
+pub type "
+        <> constraint_type
+        <> " {
+"
+        <> {
+        list.map(constraints, fn(constraint) {
+          "  " <> unwrap(constraint.constructor, "")
+        })
+        |> join(
+          "
+",
+        )
+      }
+        <> "
+}",
+      "/// The cause of each error of the functions of this module. A violation
+/// of a hinted constraint gives `dream_errors.Conflict` with `" <> violated_constructor <> "`, and
+/// each other error of the database has the cause `" <> query_constructor <> "`.
+pub type " <> cause <> " {
+  " <> violated_constructor <> "(constraint: " <> constraint_type <> ", error: client.QueryError)
+" <> query_variant <> "
+}",
+    ]
+  }
 }
 
 // --- Records ---------------------------------------------------------------
@@ -666,12 +926,18 @@ fn render_decoders(
         record.file,
       )
     })
+  let shared_names =
+    filter(records, fn(record) { contains(used, record_decoder_name(record)) })
+    |> list.map(record_decoder_name)
+  // A query whose function name gives the name of the decoder of its type,
+  // as `composites` of the type `Composites`, uses that shared decoder.
   let own =
     filter_map(unit.queries, fn(found) {
       let decoder = key_find(decoders, found.function)
+      let is_shared = contains(shared_names, found.function <> "_decoder")
       case found.output, decoder {
         RecordOutput(type_name:, fields:, ..), Ok(decoder)
-          if decoder == found.function <> "_decoder"
+          if decoder == found.function <> "_decoder" && !is_shared
         ->
           Ok(render_decoder(
             decoder,
@@ -768,7 +1034,12 @@ fn render_function(
   let parameters =
     list.map(found.arguments, fn(argument) {
       "  |> client.parameter("
-      <> encode_call(argument.gleam_type, argument.name, argument.optional)
+      <> encode_call(
+        argument.gleam_type,
+        argument.name,
+        argument.optional,
+        argument.nullable_elements,
+      )
       <> ")"
     })
   let numeric = case
@@ -800,7 +1071,9 @@ fn render_function(
           <> arguments
           <> ") -> Result("
           <> return_type_text(unit, found, records)
-          <> ", dream_errors.Error(client.QueryError)) {",
+          <> ", dream_errors.Error("
+          <> cause_type_name(unit)
+          <> ")) {",
         "  " <> string_literal(found.sql),
         "  |> client.query",
       ],
@@ -817,7 +1090,10 @@ fn file_name(file: String) -> String {
 }
 
 fn argument_type_text(argument: Argument) -> String {
-  optional_text(type_text(argument.gleam_type), argument.optional)
+  optional_text(
+    parameter_type_text(argument.gleam_type, argument.nullable_elements),
+    argument.optional,
+  )
 }
 
 fn field_type_text(field: Field) -> String {
@@ -858,57 +1134,117 @@ fn helper_of(found: Query) -> String {
   }
 }
 
+/// The call of the helper of a query. The helpers of a model that hints
+/// a constraint take the constraints of the query, each with its
+/// constructor.
 fn helper_call(unit: Unit, found: Query) -> String {
   let query_name =
     string_literal(module_alias(unit.model.module) <> "." <> found.function)
-  let unique_list =
-    "[" <> join(list.map(found.unique, string_literal), ", ") <> "]"
-  helper_of(found) <> "(" <> query_name <> ", " <> unique_list <> ")"
+  let constraints = unit_constraints(unit)
+  let unique_list = case constraints {
+    [] -> ""
+    [_, ..] ->
+      ", ["
+      <> join(
+        filter_map(constraints, fn(constraint) {
+          case contains(found.unique, constraint.name) {
+            True ->
+              Ok(
+                "#("
+                <> string_literal(constraint.name)
+                <> ", "
+                <> unwrap(constraint.constructor, "")
+                <> ")",
+              )
+            False -> Error(Nil)
+          }
+        }),
+        ", ",
+      )
+      <> "]"
+  }
+  helper_of(found) <> "(" <> query_name <> unique_list <> ")"
 }
 
 // --- The fingerprint -------------------------------------------------------
 
 fn render_fingerprint(unit: Unit, hash: String) -> String {
-  let tables =
-    flat_map(unit.queries, fn(found) { found.relations })
-    |> unique
-    |> sort(compare)
-    |> list.map(string_literal)
-  "/// The tables that the functions of this module read and write, and the
-/// fingerprint of their schema when dream_model generated the module. Give
-/// it to `client.check_schema` when the application starts, to stop with a
-/// clear message when the schema changed after the generation.
+  let tables = list.map(fingerprint_tables(unit), string_literal)
+  let types = list.map(fingerprint_types(unit), string_literal)
+  "/// The tables that the functions of this module read and write, the
+/// types that they use, and the fingerprint of their schema when dream_model
+/// generated the module. Give it to `client.check_schema` when the
+/// application starts, to stop with a clear message when the schema changed
+/// after the generation.
 pub const schema_fingerprint = client.SchemaFingerprint(
   module: " <> string_literal(unit.model.module) <> ",
   tables: [" <> join(tables, ", ") <> "],
+  types: [" <> join(types, ", ") <> "],
   hash: " <> string_literal(hash) <> ",
 )"
 }
 
+/// Returns the tables of the schema fingerprint of a model module: each
+/// relation of its queries, sorted.
+pub fn fingerprint_tables(unit: Unit) -> List(String) {
+  flat_map(unit.queries, fn(found) { found.relations })
+  |> unique
+  |> sort(compare)
+}
+
+/// Returns the types of the schema fingerprint of a model module: each
+/// enum, composite type, range and multirange that its queries use, sorted.
+pub fn fingerprint_types(unit: Unit) -> List(String) {
+  flat_map(unit.queries, fn(found) { found.types })
+  |> unique
+  |> sort(compare)
+}
+
 // --- Helpers ---------------------------------------------------------------
 
-fn render_helpers(used: List(String)) -> List(String) {
+/// The helpers that the functions of the module call. In a model that
+/// hints a constraint, they take the constraints of the query; else they
+/// take none.
+fn render_helpers(
+  unit: Unit,
+  used: List(String),
+  constraints: List(Constraint),
+) -> List(String) {
   let helpers = [
     #("one_row", [one_row_helper, single_row_helper]),
     #("maybe_row", [maybe_row_helper, optional_row_helper]),
     #("many_rows", [many_rows_helper]),
     #("no_rows", [no_rows_helper]),
   ]
+  let #(parameter, argument, error_helper) = case constraints {
+    [] -> #("", "", query_error_helper)
+    [_, ..] -> #(
+      "\n  unique: List(#(String, " <> constraint_type_name(unit) <> ")),",
+      ", unique",
+      constrained_query_error_helper,
+    )
+  }
   filter(helpers, fn(entry) { contains(used, entry.0) })
   |> flat_map(fn(entry) { entry.1 })
-  |> list.append([query_error_helper])
+  |> list.append([error_helper])
+  |> list.map(fn(helper) {
+    helper
+    |> replace("<cause>", cause_type_name(unit))
+    |> replace("<constraint>", constraint_type_name(unit))
+    |> replace("<unique parameter>", parameter)
+    |> replace("<unique argument>", argument)
+  })
 }
 
 const one_row_helper =
   "fn one_row(
   executed: Result(client.Returned(row), client.QueryError),
-  query_name: String,
-  unique: List(String),
-) -> Result(row, dream_errors.Error(client.QueryError)) {
+  query_name: String,<unique parameter>
+) -> Result(row, dream_errors.Error(<cause>)) {
   case executed {
     Ok(returned) -> single_row(returned, query_name)
     Error(query_error) ->
-      Error(query_error_to_error(query_error, query_name, unique))
+      Error(query_error_to_error(query_error, query_name<unique argument>))
   }
 }"
 
@@ -916,14 +1252,14 @@ const single_row_helper =
   "fn single_row(
   returned: client.Returned(row),
   query_name: String,
-) -> Result(row, dream_errors.Error(client.QueryError)) {
+) -> Result(row, dream_errors.Error(<cause>)) {
   case returned.rows {
     [row] -> Ok(row)
     [] -> Error(dream_errors.NotFound(query_name <> \" found no row\"))
     _ ->
       Error(dream_errors.Failed(
         query_name <> \" returned more than one row\",
-        client.more_than_one_row(returned.count),
+        Query(client.more_than_one_row(returned.count)),
       ))
   }
 }"
@@ -931,13 +1267,12 @@ const single_row_helper =
 const maybe_row_helper =
   "fn maybe_row(
   executed: Result(client.Returned(row), client.QueryError),
-  query_name: String,
-  unique: List(String),
-) -> Result(Option(row), dream_errors.Error(client.QueryError)) {
+  query_name: String,<unique parameter>
+) -> Result(Option(row), dream_errors.Error(<cause>)) {
   case executed {
     Ok(returned) -> optional_row(returned, query_name)
     Error(query_error) ->
-      Error(query_error_to_error(query_error, query_name, unique))
+      Error(query_error_to_error(query_error, query_name<unique argument>))
   }
 }"
 
@@ -945,14 +1280,14 @@ const optional_row_helper =
   "fn optional_row(
   returned: client.Returned(row),
   query_name: String,
-) -> Result(Option(row), dream_errors.Error(client.QueryError)) {
+) -> Result(Option(row), dream_errors.Error(<cause>)) {
   case returned.rows {
     [] -> Ok(None)
     [row] -> Ok(Some(row))
     _ ->
       Error(dream_errors.Failed(
         query_name <> \" returned more than one row\",
-        client.more_than_one_row(returned.count),
+        Query(client.more_than_one_row(returned.count)),
       ))
   }
 }"
@@ -960,31 +1295,58 @@ const optional_row_helper =
 const many_rows_helper =
   "fn many_rows(
   executed: Result(client.Returned(row), client.QueryError),
-  query_name: String,
-  unique: List(String),
-) -> Result(List(row), dream_errors.Error(client.QueryError)) {
+  query_name: String,<unique parameter>
+) -> Result(List(row), dream_errors.Error(<cause>)) {
   executed
   |> result.map(fn(returned) { returned.rows })
-  |> result.map_error(query_error_to_error(_, query_name, unique))
+  |> result.map_error(query_error_to_error(_, query_name<unique argument>))
 }"
 
 const no_rows_helper =
   "fn no_rows(
   executed: Result(client.Returned(row), client.QueryError),
-  query_name: String,
-  unique: List(String),
-) -> Result(Nil, dream_errors.Error(client.QueryError)) {
+  query_name: String,<unique parameter>
+) -> Result(Nil, dream_errors.Error(<cause>)) {
   executed
   |> result.replace(Nil)
-  |> result.map_error(query_error_to_error(_, query_name, unique))
+  |> result.map_error(query_error_to_error(_, query_name<unique argument>))
 }"
 
+/// The error helper of a model that hints no constraint.
 const query_error_helper =
   "fn query_error_to_error(
   query_error: client.QueryError,
   query_name: String,
-  unique: List(String),
-) -> dream_errors.Error(client.QueryError) {
+) -> dream_errors.Error(<cause>) {
+  let promise = client.broken_promise(query_error)
+  let infinite = client.infinite_value(query_error)
+  let shared = client.to_error(query_error)
+  let described = query_name <> \": \" <> dream_errors.message(shared)
+  case promise, infinite, shared {
+    Ok(message), _, _ -> dream_errors.Failed(message, Query(query_error))
+    Error(Nil), Ok(message), _ ->
+      dream_errors.Failed(query_name <> \": \" <> message, Query(query_error))
+    Error(Nil), Error(Nil), dream_errors.Timeout(..) ->
+      dream_errors.Timeout(described, Query(query_error))
+    Error(Nil), Error(Nil), dream_errors.Unavailable(..) ->
+      dream_errors.Unavailable(described, Query(query_error))
+    Error(Nil), Error(Nil), dream_errors.Invalid(..) ->
+      dream_errors.Invalid(described, Query(query_error))
+    Error(Nil), Error(Nil), dream_errors.NotFound(..)
+    | Error(Nil), Error(Nil), dream_errors.Conflict(..)
+    | Error(Nil), Error(Nil), dream_errors.Failed(..)
+    -> dream_errors.Failed(described, Query(query_error))
+  }
+}"
+
+/// The error helper of a model that hints a constraint: a violation of a
+/// constraint of the query gives `Conflict` with its constructor.
+const constrained_query_error_helper =
+  "fn query_error_to_error(
+  query_error: client.QueryError,
+  query_name: String,
+  unique: List(#(String, <constraint>)),
+) -> dream_errors.Error(<cause>) {
   let conflict =
     unique_violation(client.violated_constraint(query_error), unique)
   let promise = client.broken_promise(query_error)
@@ -992,27 +1354,33 @@ const query_error_helper =
   let shared = client.to_error(query_error)
   let described = query_name <> \": \" <> dream_errors.message(shared)
   case conflict, promise, infinite, shared {
-    Ok(_), _, _, _ -> dream_errors.Conflict(described, query_error)
-    Error(Nil), Ok(message), _, _ -> dream_errors.Failed(message, query_error)
+    Ok(constraint), _, _, _ ->
+      dream_errors.Conflict(described, Violated(constraint:, error: query_error))
+    Error(Nil), Ok(message), _, _ ->
+      dream_errors.Failed(message, Query(query_error))
     Error(Nil), Error(Nil), Ok(message), _ ->
-      dream_errors.Failed(query_name <> \": \" <> message, query_error)
+      dream_errors.Failed(query_name <> \": \" <> message, Query(query_error))
     Error(Nil), Error(Nil), Error(Nil), dream_errors.Timeout(..) ->
-      dream_errors.Timeout(described, query_error)
+      dream_errors.Timeout(described, Query(query_error))
     Error(Nil), Error(Nil), Error(Nil), dream_errors.Unavailable(..) ->
-      dream_errors.Unavailable(described, query_error)
-    Error(Nil), Error(Nil), Error(Nil), _ ->
-      dream_errors.Failed(described, query_error)
+      dream_errors.Unavailable(described, Query(query_error))
+    Error(Nil), Error(Nil), Error(Nil), dream_errors.Invalid(..) ->
+      dream_errors.Invalid(described, Query(query_error))
+    Error(Nil), Error(Nil), Error(Nil), dream_errors.NotFound(..)
+    | Error(Nil), Error(Nil), Error(Nil), dream_errors.Conflict(..)
+    | Error(Nil), Error(Nil), Error(Nil), dream_errors.Failed(..)
+    -> dream_errors.Failed(described, Query(query_error))
   }
 }
 
 fn unique_violation(
-  constraint: Result(String, Nil),
-  unique: List(String),
-) -> Result(String, Nil) {
-  case constraint, unique {
-    Ok(violated), [name, ..] if name == violated -> Ok(violated)
-    Ok(_), [_, ..rest] -> unique_violation(constraint, rest)
-    _, _ -> Error(Nil)
+  violated: Result(String, Nil),
+  unique: List(#(String, <constraint>)),
+) -> Result(<constraint>, Nil) {
+  case violated, unique {
+    Ok(name), [#(hinted, constraint), ..] if hinted == name -> Ok(constraint)
+    Ok(_), [_, ..rest] -> unique_violation(violated, rest)
+    Ok(_), [] | Error(Nil), _ -> Error(Nil)
   }
 }"
 

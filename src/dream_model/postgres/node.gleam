@@ -19,7 +19,7 @@
 
 import gleam/dict.{type Dict, delete, get, insert, map_values, new}
 import gleam/int.{to_string}
-import gleam/list.{drop, map, reverse}
+import gleam/list.{drop, length, map, reverse, take_while}
 import gleam/result.{replace_error, try, unwrap}
 import gleam/string.{
   from_utf_codepoints, starts_with, to_utf_codepoints, utf_codepoint_to_int,
@@ -70,6 +70,11 @@ type Token {
   /// `raw` is the token as written, `text` the token without escapes and
   /// quotes.
   Word(raw: String, text: String)
+  /// A token that starts with a quote and does not end with a quote of its
+  /// own. PostgreSQL's `outToken` puts a backslash before a quote at the
+  /// start of a name, so only a string starts with a quote, and a string
+  /// always ends with one.
+  Unclosed(raw: String)
 }
 
 type CharacterClass {
@@ -87,6 +92,13 @@ pub fn parse(text: String) -> Result(Node, ParseError) {
     [] -> Ok(value)
     [token, ..] -> Error(UnexpectedToken(token_to_string(token)))
   }
+}
+
+/// Returns the tokens of node text as they are written, for example
+/// `["{", "QUERY", ":a", "1", "}"]`. Spaces and newlines between tokens are
+/// not tokens.
+pub fn tokens(text: String) -> List(String) {
+  tokenize(to_utf_codepoints(text), []) |> map(token_to_string)
 }
 
 /// Returns a readable message for a parse error.
@@ -230,14 +242,35 @@ fn read_word_from(
 
 /// `raw` and `text` hold the characters in reverse order. A token that
 /// starts with a quote is a string: its text is without the first and the
-/// last character.
+/// last character, and the last character is a quote that no backslash
+/// escapes.
 fn make_word(raw: List(UtfCodepoint), text: List(UtfCodepoint)) -> Token {
-  let raw = from_utf_codepoints(reverse(raw))
-  let text = case starts_with(raw, "\""), text {
-    True, [_last, _, ..] -> text |> drop(1) |> reverse |> drop(1)
-    _, _ -> reverse(text)
+  let written = from_utf_codepoints(reverse(raw))
+  case starts_with(written, "\""), raw {
+    False, _ -> Word(raw: written, text: from_utf_codepoints(reverse(text)))
+    True, [last, _, ..] -> {
+      let closed =
+        utf_codepoint_to_int(last) == 34 && even_backslashes(drop(raw, 1))
+      case closed {
+        True ->
+          Word(
+            raw: written,
+            text: text |> drop(1) |> reverse |> drop(1) |> from_utf_codepoints,
+          )
+        False -> Unclosed(written)
+      }
+    }
+    True, _ -> Unclosed(written)
   }
-  Word(raw:, text: from_utf_codepoints(text))
+}
+
+/// True when the run of backslashes at the start of `characters` is even.
+fn even_backslashes(characters: List(UtfCodepoint)) -> Bool {
+  let run =
+    take_while(characters, fn(character) {
+      utf_codepoint_to_int(character) == 92
+    })
+  length(run) % 2 == 0
 }
 
 fn classify(character: UtfCodepoint) -> CharacterClass {
@@ -258,7 +291,7 @@ fn token_to_string(token: Token) -> String {
     CloseNode -> "}"
     OpenList -> "("
     CloseList -> ")"
-    Word(raw:, ..) -> raw
+    Word(raw:, ..) | Unclosed(raw) -> raw
   }
 }
 

@@ -2,26 +2,27 @@
 
 import app/models/user.{type User, User}
 import dream_errors.{
-  type Error, Conflict, Failed, NotFound, Timeout, Unavailable,
+  type Error, Conflict, Failed, Invalid, NotFound, Timeout, Unavailable,
 }
 import dream_postgres/client.{
   type Connection, type QueryError, type Returned, SchemaFingerprint,
   broken_promise, execute, infinite_value, more_than_one_row, nullable,
   parameter, promised_not_null, query, returning, text, to_error,
-  violated_constraint,
 }
 import gleam/dynamic/decode.{type Decoder, at, field, optional, string, success}
 import gleam/option.{type Option, None, Some}
 import gleam/result.{map, map_error}
 
-/// The tables that the functions of this module read and write, and the
-/// fingerprint of their schema when dream_model generated the module. Give
-/// it to `client.check_schema` when the application starts, to stop with a
-/// clear message when the schema changed after the generation.
+/// The tables that the functions of this module read and write, the
+/// types that they use, and the fingerprint of their schema when dream_model
+/// generated the module. Give it to `client.check_schema` when the
+/// application starts, to stop with a clear message when the schema changed
+/// after the generation.
 pub const schema_fingerprint =
   SchemaFingerprint(
     module: "app/models/post",
     tables: ["public.posts", "public.users"],
+    types: [],
     hash: "6a9c56b8996a75e06a8dabf27437c955dd98f0081814e07983caccfe530114e7",
   )
 
@@ -36,11 +37,18 @@ pub type Post {
   )
 }
 
+/// The cause of each error of the functions of this module: the error of
+/// the database. The model hints no unique constraint, so a unique violation
+/// is `dream_errors.Failed` too.
+pub type PostCause {
+  Query(error: QueryError)
+}
+
 /// Generated from authors.sql.
 pub fn authors(
   db: Connection,
   published: Bool,
-) -> Result(List(User), Error(QueryError)) {
+) -> Result(List(User), Error(PostCause)) {
   "select distinct users.id, users.email, users.nickname
 from users join posts on posts.user_id = users.id
 where posts.published = $1
@@ -49,21 +57,21 @@ order by users.id"
   |> parameter(client.bool(published))
   |> returning(user_user_decoder())
   |> execute(db)
-  |> many_rows("post.authors", [])
+  |> many_rows("post.authors")
 }
 
 /// Generated from by_user.sql.
 pub fn by_user(
   db: Connection,
   user_id: Int,
-) -> Result(List(Post), Error(QueryError)) {
+) -> Result(List(Post), Error(PostCause)) {
   "select id, user_id, title, body, published from posts
 where user_id = $1 order by id"
   |> query
   |> parameter(client.int(user_id))
   |> returning(post_decoder())
   |> execute(db)
-  |> many_rows("post.by_user", [])
+  |> many_rows("post.by_user")
 }
 
 /// Generated from create.sql.
@@ -72,7 +80,7 @@ pub fn create(
   user_id: Int,
   title: String,
   body: Option(String),
-) -> Result(Post, Error(QueryError)) {
+) -> Result(Post, Error(PostCause)) {
   "insert into posts (user_id, title, body) values ($1, $2, $3)
 returning id, user_id, title, body, published"
   |> query
@@ -81,35 +89,35 @@ returning id, user_id, title, body, published"
   |> parameter(nullable(text, body))
   |> returning(post_decoder())
   |> execute(db)
-  |> one_row("post.create", [])
+  |> one_row("post.create")
 }
 
 /// Generated from publish.sql.
 pub fn publish(
   db: Connection,
   id: Int,
-) -> Result(Option(Bool), Error(QueryError)) {
+) -> Result(Option(Bool), Error(PostCause)) {
   "update posts set published = true where id = $1 returning published"
   |> query
   |> parameter(client.int(id))
   |> returning(at([0], decode.bool))
   |> execute(db)
-  |> maybe_row("post.publish", [])
+  |> maybe_row("post.publish")
 }
 
 /// Generated from titles.sql.
 pub fn titles(
   db: Connection,
-) -> Result(List(Option(String)), Error(QueryError)) {
+) -> Result(List(Option(String)), Error(PostCause)) {
   "select title from posts order by id"
   |> query
   |> returning(at([0], optional(string)))
   |> execute(db)
-  |> many_rows("post.titles", [])
+  |> many_rows("post.titles")
 }
 
 /// Generated from total.sql.
-pub fn total(db: Connection, user_id: Int) -> Result(Int, Error(QueryError)) {
+pub fn total(db: Connection, user_id: Int) -> Result(Int, Error(PostCause)) {
   "select sum(id)::int as total from posts where user_id = $1"
   |> query
   |> parameter(client.int(user_id))
@@ -118,7 +126,7 @@ pub fn total(db: Connection, user_id: Int) -> Result(Int, Error(QueryError)) {
     promised_not_null(decode.int, "src/app/models/post/total.sql", "total"),
   ))
   |> execute(db)
-  |> one_row("post.total", [])
+  |> one_row("post.total")
 }
 
 fn user_user_decoder() -> Decoder(User) {
@@ -140,26 +148,24 @@ fn post_decoder() -> Decoder(Post) {
 fn one_row(
   executed: Result(Returned(row), QueryError),
   query_name: String,
-  unique: List(String),
-) -> Result(row, Error(QueryError)) {
+) -> Result(row, Error(PostCause)) {
   case executed {
     Ok(returned) -> single_row(returned, query_name)
-    Error(query_error) ->
-      Error(query_error_to_error(query_error, query_name, unique))
+    Error(query_error) -> Error(query_error_to_error(query_error, query_name))
   }
 }
 
 fn single_row(
   returned: Returned(row),
   query_name: String,
-) -> Result(row, Error(QueryError)) {
+) -> Result(row, Error(PostCause)) {
   case returned.rows {
     [row] -> Ok(row)
     [] -> Error(NotFound(query_name <> " found no row"))
     _ ->
       Error(Failed(
         query_name <> " returned more than one row",
-        more_than_one_row(returned.count),
+        Query(more_than_one_row(returned.count)),
       ))
   }
 }
@@ -167,26 +173,24 @@ fn single_row(
 fn maybe_row(
   executed: Result(Returned(row), QueryError),
   query_name: String,
-  unique: List(String),
-) -> Result(Option(row), Error(QueryError)) {
+) -> Result(Option(row), Error(PostCause)) {
   case executed {
     Ok(returned) -> optional_row(returned, query_name)
-    Error(query_error) ->
-      Error(query_error_to_error(query_error, query_name, unique))
+    Error(query_error) -> Error(query_error_to_error(query_error, query_name))
   }
 }
 
 fn optional_row(
   returned: Returned(row),
   query_name: String,
-) -> Result(Option(row), Error(QueryError)) {
+) -> Result(Option(row), Error(PostCause)) {
   case returned.rows {
     [] -> Ok(None)
     [row] -> Ok(Some(row))
     _ ->
       Error(Failed(
         query_name <> " returned more than one row",
-        more_than_one_row(returned.count),
+        Query(more_than_one_row(returned.count)),
       ))
   }
 }
@@ -194,43 +198,33 @@ fn optional_row(
 fn many_rows(
   executed: Result(Returned(row), QueryError),
   query_name: String,
-  unique: List(String),
-) -> Result(List(row), Error(QueryError)) {
+) -> Result(List(row), Error(PostCause)) {
   executed
   |> map(fn(returned) { returned.rows })
-  |> map_error(query_error_to_error(_, query_name, unique))
+  |> map_error(query_error_to_error(_, query_name))
 }
 
 fn query_error_to_error(
   query_error: QueryError,
   query_name: String,
-  unique: List(String),
-) -> Error(QueryError) {
-  let conflict = unique_violation(violated_constraint(query_error), unique)
+) -> Error(PostCause) {
   let promise = broken_promise(query_error)
   let infinite = infinite_value(query_error)
   let shared = to_error(query_error)
   let described = query_name <> ": " <> dream_errors.message(shared)
-  case conflict, promise, infinite, shared {
-    Ok(_), _, _, _ -> Conflict(described, query_error)
-    Error(Nil), Ok(message), _, _ -> Failed(message, query_error)
-    Error(Nil), Error(Nil), Ok(message), _ ->
-      Failed(query_name <> ": " <> message, query_error)
-    Error(Nil), Error(Nil), Error(Nil), Timeout(..) ->
-      Timeout(described, query_error)
-    Error(Nil), Error(Nil), Error(Nil), Unavailable(..) ->
-      Unavailable(described, query_error)
-    Error(Nil), Error(Nil), Error(Nil), _ -> Failed(described, query_error)
-  }
-}
-
-fn unique_violation(
-  constraint: Result(String, Nil),
-  unique: List(String),
-) -> Result(String, Nil) {
-  case constraint, unique {
-    Ok(violated), [name, ..] if name == violated -> Ok(violated)
-    Ok(_), [_, ..rest] -> unique_violation(constraint, rest)
-    _, _ -> Error(Nil)
+  case promise, infinite, shared {
+    Ok(message), _, _ -> Failed(message, Query(query_error))
+    Error(Nil), Ok(message), _ ->
+      Failed(query_name <> ": " <> message, Query(query_error))
+    Error(Nil), Error(Nil), Timeout(..) ->
+      Timeout(described, Query(query_error))
+    Error(Nil), Error(Nil), Unavailable(..) ->
+      Unavailable(described, Query(query_error))
+    Error(Nil), Error(Nil), Invalid(..) ->
+      Invalid(described, Query(query_error))
+    Error(Nil), Error(Nil), NotFound(..)
+    | Error(Nil), Error(Nil), Conflict(..)
+    | Error(Nil), Error(Nil), Failed(..)
+    -> Failed(described, Query(query_error))
   }
 }

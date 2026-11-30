@@ -9,11 +9,12 @@
 packages = [
   { name = "backoff", version = "1.1.6", build_tools = ["rebar3"], requirements = [], otp_app = "backoff", source = "hex", outer_checksum = "CF0CFFF8995FB20562F822E5CC47D8CCF664C5ECDC26A684CBE85C225F9D7C39" },
   { name = "dream", version = "3.0.0", build_tools = ["gleam"], requirements = ["dream_http_server", "gleam_erlang", "gleam_http", "gleam_json", "gleam_otp", "gleam_stdlib", "gleam_time", "gleam_yielder", "marceau", "simplifile"], otp_app = "dream", source = "hex", outer_checksum = "0000000000000000000000000000000000000000000000000000000000000000" },
+  { name = "dream_errors", version = "1.0.0", build_tools = ["gleam"], requirements = ["gleam_stdlib"], otp_app = "dream_errors", source = "hex", outer_checksum = "0000000000000000000000000000000000000000000000000000000000000000" },
   { name = "dream_http_server", version = "2.1.0", build_tools = ["gleam"], requirements = ["dream_socket_server", "exception", "gleam_erlang", "gleam_http", "gleam_otp", "gleam_stdlib", "gramps", "hpack_erl", "logging"], otp_app = "dream_http_server", source = "hex", outer_checksum = "7A097F8550EDC9B78E556EFC89638694D88A2ADBD86314E6860911036E98E551" },
   { name = "dream_model", version = "1.0.0", build_tools = ["gleam"], requirements = ["dream_postgres", "filepath", "gleam_erlang", "gleam_stdlib", "simplifile", "tom"], otp_app = "dream_model", source = "hex", outer_checksum = "0000000000000000000000000000000000000000000000000000000000000000" },
-  { name = "dream_postgres", version = "2.1.0", build_tools = ["gleam"], requirements = ["dream_postgres_client", "gleam_erlang", "gleam_json", "gleam_otp", "gleam_stdlib", "gleam_time"], otp_app = "dream_postgres", source = "hex", outer_checksum = "0000000000000000000000000000000000000000000000000000000000000000" },
-  { name = "dream_postgres_client", version = "1.1.0", build_tools = ["gleam"], requirements = ["dream_postgres_driver", "exception", "gleam_erlang", "gleam_otp", "gleam_stdlib", "gleam_time"], otp_app = "dream_postgres_client", source = "hex", outer_checksum = "0000000000000000000000000000000000000000000000000000000000000000" },
-  { name = "dream_postgres_driver", version = "1.1.0", build_tools = ["rebar3"], requirements = ["backoff", "opentelemetry_api", "pg_types"], otp_app = "dream_postgres_driver", source = "hex", outer_checksum = "0000000000000000000000000000000000000000000000000000000000000000" },
+  { name = "dream_postgres", version = "3.0.0", build_tools = ["gleam"], requirements = ["dream_errors", "dream_postgres_client", "gleam_erlang", "gleam_json", "gleam_otp", "gleam_stdlib", "gleam_time", "youid"], otp_app = "dream_postgres", source = "hex", outer_checksum = "0000000000000000000000000000000000000000000000000000000000000000" },
+  { name = "dream_postgres_client", version = "2.0.0", build_tools = ["gleam"], requirements = ["dream_postgres_driver", "exception", "gleam_erlang", "gleam_otp", "gleam_stdlib", "gleam_time"], otp_app = "dream_postgres_client", source = "hex", outer_checksum = "0000000000000000000000000000000000000000000000000000000000000000" },
+  { name = "dream_postgres_driver", version = "1.2.0", build_tools = ["rebar3"], requirements = ["backoff", "opentelemetry_api", "pg_types"], otp_app = "dream_postgres_driver", source = "hex", outer_checksum = "0000000000000000000000000000000000000000000000000000000000000000" },
   { name = "dream_socket_server", version = "1.0.1", build_tools = ["gleam"], requirements = ["gleam_erlang", "gleam_otp", "gleam_stdlib", "logging"], otp_app = "dream_socket_server", source = "hex", outer_checksum = "9043F4BAA79086C48BB6A7DC1E0BB8B5E4A555E3CE9E95805489743D2B331D91" },
   { name = "exception", version = "2.1.1", build_tools = ["gleam"], requirements = ["gleam_stdlib"], otp_app = "exception", source = "hex", outer_checksum = "6BDEA95248093599391C3B5DF1835C5C6A86C353C2F99CE539B450E3432FE117" },
   { name = "filepath", version = "1.1.2", build_tools = ["gleam"], requirements = ["gleam_stdlib"], otp_app = "filepath", source = "hex", outer_checksum = "B06A9AF0BF10E51401D64B98E4B627F1D2E48C154967DA7AF4D0914780A6D40A" },
@@ -33,11 +34,14 @@ packages = [
   { name = "pg_types", version = "0.6.0", build_tools = ["rebar3"], requirements = [], otp_app = "pg_types", source = "hex", outer_checksum = "9949A4849DD13408FA249AB7B745E0D2DFDB9532AEE2B9722326E33CD082A778" },
   { name = "simplifile", version = "2.7.0", build_tools = ["gleam"], requirements = ["filepath", "gleam_stdlib"], otp_app = "simplifile", source = "hex", outer_checksum = "A2727627B063E87351934C7F7F008F2D1FDB16F6DE0B8C79F9E46459CFC9C164" },
   { name = "tom", version = "2.1.0", build_tools = ["gleam"], requirements = ["gleam_stdlib", "gleam_time"], otp_app = "tom", source = "hex", outer_checksum = "DCF04CB7AB35D58CFC598C66EA2E1816D160759802C89B2BA6238780D59BC256" },
+  { name = "youid", version = "1.5.1", build_tools = ["gleam"], requirements = ["gleam_crypto", "gleam_stdlib", "gleam_time"], otp_app = "youid", source = "hex", outer_checksum = "580E909FD704DB16416D5CB080618EDC2DA0F1BE4D21B490C0683335E3FFC5AF" },
 ]
 
 [requirements]
 dream = { version = ">= 3.0.0 and < 4.0.0" }
+dream_errors = { version = ">= 1.0.0 and < 2.0.0" }
 dream_model = { version = ">= 1.0.0 and < 2.0.0" }
-dream_postgres = { version = ">= 2.1.0 and < 3.0.0" }
+dream_postgres = { version = ">= 3.0.0 and < 4.0.0" }
 gleam_stdlib = { version = ">= 1.0.0 and < 2.0.0" }
 gleam_time = { version = ">= 1.0.0 and < 2.0.0" }
+youid = { version = ">= 1.5.1 and < 2.0.0" }
