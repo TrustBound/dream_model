@@ -76,8 +76,6 @@ parameter: target is not a table	16	21c407f521e3a1bb	a48fefc	killed	1	own module
 parameter: target or partition is not a table	16	37eed5935000a6da	a48fefc	killed	5	own modules
 parameter: view WITH CHECK OPTION	16	21c407f521e3a1bb	a48fefc	killed	2	own modules
 parameter: whole-row CHECK	16	05681e27118cf212	a48fefc	killed	3	own modules
-rejoin: a label has one value	16	b771d3fe85bc03d5	ab8159d+changes	killed	13	own modules
-rejoin: a string token ends with its own quote	16	b771d3fe85bc03d5	ab8159d+changes	killed	3	own modules
 trigger: INSTEAD OF row bit	16	ce77ddd6bbe804d2	a48fefc	killed	1	own modules
 trigger: statement-level BEFORE	16	ce77ddd6bbe804d2	a48fefc	killed	1	own modules
 types: array elements: Option type	16	f52b0cd8ef947025	066a7ef+changes	killed	2	own modules
