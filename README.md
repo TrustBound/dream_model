@@ -107,7 +107,7 @@ The generated modules import `dream_postgres` and `dream_errors`, so the app nee
 
 ## About Dream
 
-[Dream](https://github.com/TrustBound/dream) is a collection of Gleam packages for building production web applications. Each package implements its standards completely, shares the same naming and style as the others, and is fully tested. TrustBound builds Dream for its own production systems and shares it in the hope that it helps yours.
+[Dream](https://github.com/TrustBound/dream) is a collection of Gleam packages for building production web applications. Each package implements its standards completely and is fully tested. All of them share one naming style. TrustBound builds Dream for its own production systems and shares it in the hope that it helps yours.
 
 Dream Model works on its own. You don't need the rest of Dream to use it.
 
