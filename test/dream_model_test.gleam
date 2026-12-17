@@ -51,9 +51,7 @@ import dream_model/postgres/node_dump_test
 import dream_model/postgres/node_test
 import dream_model/postgres/parameter_column_test
 import dream_model/postgres/rejoin_test
-import dream_model/postgres/scram_test
 import dream_model/postgres/tree_test
-import dream_model/postgres/wire_test
 import dream_test/coverage.{
   type CoverageConfig, json_path, minimum_percent, show_missing,
 }
@@ -103,14 +101,12 @@ fn entries() -> List(Entry) {
   [
     Unit("node_test", fn(_) { node_test.tests() }),
     Unit("node_dump_test", fn(_) { node_dump_test.tests() }),
-    Unit("scram_test", fn(_) { scram_test.tests() }),
     Unit("hint_test", fn(_) { hint_test.tests() }),
     Unit("query_hint_test", fn(_) { query_hint_test.tests() }),
     Unit("name_test", fn(_) { name_test.tests() }),
     Unit("unqualified_test", fn(_) { unqualified_test.tests() }),
     Unit("reason_test", fn(_) { reason_test.tests() }),
     Unit("command_test", fn(_) { unit_tests() }),
-    Unit("wire_test", wire_test.tests),
     Unit("tree_test", tree_test.tests),
     Unit("nullability_test", nullability_test.tests),
     PerVersion("catalog_test", catalog_test.tests),

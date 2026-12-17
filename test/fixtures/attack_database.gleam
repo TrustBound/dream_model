@@ -6,10 +6,11 @@
 //// `create` drops and creates the database on a server, so each test run
 //// starts from the same state.
 
-import dream_model/postgres/wire.{close, error_to_string, simple_query}
-import fixtures/servers.{connect, database_name, default_database}
+import dream_postgres/error.{describe_error}
+import dream_postgres/query.{run_sql}
+import fixtures/servers.{close, connect, database_name, default_database}
 import gleam/list.{append}
-import gleam/result.{map_error, replace, try}
+import gleam/result.{map_error, try}
 
 /// The name of the attack database on each server, with the prefix of
 /// `servers.database_name`.
@@ -185,26 +186,25 @@ pub fn create(version: Int) -> Result(Nil, String) {
   let database = database()
   let admin = connect(version, default_database)
   let created = {
-    use _ <- try(simple_query(
-      admin,
+    use _ <- try(run_sql(
       "drop database if exists " <> database <> " with (force)",
+      admin,
     ))
-    simple_query(admin, "create database " <> database)
+    run_sql("create database " <> database, admin)
   }
-  let _ = close(admin)
-  use _ <- try(created |> map_error(error_to_string))
+  close(admin)
+  use _ <- try(created |> map_error(describe_error))
   let connection = connect(version, database)
   let filled = {
-    use _ <- try(simple_query(connection, schema))
-    use _ <- try(simple_query(connection, schema_computed))
-    use _ <- try(simple_query(connection, schema_review))
+    use _ <- try(run_sql(schema, connection))
+    use _ <- try(run_sql(schema_computed, connection))
+    use _ <- try(run_sql(schema_review, connection))
     case version >= 18 {
-      True -> simple_query(connection, schema_18)
-      False -> Ok([])
+      True -> run_sql(schema_18, connection)
+      False -> Ok(Nil)
     }
   }
-  let _ = close(connection)
+  close(connection)
   filled
-  |> replace(Nil)
-  |> map_error(error_to_string)
+  |> map_error(describe_error)
 }

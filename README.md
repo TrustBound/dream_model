@@ -78,7 +78,7 @@ Put the `.sql` file of a query in a folder with the name of the model, here `src
 select id, email, nickname from users where id = $1
 ```
 
-**Run this:** `gleam run -m dream_model` with `DATABASE_URL` set to a database with your schema → `src/app/models/user.gleam`, with a `User` record type and `find(db, id) -> Result(User, Error(UserCause))`.
+**Run this:** `gleam run -m dream_model` with `DATABASE_URL` set to a database with your schema → `src/app/models/user.gleam`, with a `User` record type and `find(connection, id) -> Result(User, Error(PostgresError))`.
 
 ## Installation
 
@@ -96,7 +96,7 @@ The generated modules import `dream_postgres` and `dream_errors`, so the app nee
 - [Why is this column Option?](https://github.com/TrustBound/dream_model/blob/main/docs/guides/why-option.md): each reason the generator gives, with an example query and what to do
 - [Types](https://github.com/TrustBound/dream_model/blob/main/docs/guides/types.md): the Gleam type of each PostgreSQL type, exact numbers, arrays, infinity and the types that need a cast
 - [Errors](https://github.com/TrustBound/dream_model/blob/main/docs/guides/errors.md): the error and the exact data of each failure
-- [CI and schema drift](https://github.com/TrustBound/dream_model/blob/main/docs/guides/ci-and-schema-drift.md): `--check` in CI and `client.check_schema` at start-up
+- [CI and schema drift](https://github.com/TrustBound/dream_model/blob/main/docs/guides/ci-and-schema-drift.md): `--check` in CI and the schema check at start-up
 - [Command reference](https://github.com/TrustBound/dream_model/blob/main/docs/guides/command-reference.md): every option, setting, exit status and message
 - [API reference](https://hexdocs.pm/dream_model): every module and function on HexDocs
 

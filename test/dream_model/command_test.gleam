@@ -3,12 +3,12 @@
 
 import dream_model
 import dream_model/command.{
-  Check, Config, Generate, Outcome, check_closed, check_removed, find_folders,
+  Check, Config, Generate, Outcome, check_removed, find_folders,
   module_of_folder, parse_arguments, read_config, run,
 }
 import dream_model/generator/fingerprint.{compute}
-import dream_model/nullability.{DatabaseFailed, close, connect, execute}
-import dream_model/postgres/wire.{SocketFailed}
+import dream_model/nullability.{catalog_connection, close, connect}
+import dream_postgres/query.{run_sql}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
@@ -397,7 +397,7 @@ fn run_failure_tests(version: Int) {
       environment("postgresql://dream:dream@127.0.0.1:1/dream_test"),
       Outcome(
         1,
-        "dream_model cannot use the database: cannot connect to PostgreSQL at 127.0.0.1:1: econnrefused\n",
+        "dream_model cannot use the database: unavailable: dream_model.server_version: 127.0.0.1:1 refused the connection\n",
       ),
     ),
     #(
@@ -442,13 +442,13 @@ fn run_failure_tests(version: Int) {
       [],
       fn() {
         make_project(scope, "run_names", plain_toml, [
-          #("src/app/models/user/one_row.sql", count_sql),
+          #("src/app/models/user/queries.sql", count_sql),
         ])
       },
       environment(url),
       Outcome(
         1,
-        "src/app/models/user/one_row.sql:1: the function name 'one_row' is a name that the generated module uses itself; rename the file\ndream_model wrote nothing: 1 problem(s).\n",
+        "src/app/models/user/queries.sql:1: the function name 'queries' is a name that the generated module uses itself; rename the file\ndream_model wrote nothing: 1 problem(s).\n",
       ),
     ),
     #(
@@ -905,21 +905,6 @@ fn run_tests(version: Int) {
       ))
       |> or_fail_with("Expected the file to be kept")
     }),
-    it("check_closed says that the connection did not close", fn() {
-      // Arrange
-      let closed = Error(DatabaseFailed(SocketFailed("closed")))
-
-      // Act
-      let checked = check_closed(closed)
-
-      // Assert
-      checked
-      |> should
-      |> be_equal(Error(
-        "dream_model cannot close the database connection: the PostgreSQL connection failed: closed\n",
-      ))
-      |> or_fail_with("Expected the message")
-    }),
     it("check_removed accepts a missing folder and refuses other errors", fn() {
       // Arrange
       let results = [
@@ -959,21 +944,19 @@ fn run_tests(version: Int) {
       let assert Ok(written) = read(directory <> "/src/app/models/author.gleam")
 
       // Act
-      let assert Ok(_) =
-        execute(
-          analyzer,
+      let assert Ok(Nil) =
+        run_sql(
           "create or replace view post_authors as select u.id, p.title from users u left join posts p on p.user_id = u.id",
-          [],
+          catalog_connection(analyzer),
         )
       let assert Ok(after) = compute(analyzer, tables, [])
       let checked = run(["--check"], directory, environment(url))
-      let assert Ok(_) =
-        execute(
-          analyzer,
+      let assert Ok(Nil) =
+        run_sql(
           "create or replace view post_authors as select u.id, p.title from users u join posts p on p.user_id = u.id",
-          [],
+          catalog_connection(analyzer),
         )
-      let _ = close(analyzer)
+      close(analyzer)
 
       // Assert
       #(

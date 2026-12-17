@@ -4,7 +4,7 @@
 ////
 //// Every refusal is a `Problem` that names the file and the line.
 
-import dream_model/generator/fingerprint.{text_array_literal}
+import dream_errors.{type Error}
 import dream_model/generator/gleam_type.{type GleamType, type Types}
 import dream_model/generator/name
 import dream_model/generator/query_hint.{
@@ -13,16 +13,22 @@ import dream_model/generator/query_hint.{
 }
 import dream_model/nullability.{
   type Analysis, type AnalysisError, type Analyzer, type Column, type Parameter,
-  HintsRefused, TreeFailed, error_to_string, execute, hint_error_to_string,
+  HintsRefused, TreeFailed, catalog_connection, error_to_string,
+  hint_error_to_string,
 }
 import dream_model/nullability/hint.{parse_hints}
 import dream_model/nullability/reason.{NotNullHint}
 import dream_model/postgres/tree.{QueryFailed}
-import dream_model/postgres/wire.{ServerError, get_field}
+import dream_postgres/codec.{array}
+import dream_postgres/error.{
+  type PostgresError, type ServerError, describe_error, server_error,
+}
+import dream_postgres/query.{all, named, parameter, query}
+import dream_postgres/row.{type Row, column, row, single}
 import gleam/int.{to_string}
 import gleam/list.{
-  any, append, drop, filter, filter_map, find, flat_map, flatten, index_map,
-  last, length, reverse, take, take_while, zip,
+  any, append, drop, filter, filter_map, find, flatten, index_map, last, length,
+  reverse, take, take_while, zip,
 }
 import gleam/option.{type Option, None, Some, lazy_unwrap}
 import gleam/result.{map_error, partition, replace, replace_error, try}
@@ -47,11 +53,11 @@ pub type Field {
     /// True when the column can be NULL: the field is `Option`.
     optional: Bool,
     /// True when a `-- not null:` hint promised the column is never NULL:
-    /// the decoder checks it on each row.
+    /// the codec refuses a NULL on each row.
     promised: Bool,
     /// True when a `-- not null elements:` hint promised the elements of
     /// this array column are never NULL: the field is `List(T)`, and the
-    /// decoder checks each element on each row.
+    /// codec refuses a NULL element on each row.
     elements_promised: Bool,
   )
 }
@@ -114,27 +120,27 @@ pub type Model {
   )
 }
 
-/// Names that a parameter cannot take, because the body of the generated
-/// function uses them: the connection, the modules and the helpers. A name
-/// that ends in `_decoder` is refused too, as the decoders of the module
-/// have such names.
-pub const reserved_argument_names = [
-  "db", "client", "decode", "one_row", "single_row", "maybe_row", "optional_row",
-  "many_rows", "no_rows", "query_error_to_error", "unique_violation",
-  "schema_fingerprint",
-]
-
-/// The end of the name of each decoder of a generated module.
-const decoder_suffix = "_decoder"
+/// Names that a parameter cannot take, because the generated function
+/// uses them: its connection.
+pub const reserved_argument_names = ["connection"]
 
 fn is_reserved_argument_name(argument_name: String) -> Bool {
   list.contains(reserved_argument_names, argument_name)
-  || ends_with(argument_name, decoder_suffix)
 }
 
-/// Names that a record field cannot take, because the generated decoder
-/// uses them itself.
-pub const reserved_field_names = ["client", "decode"]
+/// The modules that generated code can name before a function or a codec,
+/// as in `codec.int`. Gleam reads `codec.int` as a field of a variable
+/// `codec` when that variable is a record with such a field, so a parameter
+/// or a field of a composite type cannot take one of these names. A
+/// variable of each other type is safe: Gleam then reads the module.
+pub const module_names = ["codec", "database_types", "query", "row"]
+
+fn shadows_module(value_name: String, gleam_type: GleamType) -> Bool {
+  case gleam_type {
+    gleam_type.CompositeType(..) -> list.contains(module_names, value_name)
+    _ -> False
+  }
+}
 
 const unique_sql =
   "with recursive named as (
@@ -352,14 +358,8 @@ fn collect_three(
 
 fn analysis_problems(context: Context, error: AnalysisError) -> List(Problem) {
   case error {
-    TreeFailed(QueryFailed(ServerError(fields))) -> [
-      Problem(
-        file: context.file,
-        line: server_error_line(context, fields),
-        message: "PostgreSQL refused the statement: "
-          <> get_field(fields, "M") |> result.unwrap(""),
-      ),
-    ]
+    TreeFailed(QueryFailed(failure)) ->
+      refused_statement_problems(context, failure, error)
     HintsRefused(errors) ->
       list.map(errors, fn(hint_error) {
         Problem(
@@ -380,16 +380,38 @@ fn database_problem(context: Context, error: AnalysisError) -> Problem {
   )
 }
 
-/// The line of the character position `P` (from 1) of an ErrorResponse.
-fn server_error_line(context: Context, fields: List(#(String, String))) -> Int {
-  get_field(fields, "P")
-  |> try(int.parse)
-  |> result.map(fn(position) {
-    slice(context.sql, 0, position - 1)
-    |> split("\n")
-    |> length
-  })
-  |> result.unwrap(context.statement_line)
+/// The problem of a statement that PostgreSQL refused, at the line of
+/// the position it gave, or the problem of a failed connection.
+fn refused_statement_problems(
+  context: Context,
+  failure: Error(PostgresError),
+  error: AnalysisError,
+) -> List(Problem) {
+  [
+    server_error(failure)
+    |> option.map(refused_statement_problem(context, _))
+    |> lazy_unwrap(fn() { database_problem(context, error) }),
+  ]
+}
+
+fn refused_statement_problem(
+  context: Context,
+  refused: ServerError,
+) -> Problem {
+  Problem(
+    file: context.file,
+    line: refused.position
+      |> option.map(line_of_position(context, _))
+      |> option.unwrap(context.statement_line),
+    message: "PostgreSQL refused the statement: " <> refused.message,
+  )
+}
+
+/// The line of a character position (from 1) in the statement.
+fn line_of_position(context: Context, position: Int) -> Int {
+  slice(context.sql, 0, position - 1)
+  |> split("\n")
+  |> length
 }
 
 fn hint_error_line(context: Context, error: nullability.HintError) -> Int {
@@ -518,14 +540,14 @@ fn name_field(
       <> "') has no Gleam name; name it with AS in the SQL, for example AS total",
     )),
   )
-  case list.contains(reserved_field_names, field_name) {
+  case shadows_module(field_name, typed.gleam_type) {
     True ->
       Error(problem(
         "the result column '"
         <> column
         <> "' gives the field name '"
         <> field_name
-        <> "', which the generated decoder uses itself; rename it with AS in the SQL",
+        <> "', which is the name of a module that the generated code uses, and the column is a composite type; rename it with AS in the SQL",
       ))
     False -> Ok(make_field(typed, field_name))
   }
@@ -616,12 +638,15 @@ fn missing_column_text(
   name: String,
 ) -> String {
   let found =
-    execute(analyzer, relation_column_sql, [
-      Some(text_array_literal(relations)),
-      Some(name),
-    ])
+    catalog_rows(
+      analyzer,
+      "dream_model.relation_column",
+      relation_column_sql,
+      relations,
+      name,
+      single(codec.text),
+    )
     |> result.unwrap([])
-    |> flat_map(option.values)
   let result_text = case columns {
     [] -> "the statement returns no columns"
     _ -> "the result columns are " <> column_list(columns)
@@ -692,14 +717,18 @@ fn resolve_unique_hint(
   }
   use <- refuse_when_nothing_written(written, problem)
   use rows <- try(
-    execute(analyzer, unique_sql, [
-      Some(text_array_literal(written)),
-      Some(hint.constraint),
-    ])
-    |> map_error(error_to_string)
+    catalog_rows(
+      analyzer,
+      "dream_model.unique_constraint",
+      unique_sql,
+      written,
+      hint.constraint,
+      single(codec.text),
+    )
+    |> map_error(describe_error)
     |> map_error(problem),
   )
-  case flat_map(rows, option.values) {
+  case rows {
     [] ->
       Error(problem(
         "'"
@@ -724,11 +753,15 @@ fn refuse_same_name(
   problem: fn(String) -> Problem,
 ) -> Result(Nil, Problem) {
   use rows <- try(
-    execute(analyzer, same_name_sql, [
-      Some(text_array_literal(written)),
-      Some(hint.constraint),
-    ])
-    |> map_error(error_to_string)
+    catalog_rows(
+      analyzer,
+      "dream_model.same_name",
+      same_name_sql,
+      written,
+      hint.constraint,
+      role_and_description(),
+    )
+    |> map_error(describe_error)
     |> map_error(problem),
   )
   let hinted = descriptions_of(rows, "hinted")
@@ -748,16 +781,38 @@ fn refuse_same_name(
 }
 
 fn descriptions_of(
-  rows: List(List(Option(String))),
+  rows: List(#(String, String)),
   role: String,
 ) -> List(String) {
   filter_map(rows, fn(row) {
-    case row {
-      [Some(found_role), Some(description)] if found_role == role ->
-        Ok(description)
-      _ -> Error(Nil)
+    case row.0 == role {
+      True -> Ok(row.1)
+      False -> Error(Nil)
     }
   })
+}
+
+fn role_and_description() -> Row(#(String, String)) {
+  use role <- column(codec.text)
+  use description <- column(codec.text)
+  row(#(role, description))
+}
+
+/// Runs a catalog query whose parameters are a list of relations and a
+/// name, on the catalog connection of the analyzer.
+fn catalog_rows(
+  analyzer: Analyzer,
+  query_name: String,
+  sql: String,
+  relations: List(String),
+  name: String,
+  reader: Row(a),
+) -> Result(List(a), Error(PostgresError)) {
+  query(sql)
+  |> named(query_name)
+  |> parameter(array(codec.text), relations)
+  |> parameter(codec.text, name)
+  |> all(reader, catalog_connection(analyzer))
 }
 
 fn refuse_when_nothing_written(
@@ -813,7 +868,37 @@ fn resolve_arguments(
         nullable_elements: False,
       )
     })
+  use Nil <- try(refuse_module_names(context, parameters, arguments))
   nullable_elements(context, arguments)
+}
+
+/// Refuses a parameter of a composite type with the name of a module that
+/// the generated function names: see `module_names`.
+fn refuse_module_names(
+  context: Context,
+  parameters: List(Parameter),
+  arguments: List(Argument),
+) -> Result(Nil, List(Problem)) {
+  let problems =
+    zip(parameters, arguments)
+    |> filter_map(fn(entry) {
+      let #(parameter, argument) = entry
+      case shadows_module(argument.name, argument.gleam_type) {
+        True ->
+          Ok(Problem(
+            file: context.file,
+            line: parameter_line(context, parameter.position),
+            message: "the parameter name '"
+              <> argument.name
+              <> "' is the name of a module that the generated function uses, and the parameter is a composite type; choose another name with a '-- params:' hint",
+          ))
+        False -> Error(Nil)
+      }
+    })
+  case problems {
+    [] -> Ok(Nil)
+    _ -> Error(problems)
+  }
 }
 
 /// Marks the array parameters that a `-- nullable elements:` hint names.
@@ -935,7 +1020,7 @@ fn check_hinted_name(
       Error(problem(
         "the parameter name '"
         <> argument_name
-        <> "' is a name that the generated function uses itself: its connection, a module, a helper or a decoder; choose another name",
+        <> "' is a name that the generated function uses itself: its connection; choose another name",
       ))
     False, _ ->
       Error(problem(

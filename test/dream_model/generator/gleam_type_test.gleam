@@ -1,29 +1,39 @@
 //// Tests for `dream_model/generator/gleam_type`, on the generator database.
 
+import dream_errors.{type Error}
 import dream_model/generator/gleam_type.{
   type GleamType, type Refusal, AnonymousRecord, BadField, BadLabel, BadTypeName,
-  BitArrayType, BoolType, ClientType, CompositeDefinition, CompositeType,
-  DateType, EnumDefinition, EnumType, FloatType, GeneratedEnum, GeneratedRecord,
-  InField, IntType, IntervalType, ListType, MultirangeType, NoLabels,
-  NumericType, RangeType, SameField, SameVariant, StringType, TimeOfDayType,
-  TimestampType, TimestampWithTimeZoneType, Unsupported, decoder_text,
-  definitions, empty_types, encode_call, encoder_text, fingerprint_types,
-  function_base, has_numeric, label_variant, load, local_decoder_text,
-  local_encoder_text, local_type_text, parameter_type_text, promised_list_text,
-  refusal_text, resolve, type_text,
+  CompositeDefinition, CompositeType, EnumDefinition, EnumType, GeneratedEnum,
+  GeneratedRecord, InField, ListType, MultirangeType, NoLabels, RangeType,
+  SameField, SameVariant, Unsupported, codec_text, definitions, empty_types,
+  fingerprint_types, function_base, label_variant, load, local_codec_text,
+  local_type_text, optional_codec_text, parameter_codec_text,
+  parameter_type_text, promised_codec_text, promised_list_text, refusal_text,
+  resolve, standard_modules, type_text,
 }
-import dream_model/nullability.{close, connect, execute}
+import dream_model/nullability.{
+  type Analyzer, catalog_connection, close, connect,
+}
+import dream_postgres/codec
+import dream_postgres/error.{type PostgresError}
+import dream_postgres/query.{one, parameter, query}
+import dream_postgres/row.{single}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
 import fixtures/model_database.{url}
-import gleam/int.{parse}
+import fixtures/standard_types.{
+  bool_type, bytea_type, date_type, float_type, hstore_type, int_type,
+  interval_type, numeric_type, point_type, text_type, time_type, timestamp_type,
+  timestamp_with_time_zone_type, uuid_type, vector_type,
+}
 import gleam/list.{append, map}
-import gleam/option.{Some}
+import gleam/result
 import gleam/string.{inspect}
 
 pub fn tests(version: Int) -> TestSuite {
   describe("dream_model/generator/gleam_type", [
+    base_tests(version),
     resolve_tests(version),
     text_tests(),
     refusal_tests(),
@@ -35,7 +45,7 @@ fn resolve_named(
   version: Int,
   type_name: String,
 ) -> Result(GleamType, Refusal) {
-  resolve_found(version, "select $1::text::regtype::oid::text", type_name)
+  resolve_found(version, "select $1::text::regtype::oid", type_name)
 }
 
 /// Resolves the type whose oid a query gives.
@@ -45,10 +55,9 @@ fn resolve_found(
   parameter: String,
 ) -> Result(GleamType, Refusal) {
   let assert Ok(analyzer) = connect(url(version))
-  let assert Ok([[Some(oid)]]) = execute(analyzer, sql, [Some(parameter)])
-  let assert Ok(oid) = parse(oid)
+  let assert Ok(oid) = type_oid(analyzer, sql, parameter)
   let assert Ok(types) = load(analyzer, [oid])
-  let _ = close(analyzer)
+  close(analyzer)
   resolve(types, oid)
 }
 
@@ -57,30 +66,26 @@ fn fingerprint_named(version: Int, type_names: List(String)) -> List(String) {
   let assert Ok(analyzer) = connect(url(version))
   let oids =
     map(type_names, fn(type_name) {
-      let assert Ok([[Some(oid)]]) =
-        execute(analyzer, "select $1::text::regtype::oid::text", [
-          Some(type_name),
-        ])
-      let assert Ok(oid) = parse(oid)
+      let assert Ok(oid) =
+        type_oid(analyzer, "select $1::text::regtype::oid", type_name)
       oid
     })
   let assert Ok(types) = load(analyzer, oids)
-  let _ = close(analyzer)
+  close(analyzer)
   fingerprint_types(types, oids)
 }
 
-const hstore = ClientType("dict.Dict(String, Option(String))", "hstore")
-
-const mood_definition = EnumDefinition("mood", "Mood", ["happy", "sad"])
+const mood_definition = EnumDefinition("mood", "mood", "Mood", ["happy", "sad"])
 
 const mood = EnumType(mood_definition)
 
 const address_definition =
   CompositeDefinition(
     "address",
+    "address",
     "Address",
     "public.address",
-    [#("street", StringType), #("city", StringType), #("zip", StringType)],
+    [#("street", text_type), #("city", text_type), #("zip", text_type)],
   )
 
 const address = CompositeType(address_definition)
@@ -88,76 +93,113 @@ const address = CompositeType(address_definition)
 const place_definition =
   CompositeDefinition(
     "place",
+    "place",
     "Place",
     "public.place",
     [
-      #("name", StringType),
+      #("name", text_type),
       #("home", address),
       #("feeling", mood),
-      #("tags", ListType(StringType)),
-      #("spot", ClientType("client.Point", "point")),
-      #("amount", NumericType),
+      #("tags", ListType(text_type)),
+      #("spot", point_type),
+      #("amount", numeric_type),
     ],
   )
 
 const place = CompositeType(place_definition)
 
+/// The Gleam type and the codec of each base type of PostgreSQL, as
+/// generated code writes them.
+const base_cases = [
+  #("smallint", "Int", "codec.int"),
+  #("integer", "Int", "codec.int"),
+  #("bigint", "Int", "codec.int"),
+  #("oid", "Int", "codec.int"),
+  #("money", "Int", "codec.money"),
+  #("pg_lsn", "Int", "codec.log_sequence_number"),
+  #("xid8", "Int", "codec.transaction_id"),
+  #("real", "Float", "codec.float"),
+  #("double precision", "Float", "codec.float"),
+  #("numeric", "String", "codec.numeric"),
+  #("text", "String", "codec.text"),
+  #("varchar", "String", "codec.text"),
+  #("char", "String", "codec.text"),
+  #("\"char\"", "String", "codec.text"),
+  #("name", "String", "codec.text"),
+  #("citext", "String", "codec.text"),
+  #("xml", "String", "codec.xml"),
+  #("jsonpath", "String", "codec.json_path"),
+  #("ltree", "String", "codec.label_path"),
+  #("lquery", "String", "codec.label_path_query"),
+  #("ltxtquery", "String", "codec.label_path_text_query"),
+  #("json", "json.Json", "codec.json"),
+  #("jsonb", "json.Json", "codec.jsonb"),
+  #("uuid", "dream_uuid.Uuid", "codec.uuid"),
+  #("inet", "network.IpNetwork", "codec.ip_network"),
+  #("cidr", "network.IpNetwork", "codec.ip_network"),
+  #("macaddr", "network.MacAddress", "codec.mac_address"),
+  #("macaddr8", "network.MacAddress", "codec.mac_address"),
+  #("point", "geometry.Point", "codec.point"),
+  #("line", "geometry.Line", "codec.line"),
+  #("lseg", "geometry.LineSegment", "codec.line_segment"),
+  #("box", "geometry.Box", "codec.box"),
+  #("path", "geometry.Path", "codec.path"),
+  #("polygon", "geometry.Polygon", "codec.polygon"),
+  #("circle", "geometry.Circle", "codec.circle"),
+  #("tsvector", "text_search.TsVector", "codec.text_search_vector"),
+  #("tsquery", "text_search.TsQuery", "codec.text_search_query"),
+  #("timetz", "time.TimeWithOffset", "codec.time_with_offset"),
+  #("bit", "BitArray", "codec.bit_string"),
+  #("varbit", "BitArray", "codec.bit_string"),
+  #("tid", "tid.Tid", "codec.tid"),
+  #("boolean", "Bool", "codec.bool"),
+  #("bytea", "BitArray", "codec.bytea"),
+  #("timestamp", "timestamp.Timestamp", "codec.timestamp"),
+  #("timestamptz", "timestamp.Timestamp", "codec.timestamp_with_time_zone"),
+  #("date", "calendar.Date", "codec.date"),
+  #("time", "calendar.TimeOfDay", "codec.time"),
+  #("interval", "time.Interval", "codec.interval"),
+  #("hstore", "dict.Dict(String, Option(String))", "codec.hstore()"),
+  #("vector", "vector.Vector", "codec.vector"),
+  #("halfvec", "vector.HalfVector", "codec.half_vector"),
+  #("sparsevec", "vector.SparseVector", "codec.sparse_vector"),
+  #("positive_int", "Int", "codec.int"),
+  #("money_amount", "String", "codec.numeric"),
+]
+
+fn base_tests(version: Int) {
+  group(
+    "resolve, for a base type",
+    map(base_cases, fn(example) {
+      let #(type_name, gleam_type, codec) = example
+      it(
+        "reads " <> type_name <> " as " <> gleam_type <> " with " <> codec,
+        fn() {
+          // Act
+          let found =
+            resolve_named(version, type_name)
+            |> result.map(fn(resolved) {
+              #(type_text(resolved), codec_text(resolved))
+            })
+
+          // Assert
+          found
+          |> should
+          |> be_equal(Ok(#(gleam_type, codec)))
+          |> or_fail_with("Expected " <> gleam_type <> " with " <> codec)
+        },
+      )
+    }),
+  )
+}
+
 fn resolve_tests(version: Int) {
   let cases = [
-    #("smallint", Ok(IntType)),
-    #("integer", Ok(IntType)),
-    #("bigint", Ok(IntType)),
-    #("oid", Ok(IntType)),
-    #("money", Ok(IntType)),
-    #("pg_lsn", Ok(IntType)),
-    #("xid8", Ok(IntType)),
-    #("real", Ok(FloatType)),
-    #("double precision", Ok(FloatType)),
-    #("numeric", Ok(NumericType)),
-    #("text", Ok(StringType)),
-    #("varchar", Ok(StringType)),
-    #("char", Ok(StringType)),
-    #("\"char\"", Ok(StringType)),
-    #("name", Ok(StringType)),
-    #("xml", Ok(StringType)),
-    #("jsonpath", Ok(StringType)),
-    #("citext", Ok(StringType)),
-    #("ltree", Ok(StringType)),
-    #("lquery", Ok(StringType)),
-    #("ltxtquery", Ok(StringType)),
-    #("json", Ok(ClientType("client.Json", "json"))),
-    #("jsonb", Ok(ClientType("client.Json", "json"))),
-    #("uuid", Ok(ClientType("client.Uuid", "uuid"))),
-    #("inet", Ok(ClientType("client.IpNetwork", "ip_network"))),
-    #("cidr", Ok(ClientType("client.IpNetwork", "ip_network"))),
-    #("macaddr", Ok(ClientType("client.MacAddress", "mac_address"))),
-    #("macaddr8", Ok(ClientType("client.MacAddress", "mac_address"))),
-    #("point", Ok(ClientType("client.Point", "point"))),
-    #("line", Ok(ClientType("client.Line", "line"))),
-    #("lseg", Ok(ClientType("client.LineSegment", "line_segment"))),
-    #("box", Ok(ClientType("client.Box", "box"))),
-    #("path", Ok(ClientType("client.Path", "path"))),
-    #("polygon", Ok(ClientType("client.Polygon", "polygon"))),
-    #("circle", Ok(ClientType("client.Circle", "circle"))),
-    #("tsvector", Ok(ClientType("client.TsVector", "ts_vector"))),
-    #("tsquery", Ok(ClientType("client.TsQuery", "ts_query"))),
-    #("timetz", Ok(ClientType("client.TimeWithOffset", "time_with_offset"))),
-    #("bit", Ok(ClientType("BitArray", "bit_string"))),
-    #("varbit", Ok(ClientType("BitArray", "bit_string"))),
-    #("tid", Ok(ClientType("#(Int, Int)", "tid"))),
-    #("boolean", Ok(BoolType)),
-    #("bytea", Ok(BitArrayType)),
-    #("timestamp", Ok(TimestampType)),
-    #("timestamptz", Ok(TimestampWithTimeZoneType)),
-    #("date", Ok(DateType)),
-    #("time", Ok(TimeOfDayType)),
-    #("interval", Ok(IntervalType)),
-    #("interval[]", Ok(ListType(IntervalType))),
-    #("positive_int", Ok(IntType)),
-    #("money_amount", Ok(NumericType)),
-    #("numeric[]", Ok(ListType(NumericType))),
-    #("integer[]", Ok(ListType(IntType))),
-    #("text[][]", Ok(ListType(StringType))),
+    #("interval[]", Ok(ListType(interval_type))),
+    #("numeric[]", Ok(ListType(numeric_type))),
+    #("integer[]", Ok(ListType(int_type))),
+    #("text[][]", Ok(ListType(text_type))),
+    #("hstore[]", Ok(ListType(hstore_type))),
     #("mood", Ok(mood)),
     #("mood[]", Ok(ListType(mood))),
     #("mood_domain", Ok(mood)),
@@ -165,18 +207,20 @@ fn resolve_tests(version: Int) {
       "invite_role",
       Ok(
         EnumType(
-          EnumDefinition("invite_role", "InviteRole", ["owner", "guest"]),
+          EnumDefinition("invite_role", "invite_role", "InviteRole", [
+            "owner", "guest",
+          ]),
         ),
       ),
     ),
-    #("int4range", Ok(RangeType(IntType))),
-    #("int8range", Ok(RangeType(IntType))),
-    #("numrange", Ok(RangeType(NumericType))),
-    #("daterange", Ok(RangeType(DateType))),
-    #("tsrange", Ok(RangeType(TimestampType))),
-    #("tstzrange", Ok(RangeType(TimestampWithTimeZoneType))),
-    #("float_range", Ok(RangeType(FloatType))),
-    #("int4range[]", Ok(ListType(RangeType(IntType)))),
+    #("int4range", Ok(RangeType(int_type))),
+    #("int8range", Ok(RangeType(int_type))),
+    #("numrange", Ok(RangeType(numeric_type))),
+    #("daterange", Ok(RangeType(date_type))),
+    #("tsrange", Ok(RangeType(timestamp_type))),
+    #("tstzrange", Ok(RangeType(timestamp_with_time_zone_type))),
+    #("float_range", Ok(RangeType(float_type))),
+    #("int4range[]", Ok(ListType(RangeType(int_type)))),
     #("address", Ok(address)),
     #("place", Ok(place)),
     #(
@@ -184,6 +228,7 @@ fn resolve_tests(version: Int) {
       Ok(
         CompositeType(
           CompositeDefinition(
+            "nested_place",
             "nested_place",
             "NestedPlace",
             "public.nested_place",
@@ -196,27 +241,54 @@ fn resolve_tests(version: Int) {
       "users",
       Ok(
         CompositeType(
-          CompositeDefinition("users", "Users", "public.users", [
-            #("id", IntType),
-            #("email", StringType),
-            #("nickname", StringType),
-            #("created_at", TimestampWithTimeZoneType),
+          CompositeDefinition("users", "users", "Users", "public.users", [
+            #("id", int_type),
+            #("email", text_type),
+            #("nickname", text_type),
+            #("created_at", timestamp_with_time_zone_type),
           ]),
         ),
       ),
     ),
-    #("int4multirange", Ok(MultirangeType(IntType))),
-    #("nummultirange", Ok(MultirangeType(NumericType))),
-    #("tstzmultirange", Ok(MultirangeType(TimestampWithTimeZoneType))),
-    #("float_multirange", Ok(MultirangeType(FloatType))),
-    #("int4multirange[]", Ok(ListType(MultirangeType(IntType)))),
-    #("hstore", Ok(hstore)),
-    #("hstore[]", Ok(ListType(hstore))),
-    #("vector", Error(Unsupported("vector", "vector"))),
+    #(
+      "decode_field",
+      Ok(
+        CompositeType(
+          CompositeDefinition(
+            "decode_field",
+            "decode_field",
+            "DecodeField",
+            "public.decode_field",
+            [#("decode", int_type)],
+          ),
+        ),
+      ),
+    ),
+    #(
+      "vector_field",
+      Ok(
+        CompositeType(
+          CompositeDefinition(
+            "vector_field",
+            "vector_field",
+            "VectorField",
+            "public.vector_field",
+            [#("embedding", vector_type)],
+          ),
+        ),
+      ),
+    ),
+    #("int4multirange", Ok(MultirangeType(int_type))),
+    #("nummultirange", Ok(MultirangeType(numeric_type))),
+    #("tstzmultirange", Ok(MultirangeType(timestamp_with_time_zone_type))),
+    #("float_multirange", Ok(MultirangeType(float_type))),
+    #("int4multirange[]", Ok(ListType(MultirangeType(int_type)))),
+    #("cube", Error(Unsupported("cube", "cube"))),
     #("regclass[]", Error(Unsupported("regclass[]", ""))),
     #("record", Error(AnonymousRecord)),
     #("void", Error(Unsupported("void", ""))),
     #("regclass", Error(Unsupported("regclass", ""))),
+    #("pg_snapshot", Error(Unsupported("pg_snapshot", ""))),
     #("empty_enum", Error(NoLabels("empty_enum"))),
     #("bad_label", Error(BadLabel("bad_label", "1st"))),
     #("bad_label[]", Error(BadLabel("bad_label", "1st"))),
@@ -231,15 +303,10 @@ fn resolve_tests(version: Int) {
     ),
     #("\"9types\"", Error(BadTypeName("\"9types\""))),
     #("bad_field", Error(BadField("bad_field", "1x"))),
-    #("decode_field", Error(BadField("decode_field", "decode"))),
     #("same_field", Error(SameField("same_field", "aB", "a_b"))),
     #(
-      "vector_field",
-      Error(InField(
-        "vector_field",
-        "embedding",
-        Unsupported("vector", "vector"),
-      )),
+      "cube_field",
+      Error(InField("cube_field", "shape", Unsupported("cube", "cube"))),
     ),
   ]
   group(
@@ -263,7 +330,7 @@ fn resolve_tests(version: Int) {
           let found =
             resolve_found(
               version,
-              "select oid::text from pg_type where typname = $1 and typnamespace = 'archive'::regnamespace",
+              "select oid from pg_type where typname = $1 and typnamespace = 'archive'::regnamespace",
               "citext",
             )
 
@@ -306,21 +373,22 @@ fn resolve_tests(version: Int) {
 }
 
 const every_type = [
-  IntType,
-  FloatType,
-  NumericType,
-  StringType,
-  BoolType,
-  BitArrayType,
-  TimestampType,
-  TimestampWithTimeZoneType,
-  DateType,
-  TimeOfDayType,
-  IntervalType,
-  ClientType("client.Uuid", "uuid"),
-  ListType(ListType(IntType)),
-  RangeType(IntType),
-  MultirangeType(DateType),
+  int_type,
+  float_type,
+  numeric_type,
+  text_type,
+  bool_type,
+  bytea_type,
+  timestamp_type,
+  timestamp_with_time_zone_type,
+  date_type,
+  time_type,
+  interval_type,
+  uuid_type,
+  hstore_type,
+  ListType(ListType(int_type)),
+  RangeType(int_type),
+  MultirangeType(date_type),
   mood,
   address,
 ]
@@ -336,11 +404,11 @@ fn text_tests() {
       |> should
       |> be_equal([
         "Int", "Float", "String", "String", "Bool", "BitArray",
-        "client.Timestamp", "client.Timestamp", "client.Date",
-        "client.TimeOfDay", "client.Interval", "client.Uuid",
-        "List(Option(List(Option(Int))))", "client.Range(Int)",
-        "List(client.Range(client.Date))", "database_types.Mood",
-        "database_types.Address",
+        "timestamp.Timestamp", "timestamp.Timestamp", "calendar.Date",
+        "calendar.TimeOfDay", "time.Interval", "dream_uuid.Uuid",
+        "dict.Dict(String, Option(String))", "List(Option(List(Option(Int))))",
+        "range.Range(Int)", "List(range.Range(calendar.Date))",
+        "database_types.Mood", "database_types.Address",
       ])
       |> or_fail_with("Expected the type of each")
     }),
@@ -351,7 +419,7 @@ fn text_tests() {
       // Assert
       text
       |> should
-      |> be_equal("List(Option(client.Range(Mood)))")
+      |> be_equal("List(Option(range.Range(Mood)))")
       |> or_fail_with("Expected the type without database_types")
     }),
     it(
@@ -369,7 +437,7 @@ fn text_tests() {
     ),
     it("parameter_type_text writes Option elements with the hint", fn() {
       // Act
-      let text = parameter_type_text(ListType(ListType(IntType)), True)
+      let text = parameter_type_text(ListType(ListType(int_type)), True)
 
       // Assert
       text
@@ -379,214 +447,17 @@ fn text_tests() {
     }),
     it("parameter_type_text writes a type that is no array as a result", fn() {
       // Act
-      let text = parameter_type_text(RangeType(DateType), True)
+      let text = parameter_type_text(RangeType(date_type), True)
 
       // Assert
       text
       |> should
-      |> be_equal("client.Range(client.Date)")
-      |> or_fail_with("Expected client.Range(client.Date)")
-    }),
-    it("decoder_text writes every decoder", fn() {
-      // Act
-      let texts = map(every_type, decoder_text(_, "\"day\""))
-
-      // Assert
-      texts
-      |> should
-      |> be_equal([
-        "decode.int", "decode.float", "client.numeric_text_decoder()",
-        "decode.string", "decode.bool", "decode.bit_array",
-        "client.finite_timestamp(client.timestamp_decoder(), \"day\")",
-        "client.finite_timestamp(client.timestamp_with_time_zone_decoder(), \"day\")",
-        "client.finite_date(client.calendar_date_decoder(), \"day\")",
-        "client.calendar_time_of_day_decoder()",
-        "client.finite_interval(client.interval_decoder(), \"day\")",
-        "client.uuid_decoder()",
-        "decode.list(decode.optional(decode.list(decode.optional(decode.int))))",
-        "client.range_decoder(decode.int)",
-        "decode.list(client.finite_range(client.range_decoder(client.calendar_date_decoder()), \"day\"))",
-        "database_types.mood_decoder()", "database_types.address_decoder()",
-      ])
-      |> or_fail_with("Expected the decoder of each")
-    }),
-    it("decoder_text reads a range of a time or a date with finite_range", fn() {
-      // Act
-      let texts =
-        map(
-          [
-            RangeType(TimestampType),
-            RangeType(TimestampWithTimeZoneType),
-            RangeType(DateType),
-            MultirangeType(TimestampType),
-            MultirangeType(TimestampWithTimeZoneType),
-            MultirangeType(IntType),
-          ],
-          decoder_text(_, "\"during\""),
-        )
-
-      // Assert
-      texts
-      |> should
-      |> be_equal([
-        "client.finite_range(client.range_decoder(client.timestamp_decoder()), \"during\")",
-        "client.finite_range(client.range_decoder(client.timestamp_with_time_zone_decoder()), \"during\")",
-        "client.finite_range(client.range_decoder(client.calendar_date_decoder()), \"during\")",
-        "decode.list(client.finite_range(client.range_decoder(client.timestamp_decoder()), \"during\"))",
-        "decode.list(client.finite_range(client.range_decoder(client.timestamp_with_time_zone_decoder()), \"during\"))",
-        "client.multirange_decoder(decode.int)",
-      ])
-      |> or_fail_with("Expected client.finite_range with the column")
-    }),
-    it("local_decoder_text writes the generated decoders with no module", fn() {
-      // Act
-      let text = local_decoder_text(RangeType(mood), "\"x\"")
-
-      // Assert
-      text
-      |> should
-      |> be_equal("client.range_decoder(mood_decoder())")
-      |> or_fail_with("Expected mood_decoder() without database_types")
-    }),
-    it("encoder_text writes every value function", fn() {
-      // Act
-      let texts = map(every_type, encoder_text(_, False))
-
-      // Assert
-      texts
-      |> should
-      |> be_equal([
-        "client.int", "client.float", "client.numeric_text", "client.text",
-        "client.bool", "client.bytea", "client.timestamp", "client.timestamp",
-        "client.calendar_date", "client.calendar_time_of_day", "client.interval",
-        "client.uuid", "client.array(client.array(client.int, _), _)",
-        "client.range(client.int, _)",
-        "client.multirange(client.calendar_date, _)", "database_types.mood",
-        "database_types.address",
-      ])
-      |> or_fail_with("Expected the value function of each")
-    }),
-    it(
-      "local_encoder_text writes the generated value functions with no module",
-      fn() {
-        // Act
-        let texts =
-          map(
-            [
-              address,
-              ListType(address),
-              RangeType(mood),
-              MultirangeType(mood),
-              IntType,
-            ],
-            local_encoder_text,
-          )
-
-        // Assert
-        texts
-        |> should
-        |> be_equal([
-          "address", "client.array(client.nullable(address, _), _)",
-          "client.range(mood, _)", "client.multirange(mood, _)", "client.int",
-        ])
-        |> or_fail_with("Expected the value functions without database_types")
-      },
-    ),
-    it("encoder_text sends nullable elements with the hint", fn() {
-      // Act
-      let text = encoder_text(ListType(ListType(IntType)), True)
-
-      // Assert
-      text
-      |> should
-      |> be_equal(
-        "client.array(client.nullable(client.array(client.nullable(client.int, _), _), _), _)",
-      )
-      |> or_fail_with("Expected client.nullable elements")
-    }),
-    it("encode_call calls the value function", fn() {
-      // Act
-      let text = encode_call(IntType, "id", False, False)
-
-      // Assert
-      text
-      |> should
-      |> be_equal("client.int(id)")
-      |> or_fail_with("Expected client.int(id)")
-    }),
-    it("encode_call sends a list with client.array", fn() {
-      // Act
-      let text = encode_call(ListType(IntType), "ids", False, False)
-
-      // Assert
-      text
-      |> should
-      |> be_equal("client.array(client.int, ids)")
-      |> or_fail_with("Expected client.array of client.int")
-    }),
-    it("encode_call sends nullable elements with the hint", fn() {
-      // Act
-      let text = encode_call(ListType(IntType), "ids", False, True)
-
-      // Assert
-      text
-      |> should
-      |> be_equal("client.array(client.nullable(client.int, _), ids)")
-      |> or_fail_with("Expected client.array of client.nullable elements")
-    }),
-    it("encode_call sends an optional list with client.nullable", fn() {
-      // Act
-      let text = encode_call(ListType(IntType), "ids", True, False)
-
-      // Assert
-      text
-      |> should
-      |> be_equal("client.nullable(client.array(client.int, _), ids)")
-      |> or_fail_with("Expected client.nullable of client.array")
-    }),
-    it("encode_call sends a range with client.range", fn() {
-      // Act
-      let text = encode_call(RangeType(NumericType), "valid", False, False)
-
-      // Assert
-      text
-      |> should
-      |> be_equal("client.range(client.numeric_text, valid)")
-      |> or_fail_with("Expected client.range of client.numeric_text")
-    }),
-    it("encode_call sends a multirange with client.multirange", fn() {
-      // Act
-      let text = encode_call(MultirangeType(IntType), "spans", False, False)
-
-      // Assert
-      text
-      |> should
-      |> be_equal("client.multirange(client.int, spans)")
-      |> or_fail_with("Expected client.multirange of client.int")
-    }),
-    it("encode_call sends an enum with its generated function", fn() {
-      // Act
-      let text = encode_call(mood, "feeling", False, False)
-
-      // Assert
-      text
-      |> should
-      |> be_equal("database_types.mood(feeling)")
-      |> or_fail_with("Expected database_types.mood(feeling)")
-    }),
-    it("encode_call sends a numeric as text", fn() {
-      // Act
-      let text = encode_call(NumericType, "amount", False, False)
-
-      // Assert
-      text
-      |> should
-      |> be_equal("client.numeric_text(amount)")
-      |> or_fail_with("Expected client.numeric_text(amount)")
+      |> be_equal("range.Range(calendar.Date)")
+      |> or_fail_with("Expected range.Range(calendar.Date)")
     }),
     it("promised_list_text writes a list without Option elements", fn() {
       // Act
-      let text = promised_list_text(NumericType)
+      let text = promised_list_text(numeric_type)
 
       // Assert
       text
@@ -594,33 +465,117 @@ fn text_tests() {
       |> be_equal("List(String)")
       |> or_fail_with("Expected List(String)")
     }),
-    it("has_numeric finds a numeric in each type", fn() {
+    it("codec_text writes the codec that reads a column of every type", fn() {
       // Act
-      let found =
+      let texts = map(every_type, codec_text)
+
+      // Assert
+      texts
+      |> should
+      |> be_equal([
+        "codec.int", "codec.float", "codec.numeric", "codec.text", "codec.bool",
+        "codec.bytea", "codec.timestamp", "codec.timestamp_with_time_zone",
+        "codec.date", "codec.time", "codec.interval", "codec.uuid",
+        "codec.hstore()",
+        "codec.array(codec.nullable(codec.array(codec.nullable(codec.int))))",
+        "codec.range(codec.int)", "codec.multirange(codec.date)",
+        "database_types.mood_codec()", "database_types.address_codec()",
+      ])
+      |> or_fail_with("Expected the codec of each")
+    }),
+    it("local_codec_text writes the generated codecs with no module", fn() {
+      // Act
+      let texts =
         map(
-          [
-            NumericType,
-            ListType(NumericType),
-            ListType(ListType(NumericType)),
-            RangeType(NumericType),
-            MultirangeType(NumericType),
-            place,
-            FloatType,
-            ListType(IntType),
-            RangeType(IntType),
-            address,
-            mood,
-          ],
-          has_numeric,
+          [address, ListType(address), RangeType(mood), MultirangeType(mood)],
+          local_codec_text,
         )
 
       // Assert
-      found
+      texts
       |> should
       |> be_equal([
-        True, True, True, True, True, True, False, False, False, False, False,
+        "address_codec()", "codec.array(codec.nullable(address_codec()))",
+        "codec.range(mood_codec())", "codec.multirange(mood_codec())",
       ])
-      |> or_fail_with("Expected True only for a numeric and what holds one")
+      |> or_fail_with("Expected the codecs without database_types")
+    }),
+    it("promised_codec_text reads an array whose elements are never NULL", fn() {
+      // Act
+      let text = promised_codec_text(text_type)
+
+      // Assert
+      text
+      |> should
+      |> be_equal("codec.array(codec.text)")
+      |> or_fail_with("Expected codec.array(codec.text)")
+    }),
+    it(
+      "parameter_codec_text writes the elements of an array as never NULL",
+      fn() {
+        // Act
+        let text = parameter_codec_text(ListType(ListType(mood)), False)
+
+        // Assert
+        text
+        |> should
+        |> be_equal("codec.array(codec.array(database_types.mood_codec()))")
+        |> or_fail_with("Expected arrays with no codec.nullable")
+      },
+    ),
+    it("parameter_codec_text writes nullable elements with the hint", fn() {
+      // Act
+      let text = parameter_codec_text(ListType(int_type), True)
+
+      // Assert
+      text
+      |> should
+      |> be_equal("codec.array(codec.nullable(codec.int))")
+      |> or_fail_with("Expected codec.nullable elements")
+    }),
+    it("optional_codec_text puts codec.nullable around an optional codec", fn() {
+      // Act
+      let text = optional_codec_text("codec.int", True)
+
+      // Assert
+      text
+      |> should
+      |> be_equal("codec.nullable(codec.int)")
+      |> or_fail_with("Expected codec.nullable(codec.int)")
+    }),
+    it("optional_codec_text leaves a codec that is not optional", fn() {
+      // Act
+      let text = optional_codec_text("codec.int", False)
+
+      // Assert
+      text
+      |> should
+      |> be_equal("codec.int")
+      |> or_fail_with("Expected codec.int")
+    }),
+    it("standard_modules names the module of each standard type", fn() {
+      // Act
+      let modules = standard_modules()
+
+      // Assert
+      modules
+      |> should
+      |> be_equal([
+        #("dream_postgres/codec", "codec"),
+        #("dream_postgres/geometry", "geometry"),
+        #("dream_postgres/json", "json"),
+        #("dream_postgres/network", "network"),
+        #("dream_postgres/range", "range"),
+        #("dream_postgres/text_search", "text_search"),
+        #("dream_postgres/tid", "tid"),
+        #("dream_postgres/time", "time"),
+        #("dream_postgres/vector", "vector"),
+        #("dream_uuid", "dream_uuid"),
+        #("gleam/dict", "dict"),
+        #("gleam/time/calendar", "calendar"),
+        #("gleam/time/timestamp", "timestamp"),
+      ])
+      |> or_fail_with("Expected each module with the last part of its path")
     }),
     it("definitions finds the generated types inside a type", fn() {
       // Act
@@ -636,9 +591,9 @@ fn text_tests() {
       ])
       |> or_fail_with("Expected the composite types and the enum")
     }),
-    it("definitions finds no generated type in a client type", fn() {
+    it("definitions finds no generated type in a standard type", fn() {
       // Act
-      let found = definitions(MultirangeType(IntervalType))
+      let found = definitions(MultirangeType(interval_type))
 
       // Assert
       found
@@ -692,9 +647,9 @@ fn text_tests() {
 fn refusal_tests() {
   let cases = [
     #(
-      Unsupported("vector", "vector"),
+      Unsupported("cube", "cube"),
       False,
-      "has the PostgreSQL type vector of the extension vector, which dream_model does not support; cast it in the SQL to a supported type, for example x::text",
+      "has the PostgreSQL type cube of the extension cube, which dream_model does not support; cast it in the SQL to a supported type, for example x::text",
     ),
     #(
       Unsupported("regclass", ""),
@@ -729,7 +684,7 @@ fn refusal_tests() {
     #(
       BadField("bad_field", "1x"),
       False,
-      "has the composite type bad_field, whose field '1x' gives no Gleam name, or a name that the generated decoder uses (client, decode); rename the field",
+      "has the composite type bad_field, whose field '1x' gives no Gleam name; rename the field",
     ),
     #(
       SameField("same_field", "aB", "a_b"),
@@ -758,4 +713,15 @@ fn refusal_tests() {
       })
     }),
   )
+}
+
+/// The oid of a type, from a query with one text parameter.
+fn type_oid(
+  analyzer: Analyzer,
+  sql: String,
+  parameter_text: String,
+) -> Result(Int, Error(PostgresError)) {
+  query(sql)
+  |> parameter(codec.text, parameter_text)
+  |> one(single(codec.int), catalog_connection(analyzer))
 }

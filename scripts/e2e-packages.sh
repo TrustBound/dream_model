@@ -15,8 +15,8 @@
 #    only the packages that packages.toml does not list with the version
 #    of the manifest, so with a restored cache it makes no Hex request.
 #
-# Until dream_postgres 3.0.0 and Dream 3.0.0 are on Hex, use
-# scripts/stand-ins.sh on a local machine instead (see CONTRIBUTING.md).
+# Until dream_postgres 3.0.0 and Dream 3.0.0 are on Hex, gleam.toml of the
+# app names one commit of each repository, and Gleam gets them with git.
 #
 # Usage: sh scripts/e2e-packages.sh
 set -eu

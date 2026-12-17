@@ -29,9 +29,7 @@ import dream_model/generator/query.{
   type Model, type Problem, type Query, Model, analyze, problem_to_string,
 }
 import dream_model/generator/query_hint.{is_module_segment}
-import dream_model/nullability.{
-  type AnalysisError, type Analyzer, close, connect, error_to_string,
-}
+import dream_model/nullability.{type Analyzer, close, connect, error_to_string}
 import filepath.{directory_name}
 import gleam/bool.{guard, lazy_guard}
 import gleam/dict.{type Dict, keys, new}
@@ -161,24 +159,12 @@ fn execute(
     }),
   )
   let generated = generate(analyzer, directory, folders)
-  let closed = close(analyzer)
+  close(analyzer)
   use #(modules, notes) <- try(generated)
-  use Nil <- try(check_closed(closed))
   let paths = list.map(modules, fn(module) { module.path })
   let stale = filter(stale, fn(path) { !contains(paths, path) })
   use output <- result.map(finish(mode, directory, modules, stale))
   concat(list.map(notes, fn(note) { "note: " <> note <> "\n" })) <> output
-}
-
-/// The analysis is complete, so a failed goodbye to the server changes no
-/// module. It still means the connection broke, so the command fails and
-/// says so, and writes nothing.
-pub fn check_closed(closed: Result(Nil, AnalysisError)) -> Result(Nil, String) {
-  map_error(closed, fn(error) {
-    "dream_model cannot close the database connection: "
-    <> error_to_string(error)
-    <> "\n"
-  })
 }
 
 /// Returns the mode of the command line arguments.

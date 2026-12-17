@@ -35,7 +35,8 @@ gleam_erlang = ">= 1.0.0 and < 2.0.0"
 simplifile = ">= 2.3.0 and < 3.0.0"
 filepath = ">= 1.1.0 and < 2.0.0"
 tom = ">= 2.0.0 and < 3.0.0"
-dream_postgres = ">= 3.0.0 and < 4.0.0"
+dream_postgres = { git = "https://github.com/TrustBound/dream_postgres.git", ref = "55399ed7b94d44862ffc1b6539d93010f2e52be4" }
+dream_errors = ">= 1.0.0 and < 2.0.0"
 
 [dev-dependencies]
 dream_test = ">= 3.0.0 and < 4.0.0"

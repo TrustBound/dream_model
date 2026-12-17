@@ -5,10 +5,8 @@
 
 import app/controllers/user_controller.{create}
 import app/models/database_types.{
-  type Mood, Address, Happy, InviteRoleOwner, Label1, Label100, Member,
-  MembershipRoleOwner, Place, Sad, many_labels_from_string,
-  many_labels_to_string, membership_role_to_string, mood_from_string,
-  mood_to_string, odd_label_to_string,
+  type Mood, Address, Happy, InviteRoleOwner, Label1, Label100, Member, Place,
+  Sad,
 }
 import app/models/oddity
 import app/models/post.{authors, by_user, publish, titles, total}
@@ -19,35 +17,46 @@ import app/models/user.{
   count, created_at, delete, find, find_by_email, rename, search,
 }
 import app/startup.{check_models}
-import dream/http/response.{type Response, Response}
+import dream/http/response.{type Response}
 import dream_errors.{type Error, kind_name}
-import dream_postgres/client.{
-  type Connection, type QueryError, And, Box, Circle, EmptyRange, Exclusive,
-  Inclusive, Interval, IpNetwork, Ipv4, Ipv6, Lexeme, Line, LineSegment, Path,
-  Point, Polygon, Range, Term, TimeWithOffset, Unbounded, WeightA, WeightB,
-  execute, from_url, ip_network_to_string, json_from_string, json_to_string,
-  mac_address_from_string, mac_address_to_string, query, violated_constraint,
+import dream_postgres/codec.{text}
+import dream_postgres/error.{type PostgresError, constraint_name}
+import dream_postgres/geometry.{
+  Box, Circle, Line, LineSegment, Path, Point, Polygon,
 }
+import dream_postgres/json.{json_to_string, parse_json}
+import dream_postgres/network.{
+  IpNetwork, Ipv4, Ipv6, ip_network_to_string, mac_address_to_string,
+  parse_mac_address,
+}
+import dream_postgres/pool.{type Connection, start_pool}
+import dream_postgres/query.{one, query, run_sql}
+import dream_postgres/range.{EmptyRange, Exclusive, Inclusive, Range, Unbounded}
+import dream_postgres/row.{single}
+import dream_postgres/text_search.{And, Lexeme, Term, WeightA, WeightB, WeightD}
+import dream_postgres/tid.{Tid}
+import dream_postgres/time.{Interval, TimeWithOffset}
+import dream_postgres/url.{parse_database_url}
+import dream_uuid
 import gleam/dict
-import gleam/dynamic/decode
 import gleam/int.{to_string}
 import gleam/io.{println}
 import gleam/list.{each, first}
-import gleam/option.{type Option, None, Some}
+import gleam/option.{None, Some}
 import gleam/result.{map, map_error, unwrap}
-import gleam/string.{inspect, split, split_once}
+import gleam/string.{inspect, split}
 import gleam/time/calendar.{
-  type Date, type TimeOfDay, Date, February, March, TimeOfDay, utc_offset,
+  Date, February, March, TimeOfDay, utc_offset,
 }
 import gleam/time/timestamp.{compare, from_calendar, from_unix_seconds}
-import youid/uuid
 
 @external(erlang, "model_app_ffi", "get_env")
 fn get_env(name: String) -> Result(String, Nil)
 
 pub fn main() -> Nil {
   let assert Ok(url) = get_env("MODEL_APP_DATABASE_URL")
-  let assert Ok(db) = from_url(url)
+  let assert Ok(config) = parse_database_url(url)
+  let assert Ok(db) = start_pool(config)
   show("startup.check_models", check_models(db))
   check_users(db)
   show_response("user_controller.show", user_controller.show(db, 1))
@@ -63,11 +72,11 @@ pub fn main() -> Nil {
   check_samples(db)
   check_typed(db)
   check_oddities(db)
-  show_error("user.delete of a user with posts", delete(db, 1), user_cause)
+  show_error("user.delete of a user with posts", delete(db, 1), user_violated)
   run(db, "alter table users add column age int")
   show(
     "startup.check_models after a new column",
-    check_models(db) |> map_error(first_line),
+    check_models(db) |> map_error(list.map(_, first_line)),
   )
 }
 
@@ -92,15 +101,13 @@ fn show_response(label: String, found: Response) -> Nil {
   )
 }
 
-/// Shows the error of a model function as data: its kind, its message and
-/// its cause, which `describe` gives as text. The details of the error of
-/// the database can differ between PostgreSQL versions, so only its
-/// constructor shows, and the name of the constraint of a
-/// `ConstraintViolated`, from `violated_constraint`.
+/// Shows the error of a model function as data: its kind, its message,
+/// the constraint that it names, and the hinted constraint that `violated`
+/// of the model gives, as `describe` writes it.
 fn show_error(
   label: String,
-  value: Result(a, Error(cause)),
-  describe: fn(cause) -> String,
+  value: Result(a, Error(PostgresError)),
+  describe: fn(Error(PostgresError)) -> String,
 ) -> Nil {
   let text = case value {
     Ok(found) -> "Ok " <> inspect(found)
@@ -108,61 +115,36 @@ fn show_error(
       kind_name(error)
       <> " "
       <> dream_errors.message(error)
-      <> cause_text(dream_errors.cause(error), describe)
+      <> " (constraint: "
+      <> inspect(constraint_name(error))
+      <> ", violated: "
+      <> describe(error)
+      <> ")"
   }
   println("| " <> label <> ": " <> text)
 }
 
-fn cause_text(cause: Option(cause), describe: fn(cause) -> String) -> String {
-  case cause {
-    None -> ""
-    Some(cause) -> " (cause: " <> describe(cause) <> ")"
+/// The hinted constraint of an error of the model user. The match names
+/// each constructor of `UserConstraint`, so a new hint does not compile
+/// until the app handles it.
+fn user_violated(error: Error(PostgresError)) -> String {
+  case user.violated(error) {
+    Some(user.UsersEmailKey) -> "UsersEmailKey"
+    None -> "no hinted constraint"
   }
 }
 
-/// A hinted constraint shows as its constructor before the error of the
-/// database. The match names each constructor of `UserConstraint`, so a
-/// new hint does not compile until the app handles it.
-fn user_cause(cause: user.UserCause) -> String {
-  case cause {
-    user.Violated(constraint: user.UsersEmailKey, error:) ->
-      "Violated UsersEmailKey, " <> query_cause(error)
-    user.Query(error:) -> query_cause(error)
+fn sample_violated(error: Error(PostgresError)) -> String {
+  case sample.violated(error) {
+    Some(sample.SamplesLabelIndex) -> "SamplesLabelIndex"
+    None -> "no hinted constraint"
   }
 }
 
-fn sample_cause(cause: sample.SampleCause) -> String {
-  case cause {
-    sample.Violated(constraint: sample.SamplesLabelIndex, error:) ->
-      "Violated SamplesLabelIndex, " <> query_cause(error)
-    sample.Query(error:) -> query_cause(error)
-  }
-}
-
-/// The model post hints no constraint, so its cause has one constructor.
-fn post_cause(cause: post.PostCause) -> String {
-  let post.Query(error:) = cause
-  query_cause(error)
-}
-
-fn oddity_cause(cause: oddity.OddityCause) -> String {
-  let oddity.Query(error:) = cause
-  query_cause(error)
-}
-
-fn query_cause(cause: QueryError) -> String {
-  case violated_constraint(cause) {
-    Ok(constraint) -> cause_kind(cause) <> " of " <> constraint
-    Error(Nil) -> cause_kind(cause)
-  }
-}
-
-fn cause_kind(cause: QueryError) -> String {
-  let text = inspect(cause)
-  case split_once(text, "(") {
-    Ok(#(kind, _)) -> kind
-    Error(Nil) -> text
-  }
+/// The models post and oddity hint no constraint, so they have no
+/// `violated` function.
+fn no_hints(_error: Error(PostgresError)) -> String {
+  "the model has no hints"
 }
 
 fn check_users(db: Connection) -> Nil {
@@ -170,14 +152,14 @@ fn check_users(db: Connection) -> Nil {
   show_error(
     "user.create of a taken email",
     user.create(db, "ANN@example.com", None),
-    user_cause,
+    user_violated,
   )
   show(
     "user.create without a nickname",
     user.create(db, "bob@example.com", None),
   )
   show("user.find", find(db, 1))
-  show_error("user.find of a missing user", find(db, 99), user_cause)
+  show_error("user.find of a missing user", find(db, 99), user_violated)
   show("user.count", count(db))
   show("user.find_by_email", find_by_email(db, "BOB@example.com"))
   show("user.find_by_email of no user", find_by_email(db, "nobody"))
@@ -194,7 +176,7 @@ fn check_users(db: Connection) -> Nil {
       |> map(fn(created) { compare(created, from_unix_seconds(1_577_836_800)) }),
   )
   show("user.delete", delete(db, 3))
-  show_error("user.find after delete", find(db, 3), user_cause)
+  show_error("user.find after delete", find(db, 3), user_violated)
 }
 
 fn check_posts(db: Connection) -> Nil {
@@ -205,24 +187,24 @@ fn check_posts(db: Connection) -> Nil {
   show("post.by_user", by_user(db, 1))
   show("post.titles", titles(db))
   show("post.total", total(db, 1))
-  show_error("post.total of a user with no posts", total(db, 2), post_cause)
+  show_error("post.total of a user with no posts", total(db, 2), no_hints)
 }
 
 /// Stores infinity in a row, and shows the error of sample.get for each
 /// time column that holds it.
 fn check_infinity(db: Connection) -> Nil {
   run(db, "update samples set happened_at = 'infinity' where id = 1")
-  show_error("sample.get of an infinite timestamp", get(db, 1), sample_cause)
+  show_error("sample.get of an infinite timestamp", get(db, 1), sample_violated)
   run(
     db,
     "update samples set happened_at = null, happened_at_zone = '-infinity' where id = 1",
   )
-  show_error("sample.get of an infinite timestamptz", get(db, 1), sample_cause)
+  show_error("sample.get of an infinite timestamptz", get(db, 1), sample_violated)
   run(
     db,
     "update samples set happened_at_zone = null, day = 'infinity' where id = 1",
   )
-  show_error("sample.get of an infinite date", get(db, 1), sample_cause)
+  show_error("sample.get of an infinite date", get(db, 1), sample_violated)
   run(db, "update samples set day = null where id = 1")
 }
 
@@ -244,7 +226,7 @@ fn check_numeric(db: Connection) -> Nil {
   show_error(
     "sample.echo_amount of text that is not a number",
     echo_amount(db, "12,50"),
-    sample_cause,
+    sample_violated,
   )
   show("sample.amounts of a text array", amounts(db, ["1.50", "-0.001"]))
   show(
@@ -261,7 +243,7 @@ fn check_numeric(db: Connection) -> Nil {
 /// Reads the tags of row 1 with the promise that no element is NULL: first
 /// with a NULL element, then with none, then with no array.
 fn check_element_promise(db: Connection) -> Nil {
-  show_error("sample.tags with a NULL element", tags(db, 1), sample_cause)
+  show_error("sample.tags with a NULL element", tags(db, 1), sample_violated)
   run(db, "update samples set tags = '{a,b}' where id = 1")
   show("sample.tags with no NULL element", tags(db, 1))
   run(db, "update samples set tags = null where id = 1")
@@ -269,10 +251,7 @@ fn check_element_promise(db: Connection) -> Nil {
 }
 
 fn run(db: Connection, sql: String) -> Nil {
-  let assert Ok(_) =
-    sql
-    |> query
-    |> execute(db)
+  let assert Ok(Nil) = run_sql(sql, db)
   Nil
 }
 
@@ -296,12 +275,12 @@ fn check_samples(db: Connection) -> Nil {
       Some("abc"),
       Some("short"),
       Some("Mixed"),
-      json_from_string("{\"a\": 1}") |> option.from_result,
-      json_from_string("{\"b\": [1, 2]}") |> option.from_result,
+      parse_json("{\"a\": 1}") |> option.from_result,
+      parse_json("{\"b\": [1, 2]}") |> option.from_result,
       Some(Happy),
       Some(True),
       Some(<<1, 2, 3>>),
-      uuid.from_string("018f2c4e-7b3a-7c2d-9e4f-0123456789ab")
+      dream_uuid.from_string("018f2c4e-7b3a-7c2d-9e4f-0123456789ab")
         |> option.from_result,
       Some(happened_at),
       Some(happened_at),
@@ -324,7 +303,7 @@ fn check_samples(db: Connection) -> Nil {
       |> map(fn(found) {
         #(
           option.map(found.binary_document, json_to_string),
-          option.map(found.identifier, uuid.to_string),
+          option.map(found.identifier, dream_uuid.to_string),
         )
       }),
   )
@@ -364,7 +343,7 @@ fn check_samples(db: Connection) -> Nil {
       None,
       1,
     ),
-    sample_cause,
+    sample_violated,
   )
 }
 
@@ -377,8 +356,8 @@ fn check_typed(db: Connection) -> Nil {
       TimeOfDay(13, 14, 15, 0),
       utc_offset,
     )
-  let assert Ok(mac) = mac_address_from_string("08:00:2b:01:02:03")
-  let assert Ok(mac8) = mac_address_from_string("08:00:2b:01:02:03:04:05")
+  let assert Ok(mac) = parse_mac_address("08:00:2b:01:02:03")
+  let assert Ok(mac8) = parse_mac_address("08:00:2b:01:02:03:04:05")
   show(
     "sample.set_typed",
     set_typed(
@@ -398,13 +377,13 @@ fn check_typed(db: Connection) -> Nil {
       Some(Circle(Point(0.0, 0.0), 2.5)),
       Some([
         Lexeme("fat", [#(1, WeightA)]),
-        Lexeme("rat", [#(2, WeightB), #(5, client.WeightD)]),
+        Lexeme("rat", [#(2, WeightB), #(5, WeightD)]),
       ]),
       Some(And(Term("fat", [], False), Term("rat", [WeightA], True))),
       Some(TimeWithOffset(TimeOfDay(13, 14, 15, 0), 3600)),
       Some(<<5:3>>),
       Some(<<1:1, 0:1, 1:1, 1:1>>),
-      Some(#(3, 7)),
+      Some(Tid(3, 7)),
       Some(12_345),
       Some(16_777_216),
       Some(42),
@@ -505,42 +484,33 @@ fn check_typed(db: Connection) -> Nil {
       None,
       None,
     ),
-    sample_cause,
+    sample_violated,
   )
+  run(db, "update samples set location = point('NaN', 1) where id = 1")
+  show_error("sample.typed of a point with NaN", typed(db, 1), sample_violated)
+  run(db, "update samples set location = null where id = 1")
   run(db, "alter type mood add value 'angry'")
   run(db, "update samples set feeling = 'angry' where id = 1")
   show_error(
     "sample.get of a label that the type does not know",
     get(db, 1),
-    sample_cause,
+    sample_violated,
   )
-  run(
-    db,
-    "update samples set feeling = 'sad', location = point('NaN', 1) where id = 1",
-  )
-  show_error("sample.typed of a point with NaN", typed(db, 1), sample_cause)
-  run(db, "update samples set location = null where id = 1")
+  run(db, "update samples set feeling = 'sad' where id = 1")
 }
 
-/// The functions of a generated enum.
+/// The constructors of a generated enum.
 fn check_enums() -> Nil {
-  show("mood_to_string", mood_to_string(Sad))
-  show("mood_from_string of a label", mood_from_string("happy"))
-  show("mood_from_string of another text", mood_from_string("Happy"))
-  show(
-    "membership_role_to_string of the prefixed constructor",
-    membership_role_to_string(MembershipRoleOwner),
-  )
   let moods: List(Mood) = [Happy, Sad]
   show("each mood", moods)
 }
 
-fn text_of(db: Connection, sql: String) -> Result(String, QueryError) {
-  sql
-  |> query
-  |> client.returning(decode.at([0], decode.string))
-  |> execute(db)
-  |> map(fn(returned) { first(returned.rows) |> unwrap("") })
+fn text_of(
+  db: Connection,
+  sql: String,
+) -> Result(String, Error(PostgresError)) {
+  query(sql)
+  |> one(single(text), db)
 }
 
 /// Odd values of each new type on real data: odd labels, an enum with 100
@@ -550,29 +520,22 @@ fn check_oddities(db: Connection) -> Nil {
   let assert Ok(labels) = oddity.many_labels(db)
   show("oddity.many_labels count", list.length(labels))
   show("oddity.many_labels first and last", #(first(labels), list.last(labels)))
-  show(
-    "each of the 100 labels round trip",
-    list.all(labels, fn(label) {
-      many_labels_from_string(many_labels_to_string(label)) == Ok(label)
-    }),
-  )
-  show("many_labels_to_string of Label1 and Label100", #(
-    many_labels_to_string(Label1),
-    many_labels_to_string(Label100),
+  show("the first and the last of the 100 labels", #(
+    first(labels) == Ok(Label1),
+    list.last(labels) == Ok(Label100),
   ))
   let assert Ok(odd_labels) = oddity.odd_labels(db)
   show("oddity.odd_labels", odd_labels)
-  show("the text of each odd label", list.map(odd_labels, odd_label_to_string))
   show(
     "each odd label through a parameter",
     list.map(odd_labels, fn(label) { oddity.echo_odd(db, label) == Ok(label) }),
   )
   show("oddity.composites", oddity.composites(db))
-  show_error("oddity.infinite_days", oddity.infinite_days(db), oddity_cause)
+  show_error("oddity.infinite_days", oddity.infinite_days(db), no_hints)
   show_error(
     "oddity.infinite_periods",
     oddity.infinite_periods(db),
-    oddity_cause,
+    no_hints,
   )
   let assert Ok(edges) = oddity.edges(db)
   show("oddity.edges", edges)
@@ -673,7 +636,7 @@ fn check_oddities(db: Connection) -> Nil {
       None,
       None,
     ),
-    oddity_cause,
+    no_hints,
   )
   show_error(
     "oddity.insert of a span that its domain refuses",
@@ -694,6 +657,6 @@ fn check_oddities(db: Connection) -> Nil {
       None,
       None,
     ),
-    oddity_cause,
+    no_hints,
   )
 }

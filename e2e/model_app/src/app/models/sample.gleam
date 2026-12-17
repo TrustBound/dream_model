@@ -2,41 +2,43 @@
 
 import app/models/database_types.{
   type Address, type InviteRole, type MembershipRole, type Mood, type Place,
-  address_decoder, invite_role, invite_role_decoder, membership_role,
-  membership_role_decoder, mood, mood_decoder, place_decoder,
+  address_codec, invite_role_codec, membership_role_codec, mood_codec,
+  place_codec,
 }
-import dream_errors.{
-  type Error, Conflict, Failed, Invalid, NotFound, Timeout, Unavailable,
+import dream_errors.{type Error}
+import dream_postgres/boot_check.{
+  type QueryCheck, SchemaFingerprint, command_check, query_check,
 }
-import dream_postgres/client.{
-  type Box, type Circle, type Connection, type Date, type Interval,
-  type IpNetwork, type Json, type Line, type LineSegment, type MacAddress,
-  type Path, type Point, type Polygon, type QueryError, type Range,
-  type Returned, type TimeOfDay, type TimeWithOffset, type Timestamp,
-  type TsQuery, type TsVector, type Uuid, SchemaFingerprint, array, bit_string,
-  bit_string_decoder, box, box_decoder, broken_promise, bytea, calendar_date,
-  calendar_date_decoder, calendar_time_of_day, calendar_time_of_day_decoder,
-  circle, circle_decoder, execute, finite_date, finite_interval, finite_range,
-  finite_timestamp, infinite_value, interval, interval_decoder, ip_network,
-  ip_network_decoder, json, json_decoder, line, line_decoder, line_segment,
-  line_segment_decoder, mac_address, mac_address_decoder, more_than_one_row,
-  nullable, numeric_as_text, numeric_text, numeric_text_decoder, parameter, path,
-  path_decoder, point, point_decoder, polygon, polygon_decoder,
-  promised_elements_not_null, promised_not_null, query, range, range_decoder,
-  returning, text, tid, tid_decoder, time_with_offset, time_with_offset_decoder,
-  timestamp, timestamp_decoder, timestamp_with_time_zone_decoder, to_error,
-  ts_query, ts_query_decoder, ts_vector, ts_vector_decoder, uuid, uuid_decoder,
-  violated_constraint,
+import dream_postgres/codec.{
+  array, bit_string, bool, box, bytea, circle, codec_placeholder, date, float,
+  int, interval, ip_network, json, jsonb, label_path, label_path_query,
+  label_path_text_query, line, line_segment, log_sequence_number, mac_address,
+  money, nullable, numeric, path, point, polygon, range, text, text_search_query,
+  text_search_vector, tid, time, time_with_offset, timestamp,
+  timestamp_with_time_zone, transaction_id, uuid, xml,
 }
-import gleam/dynamic/decode.{
-  type Decoder, at, bit_array, field, list, optional, string, success,
+import dream_postgres/error.{type PostgresError, constraint_name}
+import dream_postgres/geometry.{
+  type Box, type Circle, type Line, type LineSegment, type Path, type Point,
+  type Polygon,
 }
-import gleam/option.{type Option}
-import gleam/result.{map_error, replace}
+import dream_postgres/json.{type Json}
+import dream_postgres/network.{type IpNetwork, type MacAddress}
+import dream_postgres/pool.{type Connection}
+import dream_postgres/query.{affected, named, one, parameter, query}
+import dream_postgres/range.{type Range}
+import dream_postgres/row.{type Row, column, row, single}
+import dream_postgres/text_search.{type TsQuery, type TsVector}
+import dream_postgres/tid.{type Tid}
+import dream_postgres/time.{type Interval, type TimeWithOffset}
+import dream_uuid.{type Uuid}
+import gleam/option.{type Option, None, Some}
+import gleam/time/calendar.{type Date, type TimeOfDay}
+import gleam/time/timestamp.{type Timestamp}
 
 /// The tables that the functions of this module read and write, the
 /// types that they use, and the fingerprint of their schema when dream_model
-/// generated the module. Give it to `client.check_schema` when the
+/// generated the module. Give it to `boot_check.check_schema` when the
 /// application starts, to stop with a clear message when the schema changed
 /// after the generation.
 pub const schema_fingerprint =
@@ -51,7 +53,7 @@ pub const schema_fingerprint =
       "public.mood",
       "public.place",
     ],
-    hash: "f44d235d9525f01804f3ee211dd9d08444880149b632bfccd6f4bc0dc5922452",
+    hash: "028372d8d386f3db95a2260014847f718e5ee883e095c3e9e3b33af48c261cf5",
   )
 
 /// A row of get.sql.
@@ -105,7 +107,7 @@ pub type TypedSample {
     clock_zone: Option(TimeWithOffset),
     bits: Option(BitArray),
     flags: Option(BitArray),
-    row_place: Option(#(Int, Int)),
+    row_place: Option(Tid),
     cash: Option(Int),
     lsn: Option(Int),
     xid: Option(Int),
@@ -136,81 +138,70 @@ pub type SampleConstraint {
   SamplesLabelIndex
 }
 
-/// The cause of each error of the functions of this module. A violation
-/// of a hinted constraint gives `dream_errors.Conflict` with `Violated`, and
-/// each other error of the database has the cause `Query`.
-pub type SampleCause {
-  Violated(constraint: SampleConstraint, error: QueryError)
-  Query(error: QueryError)
+/// Returns the hinted unique constraint that an error of a function of
+/// this module names. A violation of each unique constraint gives
+/// `dream_errors.Conflict`. Each other error gives `None`, and so does a
+/// constraint with no `-- unique:` hint.
+pub fn violated(error: Error(PostgresError)) -> Option(SampleConstraint) {
+  case constraint_name(error) {
+    Some("samples_label_index") -> Some(SamplesLabelIndex)
+    Some(_) | None -> None
+  }
 }
 
 /// Generated from amounts.sql.
 pub fn amounts(
-  db: Connection,
+  connection: Connection,
   amounts: List(String),
-) -> Result(Option(List(Option(String))), Error(SampleCause)) {
-  "select $1::text[]::numeric[] as amounts"
-  |> query
-  |> parameter(array(text, amounts))
-  |> numeric_as_text
-  |> returning(at([0], optional(list(optional(numeric_text_decoder())))))
-  |> execute(db)
-  |> one_row("sample.amounts", [])
+) -> Result(Option(List(Option(String))), Error(PostgresError)) {
+  query("select $1::text[]::numeric[] as amounts")
+  |> named("sample.amounts")
+  |> parameter(array(text), amounts)
+  |> one(single(nullable(array(nullable(numeric)))), connection)
 }
 
 /// Generated from echo_amount.sql.
 pub fn echo_amount(
-  db: Connection,
+  connection: Connection,
   amount: String,
-) -> Result(String, Error(SampleCause)) {
-  "select $1::numeric as exact"
-  |> query
-  |> parameter(numeric_text(amount))
-  |> numeric_as_text
-  |> returning(at(
-    [0],
-    promised_not_null(
-      numeric_text_decoder(),
-      "src/app/models/sample/echo_amount.sql",
-      "exact",
-    ),
-  ))
-  |> execute(db)
-  |> one_row("sample.echo_amount", [])
+) -> Result(String, Error(PostgresError)) {
+  query("select $1::numeric as exact")
+  |> named("sample.echo_amount")
+  |> parameter(numeric, amount)
+  |> one(single(numeric), connection)
 }
 
 /// Generated from echo_amounts.sql.
 pub fn echo_amounts(
-  db: Connection,
+  connection: Connection,
   amounts: List(String),
-) -> Result(Option(List(Option(String))), Error(SampleCause)) {
-  "select $1::numeric[] as amounts"
-  |> query
-  |> parameter(array(numeric_text, amounts))
-  |> numeric_as_text
-  |> returning(at([0], optional(list(optional(numeric_text_decoder())))))
-  |> execute(db)
-  |> one_row("sample.echo_amounts", [])
+) -> Result(Option(List(Option(String))), Error(PostgresError)) {
+  query("select $1::numeric[] as amounts")
+  |> named("sample.echo_amounts")
+  |> parameter(array(numeric), amounts)
+  |> one(single(nullable(array(nullable(numeric)))), connection)
 }
 
 /// Generated from get.sql.
-pub fn get(db: Connection, id: Int) -> Result(Sample, Error(SampleCause)) {
-  "select
+pub fn get(
+  connection: Connection,
+  id: Int,
+) -> Result(Sample, Error(PostgresError)) {
+  query(
+    "select
   id, small, big, object, real_number, double_number, amount, label, code,
   short_name, nickname, document, binary_document, feeling, flag, data,
   identifier, happened_at, happened_at_zone, day, clock, tags, scores, rating
-from samples where id = $1"
-  |> query
-  |> parameter(client.int(id))
-  |> numeric_as_text
-  |> returning(sample_decoder())
-  |> execute(db)
-  |> one_row("sample.get", [])
+from samples where id = $1",
+  )
+  |> named("sample.get")
+  |> parameter(int, id)
+  |> one(sample_row(), connection)
 }
 
 /// Generated from insert.sql.
 pub fn insert(
-  db: Connection,
+  connection: Connection,
   small: Option(Int),
   big: Option(Int),
   object: Option(Int),
@@ -234,8 +225,9 @@ pub fn insert(
   tags: Option(List(Option(String))),
   scores: Option(List(Int)),
   rating: Int,
-) -> Result(Int, Error(SampleCause)) {
-  "insert into samples (
+) -> Result(Int, Error(PostgresError)) {
+  query(
+    "insert into samples (
   small, big, object, real_number, double_number, amount, label, code,
   short_name, nickname, document, binary_document, feeling, flag, data,
   identifier, happened_at, happened_at_zone, day, clock, tags, scores, rating
@@ -243,39 +235,38 @@ pub fn insert(
   $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
   $18, $19, $20, $21, $22, $23
 )
-returning id"
-  |> query
-  |> parameter(nullable(client.int, small))
-  |> parameter(nullable(client.int, big))
-  |> parameter(nullable(client.int, object))
-  |> parameter(nullable(client.float, real_number))
-  |> parameter(nullable(client.float, double_number))
-  |> parameter(nullable(numeric_text, amount))
-  |> parameter(nullable(text, label))
-  |> parameter(nullable(text, code))
-  |> parameter(nullable(text, short_name))
-  |> parameter(nullable(text, nickname))
-  |> parameter(nullable(json, document))
-  |> parameter(nullable(json, binary_document))
-  |> parameter(nullable(mood, feeling))
-  |> parameter(nullable(client.bool, flag))
-  |> parameter(nullable(bytea, data))
-  |> parameter(nullable(uuid, identifier))
-  |> parameter(nullable(timestamp, happened_at))
-  |> parameter(nullable(timestamp, happened_at_zone))
-  |> parameter(nullable(calendar_date, day))
-  |> parameter(nullable(calendar_time_of_day, clock))
-  |> parameter(nullable(array(nullable(text, _), _), tags))
-  |> parameter(nullable(array(client.int, _), scores))
-  |> parameter(client.int(rating))
-  |> returning(at([0], decode.int))
-  |> execute(db)
-  |> one_row("sample.insert", [#("samples_label_index", SamplesLabelIndex)])
+returning id",
+  )
+  |> named("sample.insert")
+  |> parameter(nullable(int), small)
+  |> parameter(nullable(int), big)
+  |> parameter(nullable(int), object)
+  |> parameter(nullable(float), real_number)
+  |> parameter(nullable(float), double_number)
+  |> parameter(nullable(numeric), amount)
+  |> parameter(nullable(text), label)
+  |> parameter(nullable(text), code)
+  |> parameter(nullable(text), short_name)
+  |> parameter(nullable(text), nickname)
+  |> parameter(nullable(json), document)
+  |> parameter(nullable(jsonb), binary_document)
+  |> parameter(nullable(mood_codec()), feeling)
+  |> parameter(nullable(bool), flag)
+  |> parameter(nullable(bytea), data)
+  |> parameter(nullable(uuid), identifier)
+  |> parameter(nullable(timestamp), happened_at)
+  |> parameter(nullable(timestamp_with_time_zone), happened_at_zone)
+  |> parameter(nullable(date), day)
+  |> parameter(nullable(time), clock)
+  |> parameter(nullable(array(nullable(text))), tags)
+  |> parameter(nullable(array(int)), scores)
+  |> parameter(int, rating)
+  |> one(single(int), connection)
 }
 
 /// Generated from set_typed.sql.
 pub fn set_typed(
-  db: Connection,
+  connection: Connection,
   id: Int,
   span: Option(Interval),
   address: Option(IpNetwork),
@@ -294,7 +285,7 @@ pub fn set_typed(
   clock_zone: Option(TimeWithOffset),
   bits: Option(BitArray),
   flags: Option(BitArray),
-  row_place: Option(#(Int, Int)),
+  row_place: Option(Tid),
   cash: Option(Int),
   lsn: Option(Int),
   xid: Option(Int),
@@ -317,8 +308,9 @@ pub fn set_typed(
   ranges: Option(List(Range(Int))),
   home: Option(Address),
   place: Option(Place),
-) -> Result(Nil, Error(SampleCause)) {
-  "update samples set
+) -> Result(Int, Error(PostgresError)) {
+  query(
+    "update samples set
   span = $2, address = $3, network = $4, mac = $5, mac8 = $6, location = $7,
   boundary = $8, segment = $9, area = $10, route = $11, shape = $12,
   ring = $13, search = $14, question = $15, clock_zone = $16, bits = $17,
@@ -327,128 +319,109 @@ pub fn set_typed(
   tree_text = $28, during = $29, big_during = $30, amount_range = $31,
   days = $32, period = $33, period_zone = $34, floats = $35, moods = $36,
   invite = $37, membership = $38, ranges = $39, home = $40, place = $41
-where id = $1"
-  |> query
-  |> parameter(client.int(id))
-  |> parameter(nullable(interval, span))
-  |> parameter(nullable(ip_network, address))
-  |> parameter(nullable(ip_network, network))
-  |> parameter(nullable(mac_address, mac))
-  |> parameter(nullable(mac_address, mac8))
-  |> parameter(nullable(point, location))
-  |> parameter(nullable(line, boundary))
-  |> parameter(nullable(line_segment, segment))
-  |> parameter(nullable(box, area))
-  |> parameter(nullable(path, route))
-  |> parameter(nullable(polygon, shape))
-  |> parameter(nullable(circle, ring))
-  |> parameter(nullable(ts_vector, search))
-  |> parameter(nullable(ts_query, question))
-  |> parameter(nullable(time_with_offset, clock_zone))
-  |> parameter(nullable(bit_string, bits))
-  |> parameter(nullable(bit_string, flags))
-  |> parameter(nullable(tid, row_place))
-  |> parameter(nullable(client.int, cash))
-  |> parameter(nullable(client.int, lsn))
-  |> parameter(nullable(client.int, xid))
-  |> parameter(nullable(text, markup))
-  |> parameter(nullable(text, json_path))
-  |> parameter(nullable(text, letter))
-  |> parameter(nullable(text, tree))
-  |> parameter(nullable(text, tree_query))
-  |> parameter(nullable(text, tree_text))
-  |> parameter(nullable(range(client.int, _), during))
-  |> parameter(nullable(range(client.int, _), big_during))
-  |> parameter(nullable(range(numeric_text, _), amount_range))
-  |> parameter(nullable(range(calendar_date, _), days))
-  |> parameter(nullable(range(timestamp, _), period))
-  |> parameter(nullable(range(timestamp, _), period_zone))
-  |> parameter(nullable(range(client.float, _), floats))
-  |> parameter(nullable(array(nullable(mood, _), _), moods))
-  |> parameter(nullable(invite_role, invite))
-  |> parameter(nullable(membership_role, membership))
-  |> parameter(nullable(array(range(client.int, _), _), ranges))
-  |> parameter(nullable(database_types.address, home))
-  |> parameter(nullable(database_types.place, place))
-  |> execute(db)
-  |> no_rows("sample.set_typed", [])
+where id = $1",
+  )
+  |> named("sample.set_typed")
+  |> parameter(int, id)
+  |> parameter(nullable(interval), span)
+  |> parameter(nullable(ip_network), address)
+  |> parameter(nullable(ip_network), network)
+  |> parameter(nullable(mac_address), mac)
+  |> parameter(nullable(mac_address), mac8)
+  |> parameter(nullable(point), location)
+  |> parameter(nullable(line), boundary)
+  |> parameter(nullable(line_segment), segment)
+  |> parameter(nullable(box), area)
+  |> parameter(nullable(path), route)
+  |> parameter(nullable(polygon), shape)
+  |> parameter(nullable(circle), ring)
+  |> parameter(nullable(text_search_vector), search)
+  |> parameter(nullable(text_search_query), question)
+  |> parameter(nullable(time_with_offset), clock_zone)
+  |> parameter(nullable(bit_string), bits)
+  |> parameter(nullable(bit_string), flags)
+  |> parameter(nullable(tid), row_place)
+  |> parameter(nullable(money), cash)
+  |> parameter(nullable(log_sequence_number), lsn)
+  |> parameter(nullable(transaction_id), xid)
+  |> parameter(nullable(xml), markup)
+  |> parameter(nullable(codec.json_path), json_path)
+  |> parameter(nullable(text), letter)
+  |> parameter(nullable(label_path), tree)
+  |> parameter(nullable(label_path_query), tree_query)
+  |> parameter(nullable(label_path_text_query), tree_text)
+  |> parameter(nullable(range(int)), during)
+  |> parameter(nullable(range(int)), big_during)
+  |> parameter(nullable(range(numeric)), amount_range)
+  |> parameter(nullable(range(date)), days)
+  |> parameter(nullable(range(timestamp)), period)
+  |> parameter(nullable(range(timestamp_with_time_zone)), period_zone)
+  |> parameter(nullable(range(float)), floats)
+  |> parameter(nullable(array(nullable(mood_codec()))), moods)
+  |> parameter(nullable(invite_role_codec()), invite)
+  |> parameter(nullable(membership_role_codec()), membership)
+  |> parameter(nullable(array(range(int))), ranges)
+  |> parameter(nullable(address_codec()), home)
+  |> parameter(nullable(place_codec()), place)
+  |> affected(connection)
 }
 
 /// Generated from tags.sql.
 pub fn tags(
-  db: Connection,
+  connection: Connection,
   id: Int,
-) -> Result(Option(List(String)), Error(SampleCause)) {
-  "select tags from samples where id = $1"
-  |> query
-  |> parameter(client.int(id))
-  |> returning(at(
-    [0],
-    optional(promised_elements_not_null(
-      string,
-      "src/app/models/sample/tags.sql",
-      "tags",
-    )),
-  ))
-  |> execute(db)
-  |> one_row("sample.tags", [])
+) -> Result(Option(List(String)), Error(PostgresError)) {
+  query("select tags from samples where id = $1")
+  |> named("sample.tags")
+  |> parameter(int, id)
+  |> one(single(nullable(array(text))), connection)
 }
 
 /// Generated from typed.sql.
 pub fn typed(
-  db: Connection,
+  connection: Connection,
   id: Int,
-) -> Result(TypedSample, Error(SampleCause)) {
-  "select
+) -> Result(TypedSample, Error(PostgresError)) {
+  query(
+    "select
   id, span, address, network, mac, mac8, location, boundary, segment, area,
   route, shape, ring, search, question, clock_zone, bits, flags, row_place,
   cash, lsn, xid, markup, json_path, letter, tree, tree_query, tree_text,
   during, big_during, amount_range, days, period, period_zone, floats, home,
   place, moods, invite, membership, ranges
-from samples where id = $1"
-  |> query
-  |> parameter(client.int(id))
-  |> numeric_as_text
-  |> returning(typed_sample_decoder())
-  |> execute(db)
-  |> one_row("sample.typed", [])
+from samples where id = $1",
+  )
+  |> named("sample.typed")
+  |> parameter(int, id)
+  |> one(typed_sample_row(), connection)
 }
 
-fn sample_decoder() -> Decoder(Sample) {
-  use id <- field(0, decode.int)
-  use small <- field(1, optional(decode.int))
-  use big <- field(2, optional(decode.int))
-  use object <- field(3, optional(decode.int))
-  use real_number <- field(4, optional(decode.float))
-  use double_number <- field(5, optional(decode.float))
-  use amount <- field(6, optional(numeric_text_decoder()))
-  use label <- field(7, optional(string))
-  use code <- field(8, optional(string))
-  use short_name <- field(9, optional(string))
-  use nickname <- field(10, optional(string))
-  use document <- field(11, optional(json_decoder()))
-  use binary_document <- field(12, optional(json_decoder()))
-  use feeling <- field(13, optional(mood_decoder()))
-  use flag <- field(14, optional(decode.bool))
-  use data <- field(15, optional(bit_array))
-  use identifier <- field(16, optional(uuid_decoder()))
-  use happened_at <- field(
-    17,
-    optional(finite_timestamp(timestamp_decoder(), "happened_at")),
-  )
-  use happened_at_zone <- field(
-    18,
-    optional(finite_timestamp(
-      timestamp_with_time_zone_decoder(),
-      "happened_at_zone",
-    )),
-  )
-  use day <- field(19, optional(finite_date(calendar_date_decoder(), "day")))
-  use clock <- field(20, optional(calendar_time_of_day_decoder()))
-  use tags <- field(21, optional(list(optional(string))))
-  use scores <- field(22, optional(list(optional(decode.int))))
-  use rating <- field(23, optional(decode.int))
-  success(Sample(
+fn sample_row() -> Row(Sample) {
+  use id <- column(int)
+  use small <- column(nullable(int))
+  use big <- column(nullable(int))
+  use object <- column(nullable(int))
+  use real_number <- column(nullable(float))
+  use double_number <- column(nullable(float))
+  use amount <- column(nullable(numeric))
+  use label <- column(nullable(text))
+  use code <- column(nullable(text))
+  use short_name <- column(nullable(text))
+  use nickname <- column(nullable(text))
+  use document <- column(nullable(json))
+  use binary_document <- column(nullable(jsonb))
+  use feeling <- column(nullable(mood_codec()))
+  use flag <- column(nullable(bool))
+  use data <- column(nullable(bytea))
+  use identifier <- column(nullable(uuid))
+  use happened_at <- column(nullable(timestamp))
+  use happened_at_zone <- column(nullable(timestamp_with_time_zone))
+  use day <- column(nullable(date))
+  use clock <- column(nullable(time))
+  use tags <- column(nullable(array(nullable(text))))
+  use scores <- column(nullable(array(nullable(int))))
+  use rating <- column(nullable(int))
+  row(Sample(
     id:,
     small:,
     big:,
@@ -476,61 +449,49 @@ fn sample_decoder() -> Decoder(Sample) {
   ))
 }
 
-fn typed_sample_decoder() -> Decoder(TypedSample) {
-  use id <- field(0, decode.int)
-  use span <- field(1, optional(finite_interval(interval_decoder(), "span")))
-  use address <- field(2, optional(ip_network_decoder()))
-  use network <- field(3, optional(ip_network_decoder()))
-  use mac <- field(4, optional(mac_address_decoder()))
-  use mac8 <- field(5, optional(mac_address_decoder()))
-  use location <- field(6, optional(point_decoder()))
-  use boundary <- field(7, optional(line_decoder()))
-  use segment <- field(8, optional(line_segment_decoder()))
-  use area <- field(9, optional(box_decoder()))
-  use route <- field(10, optional(path_decoder()))
-  use shape <- field(11, optional(polygon_decoder()))
-  use ring <- field(12, optional(circle_decoder()))
-  use search <- field(13, optional(ts_vector_decoder()))
-  use question <- field(14, optional(ts_query_decoder()))
-  use clock_zone <- field(15, optional(time_with_offset_decoder()))
-  use bits <- field(16, optional(bit_string_decoder()))
-  use flags <- field(17, optional(bit_string_decoder()))
-  use row_place <- field(18, optional(tid_decoder()))
-  use cash <- field(19, optional(decode.int))
-  use lsn <- field(20, optional(decode.int))
-  use xid <- field(21, optional(decode.int))
-  use markup <- field(22, optional(string))
-  use json_path <- field(23, optional(string))
-  use letter <- field(24, optional(string))
-  use tree <- field(25, optional(string))
-  use tree_query <- field(26, optional(string))
-  use tree_text <- field(27, optional(string))
-  use during <- field(28, optional(range_decoder(decode.int)))
-  use big_during <- field(29, optional(range_decoder(decode.int)))
-  use amount_range <- field(30, optional(range_decoder(numeric_text_decoder())))
-  use days <- field(
-    31,
-    optional(finite_range(range_decoder(calendar_date_decoder()), "days")),
-  )
-  use period <- field(
-    32,
-    optional(finite_range(range_decoder(timestamp_decoder()), "period")),
-  )
-  use period_zone <- field(
-    33,
-    optional(finite_range(
-      range_decoder(timestamp_with_time_zone_decoder()),
-      "period_zone",
-    )),
-  )
-  use floats <- field(34, optional(range_decoder(decode.float)))
-  use home <- field(35, optional(address_decoder()))
-  use place <- field(36, optional(place_decoder()))
-  use moods <- field(37, optional(list(optional(mood_decoder()))))
-  use invite <- field(38, optional(invite_role_decoder()))
-  use membership <- field(39, optional(membership_role_decoder()))
-  use ranges <- field(40, optional(list(optional(range_decoder(decode.int)))))
-  success(TypedSample(
+fn typed_sample_row() -> Row(TypedSample) {
+  use id <- column(int)
+  use span <- column(nullable(interval))
+  use address <- column(nullable(ip_network))
+  use network <- column(nullable(ip_network))
+  use mac <- column(nullable(mac_address))
+  use mac8 <- column(nullable(mac_address))
+  use location <- column(nullable(point))
+  use boundary <- column(nullable(line))
+  use segment <- column(nullable(line_segment))
+  use area <- column(nullable(box))
+  use route <- column(nullable(path))
+  use shape <- column(nullable(polygon))
+  use ring <- column(nullable(circle))
+  use search <- column(nullable(text_search_vector))
+  use question <- column(nullable(text_search_query))
+  use clock_zone <- column(nullable(time_with_offset))
+  use bits <- column(nullable(bit_string))
+  use flags <- column(nullable(bit_string))
+  use row_place <- column(nullable(tid))
+  use cash <- column(nullable(money))
+  use lsn <- column(nullable(log_sequence_number))
+  use xid <- column(nullable(transaction_id))
+  use markup <- column(nullable(xml))
+  use json_path <- column(nullable(codec.json_path))
+  use letter <- column(nullable(text))
+  use tree <- column(nullable(label_path))
+  use tree_query <- column(nullable(label_path_query))
+  use tree_text <- column(nullable(label_path_text_query))
+  use during <- column(nullable(range(int)))
+  use big_during <- column(nullable(range(int)))
+  use amount_range <- column(nullable(range(numeric)))
+  use days <- column(nullable(range(date)))
+  use period <- column(nullable(range(timestamp)))
+  use period_zone <- column(nullable(range(timestamp_with_time_zone)))
+  use floats <- column(nullable(range(float)))
+  use home <- column(nullable(address_codec()))
+  use place <- column(nullable(place_codec()))
+  use moods <- column(nullable(array(nullable(mood_codec()))))
+  use invite <- column(nullable(invite_role_codec()))
+  use membership <- column(nullable(membership_role_codec()))
+  use ranges <- column(nullable(array(nullable(range(int)))))
+  row(TypedSample(
     id:,
     span:,
     address:,
@@ -575,79 +536,239 @@ fn typed_sample_decoder() -> Decoder(TypedSample) {
   ))
 }
 
-fn one_row(
-  executed: Result(Returned(row), QueryError),
-  query_name: String,
-  unique: List(#(String, SampleConstraint)),
-) -> Result(row, Error(SampleCause)) {
-  case executed {
-    Ok(returned) -> single_row(returned, query_name)
-    Error(query_error) ->
-      Error(query_error_to_error(query_error, query_name, unique))
-  }
-}
-
-fn single_row(
-  returned: Returned(row),
-  query_name: String,
-) -> Result(row, Error(SampleCause)) {
-  case returned.rows {
-    [row] -> Ok(row)
-    [] -> Error(NotFound(query_name <> " found no row"))
-    _ ->
-      Error(Failed(
-        query_name <> " returned more than one row",
-        Query(more_than_one_row(returned.count)),
-      ))
-  }
-}
-
-fn no_rows(
-  executed: Result(Returned(row), QueryError),
-  query_name: String,
-  unique: List(#(String, SampleConstraint)),
-) -> Result(Nil, Error(SampleCause)) {
-  executed
-  |> replace(Nil)
-  |> map_error(query_error_to_error(_, query_name, unique))
-}
-
-fn query_error_to_error(
-  query_error: QueryError,
-  query_name: String,
-  unique: List(#(String, SampleConstraint)),
-) -> Error(SampleCause) {
-  let conflict = unique_violation(violated_constraint(query_error), unique)
-  let promise = broken_promise(query_error)
-  let infinite = infinite_value(query_error)
-  let shared = to_error(query_error)
-  let described = query_name <> ": " <> dream_errors.message(shared)
-  case conflict, promise, infinite, shared {
-    Ok(constraint), _, _, _ ->
-      Conflict(described, Violated(constraint:, error: query_error))
-    Error(Nil), Ok(message), _, _ -> Failed(message, Query(query_error))
-    Error(Nil), Error(Nil), Ok(message), _ ->
-      Failed(query_name <> ": " <> message, Query(query_error))
-    Error(Nil), Error(Nil), Error(Nil), Timeout(..) ->
-      Timeout(described, Query(query_error))
-    Error(Nil), Error(Nil), Error(Nil), Unavailable(..) ->
-      Unavailable(described, Query(query_error))
-    Error(Nil), Error(Nil), Error(Nil), Invalid(..) ->
-      Invalid(described, Query(query_error))
-    Error(Nil), Error(Nil), Error(Nil), NotFound(..)
-    | Error(Nil), Error(Nil), Error(Nil), Conflict(..)
-    | Error(Nil), Error(Nil), Error(Nil), Failed(..)
-    -> Failed(described, Query(query_error))
-  }
-}
-
-fn unique_violation(
-  violated: Result(String, Nil),
-  unique: List(#(String, SampleConstraint)),
-) -> Result(SampleConstraint, Nil) {
-  case violated, unique {
-    Ok(name), [#(hinted, constraint), ..] if hinted == name -> Ok(constraint)
-    Ok(_), [_, ..rest] -> unique_violation(violated, rest)
-    Ok(_), [] | Error(Nil), _ -> Error(Nil)
-  }
+/// The check of each query of this module. Give the checks of every
+/// model to `boot_check.verify_queries` when the application starts. It runs
+/// no query. It stops with a message that names the query and the column
+/// when a query no longer fits the schema.
+pub fn queries() -> List(QueryCheck) {
+  [
+    query("select $1::text[]::numeric[] as amounts")
+      |> named("sample.amounts")
+      |> parameter(array(text), codec_placeholder(array(text)))
+      |> query_check(single(nullable(array(nullable(numeric))))),
+    query("select $1::numeric as exact")
+      |> named("sample.echo_amount")
+      |> parameter(numeric, codec_placeholder(numeric))
+      |> query_check(single(numeric)),
+    query("select $1::numeric[] as amounts")
+      |> named("sample.echo_amounts")
+      |> parameter(array(numeric), codec_placeholder(array(numeric)))
+      |> query_check(single(nullable(array(nullable(numeric))))),
+    query(
+      "select
+  id, small, big, object, real_number, double_number, amount, label, code,
+  short_name, nickname, document, binary_document, feeling, flag, data,
+  identifier, happened_at, happened_at_zone, day, clock, tags, scores, rating
+from samples where id = $1",
+    )
+      |> named("sample.get")
+      |> parameter(int, codec_placeholder(int))
+      |> query_check(sample_row()),
+    query(
+      "insert into samples (
+  small, big, object, real_number, double_number, amount, label, code,
+  short_name, nickname, document, binary_document, feeling, flag, data,
+  identifier, happened_at, happened_at_zone, day, clock, tags, scores, rating
+) values (
+  $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
+  $18, $19, $20, $21, $22, $23
+)
+returning id",
+    )
+      |> named("sample.insert")
+      |> parameter(nullable(int), codec_placeholder(nullable(int)))
+      |> parameter(nullable(int), codec_placeholder(nullable(int)))
+      |> parameter(nullable(int), codec_placeholder(nullable(int)))
+      |> parameter(nullable(float), codec_placeholder(nullable(float)))
+      |> parameter(nullable(float), codec_placeholder(nullable(float)))
+      |> parameter(nullable(numeric), codec_placeholder(nullable(numeric)))
+      |> parameter(nullable(text), codec_placeholder(nullable(text)))
+      |> parameter(nullable(text), codec_placeholder(nullable(text)))
+      |> parameter(nullable(text), codec_placeholder(nullable(text)))
+      |> parameter(nullable(text), codec_placeholder(nullable(text)))
+      |> parameter(nullable(json), codec_placeholder(nullable(json)))
+      |> parameter(nullable(jsonb), codec_placeholder(nullable(jsonb)))
+      |> parameter(
+        nullable(mood_codec()),
+        codec_placeholder(nullable(mood_codec())),
+      )
+      |> parameter(nullable(bool), codec_placeholder(nullable(bool)))
+      |> parameter(nullable(bytea), codec_placeholder(nullable(bytea)))
+      |> parameter(nullable(uuid), codec_placeholder(nullable(uuid)))
+      |> parameter(nullable(timestamp), codec_placeholder(nullable(timestamp)))
+      |> parameter(
+        nullable(timestamp_with_time_zone),
+        codec_placeholder(nullable(timestamp_with_time_zone)),
+      )
+      |> parameter(nullable(date), codec_placeholder(nullable(date)))
+      |> parameter(nullable(time), codec_placeholder(nullable(time)))
+      |> parameter(
+        nullable(array(nullable(text))),
+        codec_placeholder(nullable(array(nullable(text)))),
+      )
+      |> parameter(
+        nullable(array(int)),
+        codec_placeholder(nullable(array(int))),
+      )
+      |> parameter(int, codec_placeholder(int))
+      |> query_check(single(int)),
+    query(
+      "update samples set
+  span = $2, address = $3, network = $4, mac = $5, mac8 = $6, location = $7,
+  boundary = $8, segment = $9, area = $10, route = $11, shape = $12,
+  ring = $13, search = $14, question = $15, clock_zone = $16, bits = $17,
+  flags = $18, row_place = $19, cash = $20, lsn = $21, xid = $22,
+  markup = $23, json_path = $24, letter = $25, tree = $26, tree_query = $27,
+  tree_text = $28, during = $29, big_during = $30, amount_range = $31,
+  days = $32, period = $33, period_zone = $34, floats = $35, moods = $36,
+  invite = $37, membership = $38, ranges = $39, home = $40, place = $41
+where id = $1",
+    )
+      |> named("sample.set_typed")
+      |> parameter(int, codec_placeholder(int))
+      |> parameter(nullable(interval), codec_placeholder(nullable(interval)))
+      |> parameter(
+        nullable(ip_network),
+        codec_placeholder(nullable(ip_network)),
+      )
+      |> parameter(
+        nullable(ip_network),
+        codec_placeholder(nullable(ip_network)),
+      )
+      |> parameter(
+        nullable(mac_address),
+        codec_placeholder(nullable(mac_address)),
+      )
+      |> parameter(
+        nullable(mac_address),
+        codec_placeholder(nullable(mac_address)),
+      )
+      |> parameter(nullable(point), codec_placeholder(nullable(point)))
+      |> parameter(nullable(line), codec_placeholder(nullable(line)))
+      |> parameter(
+        nullable(line_segment),
+        codec_placeholder(nullable(line_segment)),
+      )
+      |> parameter(nullable(box), codec_placeholder(nullable(box)))
+      |> parameter(nullable(path), codec_placeholder(nullable(path)))
+      |> parameter(nullable(polygon), codec_placeholder(nullable(polygon)))
+      |> parameter(nullable(circle), codec_placeholder(nullable(circle)))
+      |> parameter(
+        nullable(text_search_vector),
+        codec_placeholder(nullable(text_search_vector)),
+      )
+      |> parameter(
+        nullable(text_search_query),
+        codec_placeholder(nullable(text_search_query)),
+      )
+      |> parameter(
+        nullable(time_with_offset),
+        codec_placeholder(nullable(time_with_offset)),
+      )
+      |> parameter(
+        nullable(bit_string),
+        codec_placeholder(nullable(bit_string)),
+      )
+      |> parameter(
+        nullable(bit_string),
+        codec_placeholder(nullable(bit_string)),
+      )
+      |> parameter(nullable(tid), codec_placeholder(nullable(tid)))
+      |> parameter(nullable(money), codec_placeholder(nullable(money)))
+      |> parameter(
+        nullable(log_sequence_number),
+        codec_placeholder(nullable(log_sequence_number)),
+      )
+      |> parameter(
+        nullable(transaction_id),
+        codec_placeholder(nullable(transaction_id)),
+      )
+      |> parameter(nullable(xml), codec_placeholder(nullable(xml)))
+      |> parameter(
+        nullable(codec.json_path),
+        codec_placeholder(nullable(codec.json_path)),
+      )
+      |> parameter(nullable(text), codec_placeholder(nullable(text)))
+      |> parameter(
+        nullable(label_path),
+        codec_placeholder(nullable(label_path)),
+      )
+      |> parameter(
+        nullable(label_path_query),
+        codec_placeholder(nullable(label_path_query)),
+      )
+      |> parameter(
+        nullable(label_path_text_query),
+        codec_placeholder(nullable(label_path_text_query)),
+      )
+      |> parameter(
+        nullable(range(int)),
+        codec_placeholder(nullable(range(int))),
+      )
+      |> parameter(
+        nullable(range(int)),
+        codec_placeholder(nullable(range(int))),
+      )
+      |> parameter(
+        nullable(range(numeric)),
+        codec_placeholder(nullable(range(numeric))),
+      )
+      |> parameter(
+        nullable(range(date)),
+        codec_placeholder(nullable(range(date))),
+      )
+      |> parameter(
+        nullable(range(timestamp)),
+        codec_placeholder(nullable(range(timestamp))),
+      )
+      |> parameter(
+        nullable(range(timestamp_with_time_zone)),
+        codec_placeholder(nullable(range(timestamp_with_time_zone))),
+      )
+      |> parameter(
+        nullable(range(float)),
+        codec_placeholder(nullable(range(float))),
+      )
+      |> parameter(
+        nullable(array(nullable(mood_codec()))),
+        codec_placeholder(nullable(array(nullable(mood_codec())))),
+      )
+      |> parameter(
+        nullable(invite_role_codec()),
+        codec_placeholder(nullable(invite_role_codec())),
+      )
+      |> parameter(
+        nullable(membership_role_codec()),
+        codec_placeholder(nullable(membership_role_codec())),
+      )
+      |> parameter(
+        nullable(array(range(int))),
+        codec_placeholder(nullable(array(range(int)))),
+      )
+      |> parameter(
+        nullable(address_codec()),
+        codec_placeholder(nullable(address_codec())),
+      )
+      |> parameter(
+        nullable(place_codec()),
+        codec_placeholder(nullable(place_codec())),
+      )
+      |> command_check,
+    query("select tags from samples where id = $1")
+      |> named("sample.tags")
+      |> parameter(int, codec_placeholder(int))
+      |> query_check(single(nullable(array(text)))),
+    query(
+      "select
+  id, span, address, network, mac, mac8, location, boundary, segment, area,
+  route, shape, ring, search, question, clock_zone, bits, flags, row_place,
+  cash, lsn, xid, markup, json_path, letter, tree, tree_query, tree_text,
+  during, big_during, amount_range, days, period, period_zone, floats, home,
+  place, moods, invite, membership, ranges
+from samples where id = $1",
+    )
+      |> named("sample.typed")
+      |> parameter(int, codec_placeholder(int))
+      |> query_check(typed_sample_row()),
+  ]
 }

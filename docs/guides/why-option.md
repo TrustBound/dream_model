@@ -32,7 +32,7 @@ A result column is not `Option` when one of these rules proves it:
 | `IS DISTINCT FROM with a built-in operator is never NULL` | `select nickname is distinct from 'x' as other from users` |
 | `not null hint, checked on every row` | `-- not null: total` |
 
-Every other column is `Option`, for one of the reasons below. The rules decide the column, not the elements of an array: each element of an array is `Option`, also in a NOT NULL array column, because PostgreSQL never forbids a NULL element. The `-- not null elements: tags` hint promises that the elements are never NULL, and the decoder checks each row. See [Hints](hints.md#not-null-elements). A parameter is required, unless one of the rules in [Parameters that are Option](#parameters-that-are-option) makes it `Option`.
+Every other column is `Option`, for one of the reasons below. The rules decide the column, not the elements of an array: each element of an array is `Option`, also in a NOT NULL array column, because PostgreSQL never forbids a NULL element. The `-- not null elements: tags` hint promises that the elements are never NULL, and the codec checks each row. See [Hints](hints.md#not-null-elements). A parameter is required, unless one of the rules in [Parameters that are Option](#parameters-that-are-option) makes it `Option`.
 
 The examples use the tables of the attack tests: `users` (`email` NOT NULL, `nickname` NULL, and a BEFORE INSERT trigger), `posts` (`title` NOT NULL) and the other tables that each section names. The tests run each example on PostgreSQL 16, 17, 18 and 19, or from the version that the section names.
 

@@ -5,18 +5,15 @@
 //// uses, and for every child table and partition of those relations. The
 //// NULL rules then read them with the `get_` functions and run no SQL.
 
-import dream_model/postgres/wire.{
-  type Connection, type WireError, ProtocolViolation, execute,
-}
+import dream_errors.{type Error}
+import dream_postgres/codec.{array, bool, int, text}
+import dream_postgres/error.{type PostgresError}
+import dream_postgres/pool.{type Connection}
+import dream_postgres/query.{all, named, parameter, query}
+import dream_postgres/row.{type Row, column, row}
 import gleam/dict.{type Dict, get, has_key, insert, values}
-import gleam/int.{parse, to_string}
-import gleam/list.{
-  append, drop, filter, filter_map, find, flat_map, fold, try_map, unique,
-}
-import gleam/option.{type Option, Some, to_result}
-import gleam/result.{replace_error, try}
-import gleam/set.{from_list, to_list}
-import gleam/string.{join}
+import gleam/list.{append, filter, filter_map, find, flat_map, fold, unique}
+import gleam/result.{try}
 
 /// A column of a table, view or other relation.
 pub type Attribute {
@@ -124,7 +121,7 @@ pub fn load(
   relation_oids: List(Int),
   function_oids: List(Int),
   type_oids: List(Int),
-) -> Result(Catalog, WireError) {
+) -> Result(Catalog, Error(PostgresError)) {
   use catalog <- try(load_relations(catalog, connection, relation_oids))
   use catalog <- try(load_domains(catalog, connection, type_oids))
   load_functions(catalog, connection, function_oids)
@@ -224,38 +221,61 @@ fn load_relations(
   catalog: Catalog,
   connection: Connection,
   oids: List(Int),
-) -> Result(Catalog, WireError) {
+) -> Result(Catalog, Error(PostgresError)) {
   let missing = filter(oids, fn(oid) { !has_key(catalog.relations, oid) })
-  use family_rows <- try(query_by_oids(connection, family_sql, missing))
-  use family <- try(decode_rows(family_rows, decode_pair_of_integers))
+  use family <- try(catalog_rows(
+    connection,
+    "dream_model.catalog.family",
+    family_sql,
+    missing,
+    pair_of_integers(),
+  ))
   let new =
     list.map(family, fn(pair) { pair.1 })
     |> filter(fn(oid) { !has_key(catalog.relations, oid) })
     |> unique
-  use pairs <- try(
-    query_by_oids(connection, family_sql, new)
-    |> try(decode_rows(_, decode_pair_of_integers)),
-  )
-  use relations <- try(
-    query_by_oids(connection, relations_sql, new)
-    |> try(decode_rows(_, decode_relation_row)),
-  )
-  use attributes <- try(
-    query_by_oids(connection, attributes_sql, new)
-    |> try(decode_rows(_, decode_attribute_row)),
-  )
-  use checks <- try(
-    query_by_oids(connection, checks_sql, new)
-    |> try(decode_rows(_, decode_pair_of_integers)),
-  )
-  use partition_keys <- try(
-    query_by_oids(connection, partition_keys_sql, new)
-    |> try(decode_rows(_, decode_pair_of_integers)),
-  )
-  use generated_sources <- try(
-    query_by_oids(connection, generated_sources_sql, new)
-    |> try(decode_rows(_, decode_pair_of_integers)),
-  )
+  use pairs <- try(catalog_rows(
+    connection,
+    "dream_model.catalog.family",
+    family_sql,
+    new,
+    pair_of_integers(),
+  ))
+  use relations <- try(catalog_rows(
+    connection,
+    "dream_model.catalog.relations",
+    relations_sql,
+    new,
+    relation_row(),
+  ))
+  use attributes <- try(catalog_rows(
+    connection,
+    "dream_model.catalog.attributes",
+    attributes_sql,
+    new,
+    attribute_row(),
+  ))
+  use checks <- try(catalog_rows(
+    connection,
+    "dream_model.catalog.checks",
+    checks_sql,
+    new,
+    pair_of_integers(),
+  ))
+  use partition_keys <- try(catalog_rows(
+    connection,
+    "dream_model.catalog.partition_keys",
+    partition_keys_sql,
+    new,
+    pair_of_integers(),
+  ))
+  use generated_sources <- try(catalog_rows(
+    connection,
+    "dream_model.catalog.generated_sources",
+    generated_sources_sql,
+    new,
+    pair_of_integers(),
+  ))
   use not_valid <- try(load_not_valid(catalog, connection, new))
   let relations =
     fold(relations, catalog.relations, fn(relations, row) {
@@ -288,12 +308,17 @@ fn load_not_valid(
   catalog: Catalog,
   connection: Connection,
   oids: List(Int),
-) -> Result(List(#(Int, String)), WireError) {
+) -> Result(List(#(Int, String)), Error(PostgresError)) {
   case catalog.version >= 18 {
     False -> Ok([])
     True ->
-      query_by_oids(connection, not_valid_sql, oids)
-      |> try(decode_rows(_, decode_integer_and_text))
+      catalog_rows(
+        connection,
+        "dream_model.catalog.not_valid",
+        not_valid_sql,
+        oids,
+        integer_and_text(),
+      )
   }
 }
 
@@ -324,7 +349,7 @@ fn load_domains(
   catalog: Catalog,
   connection: Connection,
   type_oids: List(Int),
-) -> Result(Catalog, WireError) {
+) -> Result(Catalog, Error(PostgresError)) {
   let missing =
     values(catalog.relations)
     |> flat_map(fn(relation) { relation.attributes })
@@ -333,10 +358,13 @@ fn load_domains(
     |> append(type_oids)
     |> filter(fn(oid) { !has_key(catalog.domains, oid) })
     |> unique
-  use rows <- try(
-    query_by_oids(connection, domains_sql, missing)
-    |> try(decode_rows(_, decode_domain_row)),
-  )
+  use rows <- try(catalog_rows(
+    connection,
+    "dream_model.catalog.domains",
+    domains_sql,
+    missing,
+    domain_row(),
+  ))
   let domains =
     fold(rows, catalog.domains, fn(domains, row) {
       insert(domains, row.0, row.1)
@@ -359,12 +387,15 @@ fn load_functions(
   catalog: Catalog,
   connection: Connection,
   oids: List(Int),
-) -> Result(Catalog, WireError) {
+) -> Result(Catalog, Error(PostgresError)) {
   let missing = filter(oids, fn(oid) { !has_key(catalog.functions, oid) })
-  use rows <- try(
-    query_by_oids(connection, functions_sql, missing)
-    |> try(decode_rows(_, decode_function_row)),
-  )
+  use rows <- try(catalog_rows(
+    connection,
+    "dream_model.catalog.functions",
+    functions_sql,
+    missing,
+    function_row(),
+  ))
   let functions =
     fold(rows, catalog.functions, fn(functions, row) {
       insert(functions, row.0, row.1)
@@ -374,104 +405,70 @@ fn load_functions(
 
 // --- Rows ------------------------------------------------------------------
 
-/// Runs a catalog query with one parameter, an array of oids. Runs nothing
-/// for an empty list.
-fn query_by_oids(
+/// Runs a catalog query with one parameter, an array of oids, and reads
+/// its rows. Runs nothing for an empty list.
+fn catalog_rows(
   connection: Connection,
+  name: String,
   sql: String,
   oids: List(Int),
-) -> Result(List(List(Option(String))), WireError) {
-  case oids {
+  reader: Row(a),
+) -> Result(List(a), Error(PostgresError)) {
+  case unique(oids) {
     [] -> Ok([])
-    _ -> {
-      let array =
-        "{" <> join(list.map(to_list(from_list(oids)), to_string), ",") <> "}"
-      execute(connection, sql, [Some(array)])
-    }
+    distinct_oids ->
+      query(sql)
+      |> named(name)
+      |> parameter(array(int), distinct_oids)
+      |> all(reader, connection)
   }
 }
 
-fn decode_rows(
-  rows: List(List(Option(String))),
-  decoder: fn(List(Option(String))) -> Result(a, Nil),
-) -> Result(List(a), WireError) {
-  try_map(rows, decoder)
-  |> replace_error(ProtocolViolation(
-    "a catalog query returned an unexpected row",
-  ))
+fn pair_of_integers() -> Row(#(Int, Int)) {
+  use first <- column(int)
+  use second <- column(int)
+  row(#(first, second))
 }
 
-fn decode_pair_of_integers(
-  row: List(Option(String)),
-) -> Result(#(Int, Int), Nil) {
-  use first <- try(get_integer(row, 0))
-  use second <- try(get_integer(row, 1))
-  Ok(#(first, second))
+fn integer_and_text() -> Row(#(Int, String)) {
+  use first <- column(int)
+  use second <- column(text)
+  row(#(first, second))
 }
 
-fn decode_integer_and_text(
-  row: List(Option(String)),
-) -> Result(#(Int, String), Nil) {
-  use first <- try(get_integer(row, 0))
-  use second <- try(get_text(row, 1))
-  Ok(#(first, second))
+fn relation_row() -> Row(#(Int, String, Bool, Bool, String)) {
+  use oid <- column(int)
+  use kind <- column(text)
+  use has_before_trigger <- column(bool)
+  use has_row_security <- column(bool)
+  use name <- column(text)
+  row(#(oid, kind, has_before_trigger, has_row_security, name))
 }
 
-fn decode_relation_row(
-  row: List(Option(String)),
-) -> Result(#(Int, String, Bool, Bool, String), Nil) {
-  use oid <- try(get_integer(row, 0))
-  use kind <- try(get_text(row, 1))
-  use has_before_trigger <- try(get_boolean(row, 2))
-  use has_row_security <- try(get_boolean(row, 3))
-  use name <- try(get_text(row, 4))
-  Ok(#(oid, kind, has_before_trigger, has_row_security, name))
-}
-
-fn decode_attribute_row(
-  row: List(Option(String)),
-) -> Result(#(Int, Attribute), Nil) {
-  use relation <- try(get_integer(row, 0))
-  use number <- try(get_integer(row, 1))
-  use name <- try(get_text(row, 2))
-  use not_null <- try(get_boolean(row, 3))
-  use type_oid <- try(get_integer(row, 4))
-  use has_domain_type <- try(get_boolean(row, 5))
-  Ok(#(
+fn attribute_row() -> Row(#(Int, Attribute)) {
+  use relation <- column(int)
+  use number <- column(int)
+  use name <- column(text)
+  use not_null <- column(bool)
+  use type_oid <- column(int)
+  use has_domain_type <- column(bool)
+  row(#(
     relation,
     Attribute(number:, name:, not_null:, type_oid:, has_domain_type:),
   ))
 }
 
-fn decode_domain_row(row: List(Option(String))) -> Result(#(Int, Domain), Nil) {
-  use oid <- try(get_integer(row, 0))
-  use not_null <- try(get_boolean(row, 1))
-  use has_check <- try(get_boolean(row, 2))
-  Ok(#(oid, Domain(not_null:, has_check:)))
+fn domain_row() -> Row(#(Int, Domain)) {
+  use oid <- column(int)
+  use not_null <- column(bool)
+  use has_check <- column(bool)
+  row(#(oid, Domain(not_null:, has_check:)))
 }
 
-fn decode_function_row(
-  row: List(Option(String)),
-) -> Result(#(Int, Function), Nil) {
-  use oid <- try(get_integer(row, 0))
-  use name <- try(get_text(row, 1))
-  use schema <- try(get_text(row, 2))
-  use is_length_coercion <- try(get_boolean(row, 3))
-  Ok(#(oid, Function(name:, schema:, is_length_coercion:)))
-}
-
-fn get_text(row: List(Option(String)), index: Int) -> Result(String, Nil) {
-  drop(row, index)
-  |> list.first
-  |> try(to_result(_, Nil))
-}
-
-fn get_integer(row: List(Option(String)), index: Int) -> Result(Int, Nil) {
-  get_text(row, index)
-  |> try(parse)
-}
-
-fn get_boolean(row: List(Option(String)), index: Int) -> Result(Bool, Nil) {
-  get_text(row, index)
-  |> result.map(fn(text) { text == "t" })
+fn function_row() -> Row(#(Int, Function)) {
+  use oid <- column(int)
+  use name <- column(text)
+  use schema <- column(text)
+  use is_length_coercion <- column(bool)
+  row(#(oid, Function(name:, schema:, is_length_coercion:)))
 }

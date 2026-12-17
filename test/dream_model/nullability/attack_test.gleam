@@ -29,7 +29,6 @@ import dream_model/nullability/reason.{
   RelationNotTable, Required, ReturningOldNew, RowLevelSecurity, RuleAddsQueries,
   StoredIntoNullableColumn, SystemColumn, Table, ViewCheckOption, WholeRow,
 }
-import dream_model/postgres/wire
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{type UnitNode, describe, group, it}
@@ -108,7 +107,7 @@ fn attack_tests(version: Int, attack: Attack) -> UnitNode {
           attack.parameter_sets,
           reset,
         )
-      let _ = wire.close(connection)
+      servers.close(connection)
 
       // Assert
       outcome

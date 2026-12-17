@@ -33,7 +33,7 @@
 #
 # The tests need the PostgreSQL servers (`make db-up`), psql, the sqlc
 # corpus (`sh scripts/fetch-corpus.sh`) and the packages of the end-to-end
-# app (`sh scripts/stand-ins.sh`).
+# app (`sh scripts/e2e-packages.sh`).
 #
 # The results are in scripts/mutation-results.tsv, with the commit that a
 # mutant ran on and a SHA-256 hash of what it depends on: the text of the
@@ -121,7 +121,7 @@ if [ ! -d build/corpus ]; then
   exit 1
 fi
 if [ ! -f build/e2e/model_app/build/packages/packages.toml ]; then
-  echo "the end-to-end app has no packages: run sh scripts/stand-ins.sh first"
+  echo "the end-to-end app has no packages: run sh scripts/e2e-packages.sh first"
   exit 1
 fi
 if ! command -v psql > /dev/null; then

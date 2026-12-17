@@ -1,91 +1,54 @@
 //// The Gleam type of each PostgreSQL type that generated code supports,
-//// with the decoder that reads it and the value function that sends it.
+//// with the codec that reads and writes it.
 ////
-//// | PostgreSQL | Gleam |
-//// | --- | --- |
-//// | `int2`, `int4`, `int8`, `oid`, `money`, `pg_lsn`, `xid8` | `Int` |
-//// | `float4`, `float8` | `Float` |
-//// | `numeric` | `String`, the exact text of `value::text` (`client.numeric_text_decoder()`) |
-//// | `text`, `varchar`, `bpchar`, `"char"`, `name`, `xml`, `jsonpath` | `String` |
-//// | `bool` | `Bool` |
-//// | `bytea` | `BitArray` |
-//// | `bit`, `varbit` | `BitArray` (`client.bit_string`), also with bits after the last whole byte |
-//// | `uuid` | `client.Uuid` |
-//// | `json`, `jsonb` | `client.Json` |
-//// | `timestamp`, `timestamptz` | `client.Timestamp` (`timestamptz` is read with `client.timestamp_with_time_zone_decoder()`) |
-//// | `date` | `client.Date` |
-//// | `time` | `client.TimeOfDay` |
-//// | `timetz` | `client.TimeWithOffset` |
-//// | `interval` | `client.Interval` |
-//// | `inet`, `cidr` | `client.IpNetwork` |
-//// | `macaddr`, `macaddr8` | `client.MacAddress` |
-//// | `point`, `line`, `lseg`, `box`, `path`, `polygon`, `circle` | `client.Point`, `client.Line`, `client.LineSegment`, `client.Box`, `client.Path`, `client.Polygon`, `client.Circle` |
-//// | `tsvector`, `tsquery` | `client.TsVector`, `client.TsQuery` |
-//// | `tid` | `#(Int, Int)` |
-//// | a range | `client.Range(T)` of its subtype |
-//// | a multirange | `List(client.Range(T))` of its subtype |
-//// | an enum | a generated custom type in the module `database_types` |
-//// | a composite type | a generated record in the module `database_types`, each field an `Option` |
-//// | `citext`, `ltree`, `lquery`, `ltxtquery` of their extensions | `String` |
-//// | `hstore` of its extension | `Dict(String, Option(String))` |
-//// | an array of a supported type | `List(Option(T))` for a result, `List(T)` for a parameter |
+//// The types come from `codec.standard_codecs` of dream_postgres: the
+//// generator looks the name of a base type up in that list, and writes the
+//// codec, the Gleam type and the imports that the mapping gives. A type
+//// that dream_postgres adds to the list works here with no change. A type
+//// with two codecs, such as `date`, gets the first one, which refuses
+//// `infinity` with an error that names the column.
 ////
-//// A domain has the type of its base type. An extension type is found by
-//// the name of its extension and its own name, in any schema. Every other
-//// type is refused, with the reason.
+//// Around these, the generator writes:
 ////
-//// A query with a `numeric` result column, also in an array, a range, a
-//// multirange, a composite type or a domain, reads each `numeric` value as text
-//// (`client.numeric_as_text`). A `numeric` parameter is sent as text
-//// (`client.numeric_text`), and the driver sends the same text exactly
-//// inside an array or a range.
+//// | PostgreSQL | Gleam | Codec |
+//// | --- | --- | --- |
+//// | a range | `Range(T)` of its subtype | `range(codec)` |
+//// | a multirange | `List(Range(T))` of its subtype | `multirange(codec)` |
+//// | an enum | a generated custom type in the module `database_types` | its generated codec |
+//// | a composite type | a generated record in the module `database_types`, each field an `Option` | its generated codec |
+//// | an array of a supported type | `List(Option(T))` for a result, `List(T)` for a parameter | `array(nullable(codec))`, `array(codec)` |
+////
+//// A domain has the type of its base type. Every other type is refused,
+//// with the reason.
 ////
 //// PostgreSQL never forbids a NULL element in an array, so each element of
 //// a result `List` is an `Option`, unless a `-- not null elements:` hint
 //// promised that the elements are never NULL. A parameter comes from the
 //// app, so its elements are not `Option`, unless a `-- nullable
-//// elements:` hint asks for it. A `timestamp`, `timestamptz`, `date` or
-//// `interval` value can be `infinity` or `-infinity`, which the Gleam type
-//// cannot hold: the decoder fails such a value with a message that names
-//// the column.
+//// elements:` hint asks for it.
 
 import dream_model/generator/name.{to_type_name, to_value_name}
-import dream_model/nullability.{type AnalysisError, type Analyzer, execute}
-import gleam/dict.{type Dict, from_list, get, new}
-import gleam/int.{parse, to_string}
-import gleam/list.{
-  any, contains, drop, filter, filter_map, find, first, flat_map, sort, unique,
+import dream_model/nullability.{
+  type AnalysisError, type Analyzer, DatabaseFailed, catalog_connection,
 }
-import gleam/option.{type Option, Some, to_result}
-import gleam/result.{replace_error, try}
-import gleam/string.{compare, join}
+import dream_postgres/codec.{type CodecMapping, array, standard_codecs}
+import dream_postgres/query.{all, named, parameter, query}
+import dream_postgres/row.{type Row, column, row}
+import gleam/dict.{type Dict, from_list, get, new}
+import gleam/int.{to_string}
+import gleam/list.{contains, filter, filter_map, find, flat_map, sort, unique}
+import gleam/result.{map_error, replace_error, try}
+import gleam/string.{compare}
 
 /// A Gleam type of a column or a parameter.
 pub type GleamType {
-  IntType
-  FloatType
-  /// A `numeric`: a `String`, the exact text of the number, read with
-  /// `client.numeric_text_decoder()`.
-  NumericType
-  StringType
-  BoolType
-  BitArrayType
-  /// A `timestamp`.
-  TimestampType
-  /// A `timestamptz`: the same Gleam type as a `timestamp`, read with
-  /// another decoder.
-  TimestampWithTimeZoneType
-  DateType
-  TimeOfDayType
-  /// An `interval`: `client.Interval`, read with `client.finite_interval`.
-  IntervalType
-  /// A type of `dream_postgres/client` with a value function and a
-  /// decoder of one name, for example `uuid` and `uuid_decoder`.
-  ClientType(type_text: String, function: String)
+  /// A type that a standard codec of dream_postgres reads, as its mapping
+  /// in `codec.standard_codecs` describes it.
+  StandardType(mapping: CodecMapping)
   ListType(element: GleamType)
-  /// A range of the subtype `element`: `client.Range(T)`.
+  /// A range of the subtype `element`: `Range(T)`.
   RangeType(element: GleamType)
-  /// A multirange of the subtype `element`: `List(client.Range(T))`.
+  /// A multirange of the subtype `element`: `List(Range(T))`.
   MultirangeType(element: GleamType)
   /// An enum: a custom type of the module `database_types`.
   EnumType(definition: EnumDefinition)
@@ -104,6 +67,9 @@ pub type EnumDefinition {
   EnumDefinition(
     /// The name as `format_type` writes it, for example `public.mood`.
     sql_name: String,
+    /// The name of the type with no schema, for example `mood`, as the
+    /// codec names it.
+    name: String,
     /// The Gleam type name, for example `Mood`.
     type_name: String,
     /// The labels, in their order in the database.
@@ -116,6 +82,9 @@ pub type CompositeDefinition {
   CompositeDefinition(
     /// The name as `format_type` writes it, for example `address`.
     sql_name: String,
+    /// The name of the type with no schema, for example `address`, as the
+    /// codec names it.
+    name: String,
     /// The Gleam type name, for example `Address`.
     type_name: String,
     /// The relation of the type, as `schema.name` with quotes where
@@ -141,8 +110,7 @@ pub type Refusal {
   BadLabel(sql_name: String, label: String)
   /// Two labels of an enum that give the same Gleam name.
   SameVariant(sql_name: String, first: String, second: String, variant: String)
-  /// A field of a composite type that gives no Gleam name, or a name that
-  /// the generated decoder uses.
+  /// A field of a composite type that gives no Gleam name.
   BadField(sql_name: String, field: String)
   /// Two fields of a composite type that give the same Gleam name.
   SameField(sql_name: String, first: String, second: String)
@@ -230,64 +198,18 @@ left join pg_catalog.pg_namespace cn on cn.oid = c.relnamespace"
 /// The labels of the enums and the fields of the composite types, in
 /// order.
 const members_sql =
-  "select e.enumtypid::pg_catalog.text, 'label', e.enumlabel::pg_catalog.text,
-  '0', e.enumsortorder::pg_catalog.float8 as position
+  "select e.enumtypid, 'label'::pg_catalog.text, e.enumlabel::pg_catalog.text,
+  0::pg_catalog.oid, e.enumsortorder::pg_catalog.float8 as position
 from pg_catalog.pg_enum e
 where e.enumtypid = any($1::pg_catalog.oid[])
 union all
-select t.oid::pg_catalog.text, 'field', a.attname::pg_catalog.text,
-  a.atttypid::pg_catalog.text, a.attnum::pg_catalog.float8
+select t.oid, 'field'::pg_catalog.text, a.attname::pg_catalog.text,
+  a.atttypid, a.attnum::pg_catalog.float8
 from pg_catalog.pg_type t
 join pg_catalog.pg_attribute a on a.attrelid = t.typrelid
 where t.oid = any($1::pg_catalog.oid[]) and t.typtype = 'c'
   and a.attnum > 0 and not a.attisdropped
 order by 1, 5"
-
-const integer_names = ["int2", "int4", "int8", "oid", "money", "pg_lsn", "xid8"]
-
-const float_names = ["float4", "float8"]
-
-const string_names = [
-  "text", "varchar", "bpchar", "char", "name", "xml", "jsonpath",
-]
-
-/// The types of `dream_postgres/client` with a value function and a
-/// decoder of one name: the PostgreSQL names, the Gleam type and the
-/// function.
-const client_types = [
-  #(["uuid"], "client.Uuid", "uuid"),
-  #(["json", "jsonb"], "client.Json", "json"),
-  #(["inet", "cidr"], "client.IpNetwork", "ip_network"),
-  #(["macaddr", "macaddr8"], "client.MacAddress", "mac_address"),
-  #(["point"], "client.Point", "point"),
-  #(["line"], "client.Line", "line"),
-  #(["lseg"], "client.LineSegment", "line_segment"),
-  #(["box"], "client.Box", "box"),
-  #(["path"], "client.Path", "path"),
-  #(["polygon"], "client.Polygon", "polygon"),
-  #(["circle"], "client.Circle", "circle"),
-  #(["tsvector"], "client.TsVector", "ts_vector"),
-  #(["tsquery"], "client.TsQuery", "ts_query"),
-  #(["timetz"], "client.TimeWithOffset", "time_with_offset"),
-  #(["bit", "varbit"], "BitArray", "bit_string"),
-  #(["tid"], "#(Int, Int)", "tid"),
-]
-
-/// The extension types: the extension, the type, its send function and
-/// its Gleam type. The driver finds a codec by the send function, so a
-/// type with another send function is refused.
-const extension_types = [
-  #("citext", "citext", "citextsend", StringType),
-  #("ltree", "ltree", "ltree_send", StringType),
-  #("ltree", "lquery", "lquery_send", StringType),
-  #("ltree", "ltxtquery", "ltxtq_send", StringType),
-  #(
-    "hstore",
-    "hstore",
-    "hstore_send",
-    ClientType("dict.Dict(String, Option(String))", "hstore"),
-  ),
-]
 
 /// The names of the module of the generated types, as the code of a model
 /// module writes it before each type and function.
@@ -304,39 +226,66 @@ pub fn load(
   analyzer: Analyzer,
   oids: List(Int),
 ) -> Result(Types, AnalysisError) {
-  let array = "{" <> join(list.map(unique(oids), to_string), ",") <> "}"
-  use rows <- try(execute(analyzer, types_sql, [Some(array)]))
-  let found = filter_map(rows, decode_row)
-  let loaded =
-    "{" <> join(list.map(found, fn(entry) { to_string(entry.0) }), ",") <> "}"
-  use members <- result.map(execute(analyzer, members_sql, [Some(loaded)]))
-  list.map(found, fn(entry) {
-    let #(oid, facts) = entry
-    let own = filter(members, fn(row) { get_integer(row, 0) == Ok(oid) })
-    #(
-      oid,
-      TypeFacts(
-        ..facts,
-        labels: filter_map(own, member_of_kind(_, "label"))
-          |> list.map(fn(member) { member.0 }),
-        fields: filter_map(own, member_of_kind(_, "field")),
-      ),
-    )
-  })
+  let connection = catalog_connection(analyzer)
+  use found <- try(
+    query(types_sql)
+    |> named("dream_model.types")
+    |> parameter(array(codec.int), unique(oids))
+    |> all(type_row(), connection)
+    |> map_error(DatabaseFailed),
+  )
+  use members <- result.map(
+    query(members_sql)
+    |> named("dream_model.type_members")
+    |> parameter(array(codec.int), list.map(found, type_oid))
+    |> all(member_row(), connection)
+    |> map_error(DatabaseFailed),
+  )
+  list.map(found, with_members(_, members))
   |> from_list
 }
 
-fn member_of_kind(
-  row: List(Option(String)),
-  kind: String,
-) -> Result(#(String, Int), Nil) {
-  use found <- try(get_text(row, 1))
-  use member <- try(get_text(row, 2))
-  use oid <- try(get_integer(row, 3))
-  case found == kind {
-    True -> Ok(#(member, oid))
+/// A label of an enum or a field of a composite type: the oid of its type,
+/// `label` or `field`, its name, and the type of a field.
+type Member {
+  Member(type_oid: Int, kind: String, name: String, member_type: Int)
+}
+
+fn type_oid(entry: #(Int, TypeFacts)) -> Int {
+  entry.0
+}
+
+fn with_members(
+  entry: #(Int, TypeFacts),
+  members: List(Member),
+) -> #(Int, TypeFacts) {
+  let #(oid, facts) = entry
+  let own = filter(members, fn(member) { member.type_oid == oid })
+  #(
+    oid,
+    TypeFacts(
+      ..facts,
+      labels: filter_map(own, member_of_kind(_, "label"))
+        |> list.map(fn(member) { member.0 }),
+      fields: filter_map(own, member_of_kind(_, "field")),
+    ),
+  )
+}
+
+fn member_of_kind(member: Member, kind: String) -> Result(#(String, Int), Nil) {
+  case member.kind == kind {
+    True -> Ok(#(member.name, member.member_type))
     False -> Error(Nil)
   }
+}
+
+fn member_row() -> Row(Member) {
+  use type_oid <- column(codec.int)
+  use kind <- column(codec.text)
+  use name <- column(codec.text)
+  use member_type <- column(codec.int)
+  use _position <- column(codec.float)
+  row(Member(type_oid:, kind:, name:, member_type:))
 }
 
 /// The kinds (`typtype`) of the types that the schema fingerprint of a
@@ -412,42 +361,18 @@ pub fn resolve(types: Types, oid: Int) -> Result(GleamType, Refusal) {
   }
 }
 
+// A base type has the first standard codec that accepts its name, as the
+// codecs of dream_postgres accept a type by its name. Only a type of
+// PostgreSQL itself or of an extension counts: another type with such a
+// name, for example a `citext` that a schema of the application defines,
+// is not the type that the codec reads.
 fn resolve_base(facts: TypeFacts) -> Result(GleamType, Refusal) {
-  let name = facts.name
-  let in_catalog = facts.schema == "pg_catalog" && facts.extension == ""
-  let found = [
-    #(in_catalog && contains(integer_names, name), IntType),
-    #(in_catalog && contains(float_names, name), FloatType),
-    #(in_catalog && name == "numeric", NumericType),
-    #(in_catalog && contains(string_names, name), StringType),
-    #(in_catalog && name == "bool", BoolType),
-    #(in_catalog && name == "bytea", BitArrayType),
-    #(in_catalog && name == "timestamp", TimestampType),
-    #(in_catalog && name == "timestamptz", TimestampWithTimeZoneType),
-    #(in_catalog && name == "date", DateType),
-    #(in_catalog && name == "time", TimeOfDayType),
-    #(in_catalog && name == "interval", IntervalType),
-  ]
-  let client =
-    list.map(client_types, fn(entry) {
-      let #(names, type_text, function) = entry
-      #(in_catalog && contains(names, name), ClientType(type_text, function))
-    })
-  let extension =
-    list.map(extension_types, fn(entry) {
-      let #(extension, type_name, send, gleam_type) = entry
-      #(
-        facts.extension == extension && name == type_name && facts.send == send,
-        gleam_type,
-      )
-    })
-  find(flatten3(found, client, extension), fn(pair) { pair.0 })
-  |> result.map(fn(pair) { pair.1 })
+  let is_known = facts.schema == "pg_catalog" || facts.extension != ""
+  find(standard_codecs(), fn(mapping) {
+    is_known && contains(mapping.postgres_types, facts.name)
+  })
+  |> result.map(StandardType)
   |> replace_error(Unsupported(facts.display_name, facts.extension))
-}
-
-fn flatten3(first: List(a), second: List(a), third: List(a)) -> List(a) {
-  list.append(first, list.append(second, third))
 }
 
 fn resolve_enum(facts: TypeFacts) -> Result(GleamType, Refusal) {
@@ -470,6 +395,7 @@ fn resolve_enum(facts: TypeFacts) -> Result(GleamType, Refusal) {
   })
   EnumType(EnumDefinition(
     sql_name: facts.display_name,
+    name: facts.name,
     type_name:,
     labels: facts.labels,
   ))
@@ -485,12 +411,6 @@ fn resolve_composite(
       let #(field_name, field_oid) = field
       use gleam_name <- try(
         to_value_name(field_name)
-        |> result.try(fn(gleam_name) {
-          case contains(reserved_field_names, gleam_name) {
-            True -> Error(Nil)
-            False -> Ok(gleam_name)
-          }
-        })
         |> replace_error(BadField(facts.display_name, field_name)),
       )
       use field_type <- result.map(
@@ -508,15 +428,12 @@ fn resolve_composite(
   })
   CompositeType(CompositeDefinition(
     sql_name: facts.display_name,
+    name: facts.name,
     type_name:,
     relation: facts.relation,
     fields: list.map(fields, fn(field) { field.1 }),
   ))
 }
-
-/// The names that a field of a generated record cannot take, because the
-/// generated decoder uses them.
-pub const reserved_field_names = ["client", "decode"]
 
 fn gleam_type_name(facts: TypeFacts) -> Result(String, Refusal) {
   to_value_name(facts.name)
@@ -612,7 +529,7 @@ pub fn refusal_text(
       <> sql_name
       <> ", whose field '"
       <> field
-      <> "' gives no Gleam name, or a name that the generated decoder uses (client, decode); rename the field"
+      <> "' gives no Gleam name; rename the field"
     SameField(sql_name:, first:, second:) ->
       "has the composite type "
       <> sql_name
@@ -633,8 +550,91 @@ pub fn refusal_text(
 
 // --- Texts -----------------------------------------------------------------
 
+/// The alias of the module `dream_postgres/codec` in the code that the
+/// generator writes before `unqualified.unqualify` removes it.
+pub const codec_alias = "codec"
+
+const range_path = "dream_postgres/range"
+
+/// Returns the modules that the types and the codecs of the standard
+/// mappings come from, each with its alias: the last part of its path.
+/// `gleam/option` is not in the list, because a generated module imports
+/// `Option` on its own.
+pub fn standard_modules() -> List(#(String, String)) {
+  flat_map(standard_codecs(), fn(mapping) { mapping.imports })
+  |> list.map(import_path)
+  |> list.append([range_path])
+  |> filter(fn(path) { path != option_path })
+  |> unique
+  |> sort(compare)
+  |> list.map(fn(path) { #(path, path_alias(path)) })
+}
+
+const option_path = "gleam/option"
+
+// `dream_postgres/time.{type Interval}` gives `dream_postgres/time`.
+fn import_path(line: String) -> String {
+  string.split(line, ".{") |> list.first |> result.unwrap(line)
+}
+
+fn path_alias(path: String) -> String {
+  string.split(path, "/") |> list.last |> result.unwrap(path)
+}
+
+// The types that the import lines of a mapping name, each with the alias
+// of its module: `#("Interval", "time")`.
+fn imported_types(mapping: CodecMapping) -> List(#(String, String)) {
+  flat_map(mapping.imports, fn(line) {
+    case string.split_once(line, ".{") {
+      Ok(#(path, names)) if path != option_path ->
+        string.replace(names, "}", "")
+        |> string.split(",")
+        |> filter_map(fn(item) {
+          case string.trim(item) {
+            "type " <> type_name -> Ok(#(type_name, path_alias(path)))
+            _ -> Error(Nil)
+          }
+        })
+      _ -> []
+    }
+  })
+}
+
+// The Gleam type of a mapping with the module before each imported type,
+// for example `time.MaybeInfinite(calendar.Date)`.
+fn standard_type_text(mapping: CodecMapping) -> String {
+  let types = imported_types(mapping)
+  type_words(string.to_graphemes(mapping.gleam_type), "", [])
+  |> list.map(fn(word) {
+    case list.key_find(types, word) {
+      Ok(alias) -> alias <> "." <> word
+      Error(Nil) -> word
+    }
+  })
+  |> string.concat
+}
+
+const word_characters =
+  "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"
+
+// Splits a type into its names and the signs between them.
+fn type_words(
+  characters: List(String),
+  word: String,
+  words: List(String),
+) -> List(String) {
+  case characters {
+    [] -> list.reverse([word, ..words])
+    [character, ..rest] ->
+      case string.contains(word_characters, character) {
+        True -> type_words(rest, word <> character, words)
+        False -> type_words(rest, "", [character, word, ..words])
+      }
+  }
+}
+
 /// Returns the type of a result as generated code writes it, for example
-/// `client.Timestamp` or `List(Option(Int))`.
+/// `timestamp.Timestamp` or `List(Option(Int))`.
 pub fn type_text(gleam_type: GleamType) -> String {
   type_text_in(gleam_type, types_alias <> ".")
 }
@@ -647,21 +647,11 @@ pub fn local_type_text(gleam_type: GleamType) -> String {
 
 fn type_text_in(gleam_type: GleamType, prefix: String) -> String {
   case gleam_type {
-    IntType -> "Int"
-    FloatType -> "Float"
-    StringType | NumericType -> "String"
-    BoolType -> "Bool"
-    BitArrayType -> "BitArray"
-    TimestampType | TimestampWithTimeZoneType -> "client.Timestamp"
-    DateType -> "client.Date"
-    TimeOfDayType -> "client.TimeOfDay"
-    IntervalType -> "client.Interval"
-    ClientType(type_text:, ..) -> type_text
+    StandardType(mapping) -> standard_type_text(mapping)
     ListType(element) -> "List(Option(" <> type_text_in(element, prefix) <> "))"
-    RangeType(element) ->
-      "client.Range(" <> type_text_in(element, prefix) <> ")"
+    RangeType(element) -> "range.Range(" <> type_text_in(element, prefix) <> ")"
     MultirangeType(element) ->
-      "List(client.Range(" <> type_text_in(element, prefix) <> "))"
+      "List(range.Range(" <> type_text_in(element, prefix) <> "))"
     EnumType(definition) -> prefix <> definition.type_name
     CompositeType(definition) -> prefix <> definition.type_name
   }
@@ -688,20 +678,6 @@ pub fn parameter_type_text(
   }
 }
 
-/// Returns True for a `numeric`, also inside an array, a range or a
-/// composite type. A query with such a result column needs
-/// `client.numeric_as_text`.
-pub fn has_numeric(gleam_type: GleamType) -> Bool {
-  case gleam_type {
-    NumericType -> True
-    ListType(element) | RangeType(element) | MultirangeType(element) ->
-      has_numeric(element)
-    CompositeType(definition) ->
-      any(definition.fields, fn(field) { has_numeric(field.1) })
-    _ -> False
-  }
-}
-
 /// Returns the enums and the composite types that a type uses, also
 /// inside arrays, ranges and the fields of composite types.
 pub fn definitions(gleam_type: GleamType) -> List(Generated) {
@@ -713,252 +689,116 @@ pub fn definitions(gleam_type: GleamType) -> List(Generated) {
       GeneratedRecord(definition),
       ..flat_map(definition.fields, fn(field) { definitions(field.1) })
     ]
-    _ -> []
+    StandardType(..) -> []
   }
 }
 
-/// Returns the name of the value function and of the decoder of a
-/// generated type, for example `membership_role` for `MembershipRole`.
+/// Returns the start of the name of the codec function of a generated
+/// type, for example `membership_role` for `MembershipRole`, whose codec
+/// is `membership_role_codec`.
 pub fn function_base(type_name: String) -> String {
   to_value_name(type_name) |> result.unwrap("value")
 }
 
-/// Returns the decoder of the type for a column, for example
-/// `decode.int`. A decoder of a time, a date or an interval fails an
-/// infinite value with a message that names the column, which
-/// `column_literal` gives as a Gleam string literal.
-pub fn decoder_text(gleam_type: GleamType, column_literal: String) -> String {
-  decoder_text_in(gleam_type, column_literal, types_alias <> ".")
+/// The end of the name of the codec function of each generated type.
+pub const codec_suffix = "_codec"
+
+/// Returns the codec that reads a result column of the type, for example
+/// `codec.int` or `codec.array(codec.nullable(codec.text))`. The elements
+/// of an array can be NULL.
+pub fn codec_text(gleam_type: GleamType) -> String {
+  codec_text_in(gleam_type, True, types_alias <> ".")
 }
 
-/// Returns the decoder as the module `database_types` itself writes it.
-pub fn local_decoder_text(
+/// Returns the codec of an array whose elements a `-- not null elements:`
+/// hint promised are never NULL, for example `codec.array(codec.text)`. A
+/// NULL element gives an error that names the column.
+pub fn promised_codec_text(element: GleamType) -> String {
+  codec_alias <> ".array(" <> codec_text(element) <> ")"
+}
+
+/// Returns the codec that writes a parameter of the type. The elements of
+/// an array can be NULL only with `nullable_elements`.
+pub fn parameter_codec_text(
   gleam_type: GleamType,
-  column_literal: String,
+  nullable_elements: Bool,
 ) -> String {
-  decoder_text_in(gleam_type, column_literal, "")
+  codec_text_in(gleam_type, nullable_elements, types_alias <> ".")
 }
 
-fn decoder_text_in(
+/// Returns the codec as the module `database_types` itself writes it: its
+/// own codecs with no module. The elements of an array in a field of a
+/// composite type can be NULL.
+pub fn local_codec_text(gleam_type: GleamType) -> String {
+  codec_text_in(gleam_type, True, "")
+}
+
+fn codec_text_in(
   gleam_type: GleamType,
-  column_literal: String,
+  nullable_elements: Bool,
   prefix: String,
 ) -> String {
   case gleam_type {
-    IntType -> "decode.int"
-    FloatType -> "decode.float"
-    NumericType -> "client.numeric_text_decoder()"
-    StringType -> "decode.string"
-    BoolType -> "decode.bool"
-    BitArrayType -> "decode.bit_array"
-    TimestampType ->
-      finite(
-        "client.finite_timestamp",
-        "client.timestamp_decoder()",
-        column_literal,
-      )
-    TimestampWithTimeZoneType ->
-      finite(
-        "client.finite_timestamp",
-        "client.timestamp_with_time_zone_decoder()",
-        column_literal,
-      )
-    DateType ->
-      finite(
-        "client.finite_date",
-        "client.calendar_date_decoder()",
-        column_literal,
-      )
-    TimeOfDayType -> "client.calendar_time_of_day_decoder()"
-    IntervalType ->
-      finite(
-        "client.finite_interval",
-        "client.interval_decoder()",
-        column_literal,
-      )
-    ClientType(function:, ..) -> "client." <> function <> "_decoder()"
+    StandardType(mapping) -> codec_alias <> "." <> mapping.code
     ListType(element) ->
-      "decode.list(decode.optional("
-      <> decoder_text_in(element, column_literal, prefix)
-      <> "))"
+      codec_alias
+      <> ".array("
+      <> element_codec_text(element, nullable_elements, prefix)
+      <> ")"
     RangeType(element) ->
-      case finite_bound_decoder(element) {
-        Ok(bound) ->
-          finite("client.finite_range", range_of(bound), column_literal)
-        Error(Nil) -> range_of(decoder_text_in(element, column_literal, prefix))
-      }
+      codec_alias
+      <> ".range("
+      <> codec_text_in(element, nullable_elements, prefix)
+      <> ")"
     MultirangeType(element) ->
-      case finite_bound_decoder(element) {
-        Ok(bound) ->
-          "decode.list("
-          <> finite("client.finite_range", range_of(bound), column_literal)
-          <> ")"
-        Error(Nil) ->
-          "client.multirange_decoder("
-          <> decoder_text_in(element, column_literal, prefix)
-          <> ")"
-      }
+      codec_alias
+      <> ".multirange("
+      <> codec_text_in(element, nullable_elements, prefix)
+      <> ")"
     EnumType(definition) ->
-      prefix <> function_base(definition.type_name) <> "_decoder()"
+      prefix <> function_base(definition.type_name) <> codec_suffix <> "()"
     CompositeType(definition) ->
-      prefix <> function_base(definition.type_name) <> "_decoder()"
+      prefix <> function_base(definition.type_name) <> codec_suffix <> "()"
   }
 }
 
-fn range_of(decoder: String) -> String {
-  "client.range_decoder(" <> decoder <> ")"
-}
-
-/// The decoder of a bound of a range whose bound can be `infinity` or
-/// `-infinity`: a `timestamp`, a `timestamptz` or a `date`. Such a range
-/// is read with `client.finite_range`, so that the error names the
-/// column. The range decoder fails an infinite bound before it runs the
-/// bound decoder, so the bound decoder needs no `client.finite_*`.
-fn finite_bound_decoder(element: GleamType) -> Result(String, Nil) {
-  case element {
-    TimestampType -> Ok("client.timestamp_decoder()")
-    TimestampWithTimeZoneType -> Ok("client.timestamp_with_time_zone_decoder()")
-    DateType -> Ok("client.calendar_date_decoder()")
-    IntType
-    | FloatType
-    | NumericType
-    | StringType
-    | BoolType
-    | BitArrayType
-    | TimeOfDayType
-    | IntervalType
-    | ClientType(..)
-    | ListType(..)
-    | RangeType(..)
-    | MultirangeType(..)
-    | EnumType(..)
-    | CompositeType(..) -> Error(Nil)
-  }
-}
-
-fn finite(wrapper: String, decoder: String, column_literal: String) -> String {
-  wrapper <> "(" <> decoder <> ", " <> column_literal <> ")"
-}
-
-/// Returns the value function of the type as a function, for example
-/// `client.int` or `client.array(client.int, _)`. The elements of an
-/// array are sent with `client.nullable` only with `nullable_elements`.
-pub fn encoder_text(gleam_type: GleamType, nullable_elements: Bool) -> String {
-  encoder_text_in(gleam_type, nullable_elements, types_alias <> ".")
-}
-
-/// Returns the value function as the module `database_types` itself
-/// writes it: its own functions with no module. The elements of an array
-/// in a field of a composite type can be NULL, so `nullable_elements` is
-/// True there.
-pub fn local_encoder_text(gleam_type: GleamType) -> String {
-  encoder_text_in(gleam_type, True, "")
-}
-
-fn encoder_text_in(
-  gleam_type: GleamType,
-  nullable_elements: Bool,
-  prefix: String,
-) -> String {
-  case gleam_type {
-    IntType -> "client.int"
-    FloatType -> "client.float"
-    NumericType -> "client.numeric_text"
-    StringType -> "client.text"
-    BoolType -> "client.bool"
-    BitArrayType -> "client.bytea"
-    TimestampType | TimestampWithTimeZoneType -> "client.timestamp"
-    DateType -> "client.calendar_date"
-    TimeOfDayType -> "client.calendar_time_of_day"
-    IntervalType -> "client.interval"
-    ClientType(function:, ..) -> "client." <> function
-    ListType(element) ->
-      "client.array("
-      <> element_encoder_text(element, nullable_elements, prefix)
-      <> ", _)"
-    RangeType(element) ->
-      "client.range("
-      <> encoder_text_in(element, nullable_elements, prefix)
-      <> ", _)"
-    MultirangeType(element) ->
-      "client.multirange("
-      <> encoder_text_in(element, nullable_elements, prefix)
-      <> ", _)"
-    EnumType(definition) -> prefix <> function_base(definition.type_name)
-    CompositeType(definition) -> prefix <> function_base(definition.type_name)
-  }
-}
-
-/// Returns the call that makes the value of `argument`, for example
-/// `client.int(id)`, or `client.nullable(client.int, id)` when the
-/// argument is optional.
-pub fn encode_call(
-  gleam_type: GleamType,
-  argument: String,
-  optional: Bool,
-  nullable_elements: Bool,
-) -> String {
-  case optional, gleam_type {
-    True, _ ->
-      "client.nullable("
-      <> encoder_text(gleam_type, nullable_elements)
-      <> ", "
-      <> argument
-      <> ")"
-    False, ListType(element) ->
-      "client.array("
-      <> element_encoder_text(element, nullable_elements, types_alias <> ".")
-      <> ", "
-      <> argument
-      <> ")"
-    False, RangeType(element) ->
-      "client.range("
-      <> encoder_text(element, nullable_elements)
-      <> ", "
-      <> argument
-      <> ")"
-    False, MultirangeType(element) ->
-      "client.multirange("
-      <> encoder_text(element, nullable_elements)
-      <> ", "
-      <> argument
-      <> ")"
-    False, _ ->
-      encoder_text(gleam_type, nullable_elements) <> "(" <> argument <> ")"
-  }
-}
-
-/// The value function of an array element, which can be NULL only with
-/// `nullable_elements`.
-fn element_encoder_text(
+// The codec of an array element, which can be NULL only with
+// `nullable_elements`.
+fn element_codec_text(
   element: GleamType,
   nullable_elements: Bool,
   prefix: String,
 ) -> String {
+  let inner = codec_text_in(element, nullable_elements, prefix)
   case nullable_elements {
-    True ->
-      "client.nullable("
-      <> encoder_text_in(element, nullable_elements, prefix)
-      <> ", _)"
-    False -> encoder_text_in(element, nullable_elements, prefix)
+    True -> codec_alias <> ".nullable(" <> inner <> ")"
+    False -> inner
   }
 }
 
-fn decode_row(row: List(Option(String))) -> Result(#(Int, TypeFacts), Nil) {
-  use oid <- try(get_integer(row, 0))
-  use name <- try(get_text(row, 1))
-  use schema <- try(get_text(row, 2))
-  use kind <- try(get_text(row, 3))
-  use category <- try(get_text(row, 4))
-  use element <- try(get_integer(row, 5))
-  use base <- try(get_integer(row, 6))
-  use display_name <- try(get_text(row, 7))
-  use extension <- try(get_text(row, 8))
-  use send <- try(get_text(row, 9))
-  use subtype <- try(get_integer(row, 10))
-  use relation <- try(get_text(row, 11))
-  use qualified <- result.map(get_text(row, 12))
-  #(
+/// Returns the codec with `codec.nullable` around it when `optional`.
+pub fn optional_codec_text(codec: String, optional: Bool) -> String {
+  case optional {
+    True -> codec_alias <> ".nullable(" <> codec <> ")"
+    False -> codec
+  }
+}
+
+fn type_row() -> Row(#(Int, TypeFacts)) {
+  use oid <- column(codec.int)
+  use name <- column(codec.text)
+  use schema <- column(codec.text)
+  use kind <- column(codec.text)
+  use category <- column(codec.text)
+  use element <- column(codec.int)
+  use base <- column(codec.int)
+  use display_name <- column(codec.text)
+  use extension <- column(codec.text)
+  use send <- column(codec.text)
+  use subtype <- column(codec.int)
+  use relation <- column(codec.text)
+  use qualified <- column(codec.text)
+  row(#(
     oid,
     TypeFacts(
       name:,
@@ -976,16 +816,5 @@ fn decode_row(row: List(Option(String))) -> Result(#(Int, TypeFacts), Nil) {
       labels: [],
       fields: [],
     ),
-  )
-}
-
-fn get_text(row: List(Option(String)), index: Int) -> Result(String, Nil) {
-  drop(row, index)
-  |> first
-  |> try(to_result(_, Nil))
-}
-
-fn get_integer(row: List(Option(String)), index: Int) -> Result(Int, Nil) {
-  get_text(row, index)
-  |> try(parse)
+  ))
 }

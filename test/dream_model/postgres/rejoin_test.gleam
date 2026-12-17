@@ -14,14 +14,14 @@
 import dream_model/postgres/node.{
   type Node, Empty, IntegerList, NodeList, Record, Token, get_field, items, text,
 }
-import dream_model/postgres/tree.{type Captured, capture, tree_options}
-import dream_model/postgres/wire.{
-  type Connection, Config, close, parse_url, simple_query,
-}
+import dream_model/postgres/tree.{type Captured, capture}
+import dream_postgres/pool.{type Connection}
+import dream_postgres/query.{run_sql}
+import dream_postgres/server_text.{type ServerTextConnection}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, it}
-import fixtures/servers.{default_database}
+import fixtures/tree_schema.{with_tree_schema}
 import fuzz/random.{numbers}
 import gleam/bit_array.{byte_size, from_string}
 import gleam/dict.{values}
@@ -142,7 +142,7 @@ fn kinds() -> List(Kind) {
     Kind(
       "column of a table (catalog names)",
       fn(case_, pad, name) {
-        "create temporary table if not exists t"
+        "create table if not exists t"
         <> to_string(case_)
         <> " ("
         <> quoted(pad)
@@ -160,7 +160,7 @@ fn kinds() -> List(Kind) {
     Kind(
       "column of a table that is not in the result (catalog names)",
       fn(case_, pad, name) {
-        "create temporary table if not exists w"
+        "create table if not exists w"
         <> to_string(case_)
         <> " ("
         <> quoted(pad)
@@ -204,7 +204,7 @@ fn kinds() -> List(Kind) {
     Kind(
       "two table columns, the first one ending at a line end",
       fn(case_, _, _) {
-        "create temporary table if not exists v"
+        "create table if not exists v"
         <> to_string(case_)
         <> " ("
         <> quoted(line_end_name())
@@ -313,28 +313,22 @@ fn long_tokens(tree: Node) -> List(String) {
   }
 }
 
-fn tree_connection(version: Int) -> Connection {
-  let assert Ok(config) = parse_url(servers.url(version, default_database))
-  let assert Ok(connection) =
-    wire.connect(Config(..config, options: tree_options))
-  connection
-}
-
 /// The mismatch of one case, if any.
 fn run_case(
-  connection: Connection,
+  tree_connection: ServerTextConnection,
+  catalog_connection: Connection,
   kind: Kind,
   case_: Int,
   pad: String,
   name: String,
 ) -> List(String) {
   let _ = case kind.setup(case_, pad, name) {
-    "" -> Ok([])
-    setup -> simple_query(connection, setup)
+    "" -> Ok(Nil)
+    setup -> run_sql(setup, catalog_connection)
   }
   let sql = kind.sql(case_, pad, name)
   let label = kind.name <> " " <> to_string(case_) <> " " <> inspect(name)
-  case capture(connection, sql) {
+  case capture(tree_connection, catalog_connection, sql) {
     Ok(captured) -> {
       let found = kind.found(captured)
       case found == kind.expected(pad, name) {
@@ -349,16 +343,23 @@ fn run_case(
 fn kind_case(version: Int, kind: Kind) {
   it(kind.name <> " at and across every break position", fn() {
     // Act
-    let connection = tree_connection(version)
     let failures =
-      flat_map(names_of(kind), fn(name) {
-        map(numbers(1, 63), fn(size) { #(string.repeat("p", size), name) })
+      with_tree_schema(version, "", fn(tree_connection, catalog_connection) {
+        flat_map(names_of(kind), fn(name) {
+          map(numbers(1, 63), fn(size) { #(string.repeat("p", size), name) })
+        })
+        |> index_map(fn(entry, case_) {
+          run_case(
+            tree_connection,
+            catalog_connection,
+            kind,
+            case_,
+            entry.0,
+            entry.1,
+          )
+        })
+        |> list.flatten
       })
-      |> index_map(fn(entry, case_) {
-        run_case(connection, kind, case_, entry.0, entry.1)
-      })
-      |> list.flatten
-    let _ = close(connection)
 
     // Assert
     failures

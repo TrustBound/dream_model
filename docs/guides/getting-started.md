@@ -2,7 +2,7 @@
 
 # Getting started
 
-Your Dream app needs to read and write rows in PostgreSQL. You know the SQL. You do not want to write the decoders, the parameter lists and the error mapping by hand for each query. This guide writes three `.sql` files of a user model, generates the Gleam module, calls it from a controller, and checks the schema when the app starts.
+Your Dream app needs to read and write rows in PostgreSQL. You know the SQL. You do not want to write the row readers and the parameter lists by hand for each query. This guide writes three `.sql` files of a user model, generates the Gleam module, calls it from a controller, and checks the schema when the app starts.
 
 The examples are the files of the end-to-end app in `e2e/model_app`. The tests of dream_model generate its models and run them on PostgreSQL 16, 17, 18 and 19.
 
@@ -32,23 +32,27 @@ In this guide you:
 
 Add dream_model as a dev dependency. The app also needs `dream`, `dream_postgres` and `dream_errors`. The generated modules use only `dream_postgres` and `dream_errors`, and the controllers use `dream`:
 
-### The dev dependency of the end-to-end app <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/gleam.toml#L14-L15"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The dev dependency of the end-to-end app <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/gleam.toml#L21-L22"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```toml
-[dev-dependencies]
 dream_model = ">= 1.0.0 and < 2.0.0"
+
 ```
 
-`gleam add --dev dream_model` writes this line. Add the two packages of the generated modules as dependencies:
+`gleam add --dev dream_model` writes this line. Add the packages of the generated modules as dependencies:
 
-### The dependencies of the generated modules <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/gleam.toml#L11-L12"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The dependencies of the generated modules <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/gleam.toml#L14-L19"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```toml
-dream_errors = ">= 1.0.0 and < 2.0.0"
-dream_postgres = ">= 3.0.0 and < 4.0.0"
+dream_postgres = { git = "https://github.com/TrustBound/dream_postgres.git", ref = "55399ed7b94d44862ffc1b6539d93010f2e52be4" }
+# The generated models name the types of these two packages: the times and
+# dates of gleam_time, and the Uuid of dream_uuid.
+dream_uuid = ">= 1.0.0 and < 2.0.0"
+gleam_time = ">= 1.0.0 and < 2.0.0"
+
 ```
 
-`gleam add dream_postgres dream_errors` writes these lines.
+`gleam add dream_postgres dream_errors dream_uuid gleam_time` writes the lines of your app. A model needs `dream_uuid` only when a query reads or writes a `uuid`. It needs `gleam_time` only when a query reads or writes a time, a date or a timestamp.
 
 You need:
 
@@ -90,7 +94,7 @@ insert into users (email, nickname) values ($1, $2)
 returning id, email, nickname
 ```
 
-`unique: users_email_key` turns a violation of that unique constraint into a `dream_errors.Conflict`, with the cause `Violated(UsersEmailKey, error)`. `UsersEmailKey` is a constructor of the generated type `UserConstraint`, and `error` is the database error. The hint holds no text for a user: the controller writes it.
+`unique: users_email_key` gives the constraint a typed name. A violation of a unique constraint is a `dream_errors.Conflict`, and the generated function `violated(error)` then gives `Some(UsersEmailKey)`. `UsersEmailKey` is a constructor of the generated type `UserConstraint`. The hint holds no text for a user: the controller writes it.
 
 ### Count the users <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user/count.sql"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
@@ -103,7 +107,7 @@ select count(*) as total from users
 
 ## Step 2: Generate the module
 
-Set `DATABASE_URL` to the URL of the database, for example `postgresql://user:password@localhost:5432/app`. Then run the command in the app folder:
+Set `DATABASE_URL` to the URL of the database, for example `postgresql://user:password@localhost:5432/app?sslmode=disable`. With no `sslmode`, the connection uses TLS and checks the certificate of the server. Then run the command in the app folder:
 
 ### Write the modules <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/scripts/generate-models.sh#L6"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
@@ -115,7 +119,7 @@ The command writes `src/app/models/user.gleam` and prints `wrote src/app/models/
 
 The module starts with the record type. Each file that returns `User` must give it the same fields:
 
-### The generated type <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L29-L32"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The generated type <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L32-L35"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 /// A row of create.sql, find.sql, find_by_email.sql, list.sql and search.sql.
@@ -128,53 +132,67 @@ pub type User {
 
 Each `.sql` file gives one function. Its first argument is the connection, and the other arguments are the parameters of the statement:
 
-### The function of find.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L97-L105"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The function of find.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L98-L107"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 /// Generated from find.sql.
-pub fn find(db: Connection, id: Int) -> Result(User, Error(UserCause)) {
-  "select id, email, nickname from users where id = $1"
-  |> query
-  |> parameter(client.int(id))
-  |> returning(user_decoder())
-  |> execute(db)
-  |> one_row("user.find", [])
+pub fn find(
+  connection: Connection,
+  id: Int,
+) -> Result(User, Error(PostgresError)) {
+  query("select id, email, nickname from users where id = $1")
+  |> named("user.find")
+  |> parameter(int, id)
+  |> one(user_row(), connection)
 }
 ```
 
-### The function of create.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L56-L70"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The function of create.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L60-L74"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 /// Generated from create.sql.
 pub fn create(
-  db: Connection,
+  connection: Connection,
   email: String,
   nickname: Option(String),
-) -> Result(User, Error(UserCause)) {
-  "insert into users (email, nickname) values ($1, $2)
-returning id, email, nickname"
-  |> query
-  |> parameter(text(email))
-  |> parameter(nullable(text, nickname))
-  |> returning(user_decoder())
-  |> execute(db)
-  |> one_row("user.create", [#("users_email_key", UsersEmailKey)])
+) -> Result(User, Error(PostgresError)) {
+  query(
+    "insert into users (email, nickname) values ($1, $2)
+returning id, email, nickname",
+  )
+  |> named("user.create")
+  |> parameter(text, email)
+  |> parameter(nullable(text), nickname)
+  |> one(user_row(), connection)
 }
 ```
 
 `create` takes `nickname` as an `Option`, because the statement stores the parameter straight into a column that allows NULL.
 
+`user_row()` is the row reader of the type `User`. The module has one for each record type, and each function that returns the type uses it:
+
+### The row reader of the type <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L159-L164"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+
+```gleam
+fn user_row() -> Row(User) {
+  use id <- column(int)
+  use email <- column(text)
+  use nickname <- column(nullable(text))
+  row(User(id:, email:, nickname:))
+}
+```
+
 ## Step 3: Call the model from a controller
 
-Each function returns `Result(row, dream_errors.Error(UserCause))`, with the shared error of the Dream ecosystem. The error is data: `NotFound`, `Conflict`, `Timeout`, `Unavailable` or `Failed`, each with a message for developers and, except `NotFound`, a cause. The cause of a hinted violation is `Violated(constraint, error)`, and each other cause is `Query(error)`. The controller picks the status and the text of each case. It matches each constructor of `UserConstraint`, so a new `-- unique:` hint does not compile until the controller handles it. It never sends the message, which can name tables, constraints and values:
+Each function returns `Result(row, dream_errors.Error(PostgresError))`, with the shared error of the Dream ecosystem. The error is data: `NotFound`, `Conflict`, `Invalid`, `Retry`, `Unavailable`, `Timeout` or `Failed`, each with a message for developers. The controller picks the status and the text of each case. It asks `violated(error)` for the constraint of a `Conflict`. The match names each constructor of `UserConstraint`, so a new `-- unique:` hint does not compile until the controller handles it. It never sends the message, which can name tables, constraints and values:
 
-### Answer with the user or the error <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/controllers/user_controller.gleam#L14-L49"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### Answer with the user or the error <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/controllers/user_controller.gleam#L15-L50"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 /// Answers with the email of the user, or with the status and the text of
 /// the error.
-pub fn show(db: Connection, id: Int) -> Response {
-  case find(db, id) {
+pub fn show(connection: Connection, id: Int) -> Response {
+  case find(connection, id) {
     Ok(found) -> text_response(200, found.email)
     Error(error) -> error_response(error)
   }
@@ -182,29 +200,29 @@ pub fn show(db: Connection, id: Int) -> Response {
 
 /// Creates a user and answers with the email, or with a 409 when the email
 /// is taken.
-pub fn create(db: Connection, email: String) -> Response {
-  case user.create(db, email, None) {
+pub fn create(connection: Connection, email: String) -> Response {
+  case user.create(connection, email, None) {
     Ok(created) -> text_response(201, created.email)
     Error(error) -> error_response(error)
   }
 }
 
-/// The status and the text of each model error. A violation of a hinted
-/// constraint gives a `Conflict` whose cause is `Violated`, with a
-/// constructor of `UserConstraint`. The match names each constructor, so a
-/// new `-- unique:` hint does not compile until the controller handles it.
-fn error_response(error: Error(UserCause)) -> Response {
-  case error {
-    NotFound(..) -> text_response(404, "User not found")
-    Conflict(cause: Violated(constraint:, ..), ..) ->
-      case constraint {
-        UsersEmailKey -> text_response(409, "Email already taken")
-      }
-    Conflict(cause: Query(..), ..) -> text_response(409, "Conflict")
-    Unavailable(..) -> text_response(503, "Service unavailable")
-    Timeout(..) -> text_response(504, "Timed out")
-    Invalid(..) -> text_response(422, "Invalid input")
-    Failed(..) -> text_response(500, "Internal server error")
+/// The status and the text of each model error. A violation of a unique
+/// constraint gives a `Conflict`, and `violated` gives the constructor of
+/// `UserConstraint` of a hinted constraint. The match names each
+/// constructor, so a new `-- unique:` hint does not compile until the
+/// controller handles it.
+fn error_response(error: Error(PostgresError)) -> Response {
+  case error, violated(error) {
+    NotFound(..), _ -> text_response(404, "User not found")
+    Conflict(..), Some(UsersEmailKey) ->
+      text_response(409, "Email already taken")
+    Conflict(..), None -> text_response(409, "Conflict")
+    Retry(..), _ | Unavailable(..), _ ->
+      text_response(503, "Service unavailable")
+    Timeout(..), _ -> text_response(504, "Timed out")
+    Invalid(..), _ -> text_response(422, "Invalid input")
+    Failed(..), _ -> text_response(500, "Internal server error")
   }
 }
 ```
@@ -223,29 +241,49 @@ The [Errors](errors.md) guide gives every error and its text.
 
 ## Step 4: Check the schema at start-up
 
-Each module holds `schema_fingerprint`: the tables of the module and a hash of their schema at generation time. Give the fingerprints to `client.check_schema` right after the pool starts:
+Each module holds `schema_fingerprint`: the tables of the module and a hash of their schema at generation time. Each model also has `queries()`, with one check for each function. Right after the pool starts, give the fingerprints to `check_schema` and the checks to `verify_queries`. Both are functions of `dream_postgres/boot_check`:
 
-### Compare the models with the database <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/startup.gleam#L11-L20"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### Compare the models with the database <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/startup.gleam#L16-L45"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
-/// Compares the schema fingerprint of each model with the database.
-pub fn check_models(db: Connection) -> Result(Nil, String) {
-  check_schema(db, [
+/// Compares the schema fingerprint of each model with the database, then
+/// checks each query of each model against the database. It runs no query.
+/// An error is the text of each problem, for a log line.
+pub fn check_models(connection: Connection) -> Result(Nil, List(String)) {
+  use Nil <- try(check_fingerprints(connection))
+  check_queries(connection)
+}
+
+fn check_fingerprints(connection: Connection) -> Result(Nil, List(String)) {
+  check_schema(connection, [
     user.schema_fingerprint,
     post.schema_fingerprint,
     sample.schema_fingerprint,
+    oddity.schema_fingerprint,
+    clash.schema_fingerprint,
     database_types.schema_fingerprint,
   ])
-  |> map_error(format_schema_check_error)
+  |> map_error(list.map(_, describe_error))
+}
+
+fn check_queries(connection: Connection) -> Result(Nil, List(String)) {
+  verify_queries(connection, [
+    user.queries(),
+    post.queries(),
+    sample.queries(),
+    oddity.queries(),
+    clash.queries(),
+  ])
+  |> map_error(list.map(_, describe_error))
 }
 ```
 
-When a migration changed a table after the generation, `check_models` returns an error. Stop the app with that message, and generate the modules again:
+When a migration changed a table after the generation, `check_models` returns the text of each problem. Stop the app with the messages, and generate the modules again:
 
-### The message after a new column <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/expected_output.txt#L84"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The result after a new column <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/expected_output.txt#L78"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```text
-| startup.check_models after a new column: Error("The database schema changed after dream_model generated these modules. Regenerate them with dream_model:")
+| startup.check_models after a new column: Error(["failed: app/models/user: the schema of public.users changed after the module was generated; generate it again", "failed: app/models/post: the schema of public.posts, public.users changed after the module was generated; generate it again", "failed: app/models/sample: the schema of public.samples, public.address, public.float_range, public.invite_role, public.membership_role, public.mood, public.place changed after the module was generated; generate it again", "failed: app/models/oddity: the schema of public.oddities, public.address, public.float_multirange, public.many_labels, public.mood, public.odd_label, public.place changed after the module was generated; generate it again", "failed: app/models/database_types: the schema of public.address, public.oddities, public.place, public.samples, public.address, public.float_multirange, public.float_range, public.invite_role, public.many_labels, public.membership_role, public.mood, public.odd_label, public.place changed after the module was generated; generate it again"])
 ```
 
 ## Step 5: Check the modules in CI
@@ -274,5 +312,5 @@ The [CI and schema drift](ci-and-schema-drift.md) guide shows the CI job and the
 - [Why is this column Option?](why-option.md): each NULL decision and what to do
 - [Types](types.md): the Gleam type of each PostgreSQL type
 - [Errors](errors.md): every error that a model function returns
-- [CI and schema drift](ci-and-schema-drift.md): `--check` and `client.check_schema`
+- [CI and schema drift](ci-and-schema-drift.md): `--check` and the start-up check
 - [Command reference](command-reference.md): every option, setting and message

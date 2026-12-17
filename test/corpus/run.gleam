@@ -14,16 +14,22 @@
 //// `write_report` writes them to `build/corpus-results/corpus-NN.json`.
 
 import corpus/sqlc.{type Case, load_cases, rewrite_parameters, split_queries}
+import dream_errors.{type Error}
 import dream_model/nullability.{
-  type Analysis, type Analyzer, DatabaseFailed, TreeFailed, analyze,
+  type Analysis, type AnalysisError, type Analyzer, type Column, type Parameter,
+  DatabaseFailed, TreeFailed, analyze,
 }
 import dream_model/nullability/reason.{Table, column_reason_to_string}
 import dream_model/postgres/tree.{QueryFailed}
-import dream_model/postgres/wire.{
-  type Connection, type WireError, Config, ServerError, get_field, parse_url,
-  simple_query,
-}
+import dream_postgres/error.{type PostgresError, describe_error, sql_state}
+import dream_postgres/pool.{type Connection}
+import dream_postgres/query.{run_sql}
+import dream_postgres/sql_state.{sql_state_to_string}
 import fixtures/servers.{database_name, default_database, url}
+import fixtures/text_runner.{
+  type TextParameter, TextParameter, in_rolled_back_transaction, null_flags,
+  text_rows,
+}
 import fuzz/random.{type Random}
 import gleam/dict.{type Dict, new, to_list, upsert}
 import gleam/int.{compare, to_string}
@@ -31,7 +37,7 @@ import gleam/list.{
   append, filter, filter_map, find, fold, key_find, key_set, length, reverse,
   sort, zip,
 }
-import gleam/option.{type Option, None, Some}
+import gleam/option.{type Option, Some}
 import gleam/result.{map_error, try}
 import gleam/string.{join, starts_with}
 import simplifile.{type FileError, create_directory_all, write}
@@ -153,32 +159,36 @@ fn recreate_database(version: Int, create: Bool) -> Result(Nil, String) {
   let database = database()
   let admin = servers.connect(version, default_database)
   let done = {
-    use _ <- try(simple_query(
-      admin,
+    use _ <- try(run_sql(
       "drop database if exists " <> database <> " with (force)",
+      admin,
     ))
     case create {
       // FILE_COPY does not write the template database into the WAL, so
       // the many databases of a run do not fill the disk with WAL.
       True ->
-        simple_query(
-          admin,
+        run_sql(
           "create database " <> database <> " strategy = file_copy",
+          admin,
         )
-      False -> Ok([])
+      False -> Ok(Nil)
     }
   }
-  let _ = wire.close(admin)
-  done |> result.replace(Nil) |> map_error(wire.error_to_string)
+  servers.close(admin)
+  done |> map_error(describe_error)
 }
 
+/// Connects to the database of the corpus run, and sets the statement
+/// timeout of its session.
 fn connect_with_timeout(version: Int) -> Result(Connection, String) {
-  parse_url(url(version, database()))
-  |> result.map(fn(config) {
-    Config(..config, options: "-c statement_timeout=3000")
-  })
-  |> try(wire.connect)
-  |> map_error(wire.error_to_string)
+  let connection = servers.connect(version, database())
+  case run_sql("set statement_timeout = 3000", connection) {
+    Ok(Nil) -> Ok(connection)
+    Error(error) -> {
+      servers.close(connection)
+      Error(describe_error(error))
+    }
+  }
 }
 
 fn update_stats(state: State, change: fn(Stats) -> Stats) -> State {
@@ -210,7 +220,7 @@ fn run_case(state: State, version: Int, corpus_case: Case) -> State {
       add_finding(state, corpus_case.directory <> ": " <> message)
     Ok(connection) -> {
       let state = load_schema(state, version, connection, corpus_case)
-      let _ = wire.close(connection)
+      servers.close(connection)
       state
     }
   }
@@ -222,7 +232,7 @@ fn load_schema(
   connection: Connection,
   corpus_case: Case,
 ) -> State {
-  case simple_query(connection, corpus_case.schema) {
+  case run_sql(corpus_case.schema, connection) {
     Error(_) ->
       update_stats(state, fn(stats) {
         Stats(..stats, schema_failed: stats.schema_failed + 1)
@@ -252,7 +262,7 @@ fn run_queries(
           let #(state, analyzed, analyzer) = folded
           analyze_query(state, analyzer, corpus_case, named, analyzed)
         })
-      let _ = nullability.close(analyzer)
+      nullability.close(analyzer)
       let analyzed = reverse(analyzed)
       random.numbers(0, 3)
       |> fold(state, fn(state, round) {
@@ -271,7 +281,7 @@ fn run_round(
   analyzed: List(Analyzed),
   round: Int,
 ) -> State {
-  let _ = simple_query(connection, "set session_replication_role = replica")
+  let _ = run_sql("set session_replication_role = replica", connection)
   let state = case round > 0 {
     True -> fill(state, connection)
     False -> state
@@ -320,15 +330,28 @@ fn decide(
       [Analyzed(name, sql, analysis)],
       analyzer,
     )
-    Error(DatabaseFailed(ServerError(_)))
-    | Error(TreeFailed(QueryFailed(ServerError(_)))) -> #(
+    Error(error) ->
+      count_failure(state, analyzer, corpus_case, name, sql, error)
+  }
+}
+
+fn count_failure(
+  state: State,
+  analyzer: Analyzer,
+  corpus_case: Case,
+  name: String,
+  sql: String,
+  error: AnalysisError,
+) -> #(State, List(Analyzed), Analyzer) {
+  case rejected_by_postgres(error) {
+    True -> #(
       update_stats(state, fn(stats) {
         Stats(..stats, rejected_by_postgres: stats.rejected_by_postgres + 1)
       }),
       [],
       analyzer,
     )
-    Error(error) -> #(
+    False -> #(
       update_stats(state, fn(stats) {
         Stats(..stats, analysis_crashes: stats.analysis_crashes + 1)
       })
@@ -344,6 +367,16 @@ fn decide(
       [],
       analyzer,
     )
+  }
+}
+
+/// Whether the failure is an error that PostgreSQL itself sent, for
+/// example for a query it rejects.
+fn rejected_by_postgres(error: AnalysisError) -> Bool {
+  case error {
+    DatabaseFailed(error) | TreeFailed(QueryFailed(error)) ->
+      option.is_some(sql_state(error))
+    _ -> False
   }
 }
 
@@ -381,21 +414,43 @@ fn execute(
   corpus_case: Case,
   query: Analyzed,
 ) -> State {
-  let parameters =
-    list.map(query.analysis.parameters, fn(parameter) {
-      key_find(parameter_values, parameter.type_oid)
-      |> result.unwrap("1")
-      |> Some
-    })
-  let ran = {
-    use _ <- try(simple_query(connection, "begin"))
-    wire.execute(connection, query.sql, parameters)
-  }
-  let _ = simple_query(connection, "rollback")
-  case ran {
+  case run_query(connection, query) {
     Error(error) -> count_timeout(state, error_code(error))
     Ok(rows) -> check_rows(state, corpus_case, query, rows)
   }
+}
+
+/// Runs the query inside a transaction that is rolled back. Each row gives
+/// whether each of its columns is NULL.
+fn run_query(
+  connection: Connection,
+  query: Analyzed,
+) -> Result(List(List(Bool)), Error(PostgresError)) {
+  in_rolled_back_transaction(connection, null_flags_of(_, query))
+  |> result.flatten
+}
+
+fn null_flags_of(
+  connection: Connection,
+  query: Analyzed,
+) -> Result(List(List(Bool)), Error(PostgresError)) {
+  null_flags(
+    connection,
+    query.sql,
+    list.map(query.analysis.parameters, text_parameter),
+    list.map(query.analysis.columns, column_type),
+  )
+}
+
+fn column_type(column: Column) -> Int {
+  column.type_oid
+}
+
+fn text_parameter(parameter: Parameter) -> TextParameter {
+  let value =
+    key_find(parameter_values, parameter.type_oid)
+    |> result.unwrap("1")
+  TextParameter(type_oid: parameter.type_oid, value: Some(value))
 }
 
 /// A run that the statement timeout stopped is counted; a run that fails
@@ -410,18 +465,17 @@ fn count_timeout(state: State, code: String) -> State {
   }
 }
 
-fn error_code(error: WireError) -> String {
-  case error {
-    ServerError(fields) -> get_field(fields, "C") |> result.unwrap("")
-    _ -> ""
-  }
+fn error_code(error: Error(PostgresError)) -> String {
+  sql_state(error)
+  |> option.map(sql_state_to_string)
+  |> option.unwrap("")
 }
 
 fn check_rows(
   state: State,
   corpus_case: Case,
   query: Analyzed,
-  rows: List(List(Option(String))),
+  rows: List(List(Bool)),
 ) -> State {
   let state =
     update_stats(state, fn(stats) {
@@ -431,29 +485,39 @@ fn check_rows(
         rows: stats.rows + length(rows),
       )
     })
-  fold(rows, state, fn(state, row) {
-    let broken =
-      zip(query.analysis.columns, row)
-      |> find(fn(pair) { pair.1 == None && { pair.0 }.not_null })
-    case broken {
-      Error(Nil) -> state
-      Ok(#(column, _)) ->
-        update_stats(state, fn(stats) {
-          Stats(..stats, breaks: stats.breaks + 1)
-        })
-        |> add_finding(
-          corpus_case.directory
-          <> " "
-          <> query.name
-          <> ": '"
-          <> column.name
-          <> "' typed never NULL ("
-          <> column_reason_to_string(column.reason)
-          <> ") but NULL came back\n  query: "
-          <> query.sql,
-        )
-    }
-  })
+  fold(rows, state, fn(state, row) { check_row(state, corpus_case, query, row) })
+}
+
+fn check_row(
+  state: State,
+  corpus_case: Case,
+  query: Analyzed,
+  row: List(Bool),
+) -> State {
+  let broken =
+    zip(query.analysis.columns, row)
+    |> find(is_null_in_not_null_column)
+  case broken {
+    Error(Nil) -> state
+    Ok(#(column, _)) ->
+      update_stats(state, fn(stats) { Stats(..stats, breaks: stats.breaks + 1) })
+      |> add_finding(
+        corpus_case.directory
+        <> " "
+        <> query.name
+        <> ": '"
+        <> column.name
+        <> "' typed never NULL ("
+        <> column_reason_to_string(column.reason)
+        <> ") but NULL came back\n  query: "
+        <> query.sql,
+      )
+  }
+}
+
+fn is_null_in_not_null_column(pair: #(Column, Bool)) -> Bool {
+  let #(column, is_null) = pair
+  is_null && column.not_null
 }
 
 // --- Random rows -----------------------------------------------------------
@@ -472,7 +536,7 @@ type FillColumn {
 /// Adds 1 to 4 random rows to every table; a row that PostgreSQL rejects
 /// is left out.
 fn fill(state: State, connection: Connection) -> State {
-  let rows = simple_query(connection, columns_sql) |> result.unwrap([])
+  let rows = text_rows(connection, columns_sql, 8) |> result.unwrap([])
   let tables = group_columns(rows)
   let #(count, generator) = random.between(state.random, 1, 4)
   let generator =
@@ -482,7 +546,7 @@ fn fill(state: State, connection: Connection) -> State {
       |> fold(generator, fn(generator, _) {
         let #(statement, generator) =
           insert_row(generator, connection, schema_name, table_name, columns)
-        let _ = simple_query(connection, statement)
+        let _ = run_sql(statement, connection)
         generator
       })
     })
@@ -510,7 +574,7 @@ fn group_columns(
           FillColumn(
             name:,
             type_name:,
-            not_null: not_null == "t",
+            not_null: not_null == "true",
             type_kind:,
             type_oid:,
             generated: generated != "",
@@ -594,9 +658,10 @@ fn enum_value(
   type_oid: String,
 ) -> #(String, Random) {
   let labels =
-    simple_query(
+    text_rows(
       connection,
       "select enumlabel from pg_enum where enumtypid = " <> type_oid,
+      1,
     )
     |> result.unwrap([])
     |> filter_map(fn(row) {

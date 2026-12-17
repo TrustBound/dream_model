@@ -3,11 +3,11 @@
 //// text that breaks into the exact lines of the notice.
 
 import dream_model/postgres/tree.{capture}
-import dream_model/postgres/wire.{close, simple_query}
+import dream_postgres/server_text.{describe as describe_bytes}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, it}
-import fixtures/servers.{tree_connection}
+import fixtures/tree_schema.{with_tree_schema}
 import fixtures/wide_names.{wide_names}
 import gleam/string.{join, repeat}
 import matchers/be_read_back_exactly.{be_read_back_exactly}
@@ -16,15 +16,17 @@ import matchers/extract_result_names.{extract_result_names}
 const joint_names =
   "select 1 as \"a)\", 2 as \"a):colnames\", 3 as \"x}:location\", 4 as \":inh\", 5 as \"p):x\""
 
+const checked_view_setup =
+  "create table checked_base (a int, b text); create table checked_log (a int); create view checked_view as select a, b from checked_base where a > 0 with check option; create rule checked_also as on insert to checked_view do also insert into checked_log values (new.a)"
+
 pub fn tests(version: Int) -> TestSuite {
   describe("hostile names on PostgreSQL", [
     it("gives each name that ends in ) or } exactly", fn() {
-      // Arrange
-      let connection = tree_connection(version)
-
       // Act
-      let captured = capture(connection, joint_names)
-      let _ = close(connection)
+      let captured =
+        with_tree_schema(version, "", fn(tree_connection, catalog_connection) {
+          capture(tree_connection, catalog_connection, joint_names)
+        })
 
       // Assert
       captured
@@ -34,12 +36,11 @@ pub fn tests(version: Int) -> TestSuite {
       |> or_fail_with("Expected each name")
     }),
     it("reads back the lines of names that end in ) or } exactly", fn() {
-      // Arrange
-      let connection = tree_connection(version)
-
       // Act
-      let described = wire.describe(connection, joint_names)
-      let _ = close(connection)
+      let described =
+        with_tree_schema(version, "", fn(tree_connection, _catalog_connection) {
+          describe_bytes(tree_connection, <<joint_names:utf8>>)
+        })
 
       // Assert
       described
@@ -49,7 +50,6 @@ pub fn tests(version: Int) -> TestSuite {
     }),
     it("gives names of 31 braces, parentheses and newlines exactly", fn() {
       // Arrange
-      let connection = tree_connection(version)
       let sql =
         "select 1 as \""
         <> repeat("}", 31)
@@ -62,8 +62,10 @@ pub fn tests(version: Int) -> TestSuite {
         <> "\""
 
       // Act
-      let captured = capture(connection, sql)
-      let _ = close(connection)
+      let captured =
+        with_tree_schema(version, "", fn(tree_connection, catalog_connection) {
+          capture(tree_connection, catalog_connection, sql)
+        })
 
       // Assert
       captured
@@ -81,7 +83,6 @@ pub fn tests(version: Int) -> TestSuite {
     }),
     it("gives the name of a column under 30 nested subqueries", fn() {
       // Arrange
-      let connection = tree_connection(version)
       let sql =
         "select * from "
         <> repeat("(select * from ", 30)
@@ -89,8 +90,10 @@ pub fn tests(version: Int) -> TestSuite {
         <> repeat(") as \"e}\"", 30)
 
       // Act
-      let captured = capture(connection, sql)
-      let _ = close(connection)
+      let captured =
+        with_tree_schema(version, "", fn(tree_connection, catalog_connection) {
+          capture(tree_connection, catalog_connection, sql)
+        })
 
       // Assert
       captured
@@ -101,18 +104,18 @@ pub fn tests(version: Int) -> TestSuite {
     }),
     it("gives 17 column names of 38 parentheses", fn() {
       // Arrange
-      let connection = tree_connection(version)
-      let _ =
-        simple_query(
-          connection,
-          "create temporary table wide (\""
-            <> join(wide_names, "\" int, \"")
-            <> "\" int)",
-        )
+      let setup =
+        "create table wide (\"" <> join(wide_names, "\" int, \"") <> "\" int)"
 
       // Act
-      let captured = capture(connection, "select * from wide")
-      let _ = close(connection)
+      let captured =
+        with_tree_schema(
+          version,
+          setup,
+          fn(tree_connection, catalog_connection) {
+            capture(tree_connection, catalog_connection, "select * from wide")
+          },
+        )
 
       // Assert
       captured
@@ -124,18 +127,17 @@ pub fn tests(version: Int) -> TestSuite {
     it(
       "reads back the lines of a write through a view with a check option and a rule exactly",
       fn() {
-        // Arrange
-        let connection = tree_connection(version)
-        let _ =
-          simple_query(
-            connection,
-            "create temporary table checked_base (a int, b text); create temporary table checked_log (a int); create temporary view checked_view as select a, b from checked_base where a > 0 with check option; create rule checked_also as on insert to checked_view do also insert into checked_log values (new.a)",
-          )
-
         // Act
         let described =
-          wire.describe(connection, "insert into checked_view values ($1, $2)")
-        let _ = close(connection)
+          with_tree_schema(
+            version,
+            checked_view_setup,
+            fn(tree_connection, _catalog_connection) {
+              describe_bytes(tree_connection, <<
+                "insert into checked_view values ($1, $2)":utf8,
+              >>)
+            },
+          )
 
         // Assert
         described

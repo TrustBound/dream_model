@@ -7,9 +7,8 @@
 //// equal e2e/model_app/expected_output.txt.
 ////
 //// The copy needs the packages of the app in build/e2e/model_app/build:
-//// `sh scripts/stand-ins.sh` puts them there until dream_postgres 3.0.0
-//// and Dream 3.0.0 are on Hex. Each version has its own copy, so the
-//// versions can run at the same time. A copy gets the build folder of
+//// `sh scripts/e2e-packages.sh` puts them there. Each version has its own
+//// copy, so the versions can run at the same time. A copy gets the build folder of
 //// build/e2e/model_app once, and again when its packages.toml is not the
 //// same. The tests of one version run one at a time.
 
@@ -272,7 +271,7 @@ fn require_packages(copy: String) -> Result(Nil, String) {
       }
     Error(_) ->
       Error(
-        "the end-to-end app has no packages; run `sh scripts/stand-ins.sh` first",
+        "the end-to-end app has no packages; run `sh scripts/e2e-packages.sh` first",
       )
   }
 }

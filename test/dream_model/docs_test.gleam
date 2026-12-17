@@ -4,9 +4,7 @@
 //// of `test/snippets/types` gives the fields that docs/guides/types.md
 //// tells, on the generator database.
 
-import dream_model/generator/gleam_type.{
-  type GleamType, IntType, StringType, TimestampType,
-}
+import dream_model/generator/gleam_type.{type GleamType}
 import dream_model/generator/model.{Unit}
 import dream_model/generator/query.{Model, Problem, RecordOutput}
 import dream_model/nullability.{type Analysis, close, connect}
@@ -27,6 +25,7 @@ import dream_test/unit.{type UnitNode, describe, group, it}
 import fixtures/attack_database.{database}
 import fixtures/model_database
 import fixtures/servers
+import fixtures/standard_types.{int_type, text_type, timestamp_type}
 import gleam/int.{to_string}
 import gleam/list.{filter}
 import gleam/result.{replace, replace_error, try}
@@ -425,16 +424,16 @@ fn type_test(
 fn type_cases() -> List(#(String, List(#(String, GleamType, Bool)))) {
   [
     #("finite_rows.sql", [
-      #("id", IntType, False),
-      #("happened_at", TimestampType, True),
+      #("id", int_type, False),
+      #("happened_at", timestamp_type, True),
     ]),
     #("time_as_text.sql", [
-      #("id", IntType, False),
-      #("happened_at", StringType, True),
+      #("id", int_type, False),
+      #("happened_at", text_type, True),
     ]),
-    #("vector_as_text.sql", [
-      #("id", IntType, False),
-      #("embedding", StringType, True),
+    #("cube_as_text.sql", [
+      #("id", int_type, False),
+      #("shape", text_type, True),
     ]),
   ]
 }
@@ -498,7 +497,7 @@ fn hint_tests(version: Int) -> List(UnitNode) {
           Problem(
             file,
             2,
-            "the parameter name 'many_rows' is a name that the generated function uses itself: its connection, a module, a helper or a decoder; choose another name",
+            "the parameter name 'connection' is a name that the generated function uses itself: its connection; choose another name",
           ),
         ]),
       )

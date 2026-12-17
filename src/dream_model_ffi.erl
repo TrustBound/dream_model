@@ -1,11 +1,6 @@
-%% Helpers for the generator and the command: the SHA-256 hash of the
-%% schema fingerprint, the command line, programs and the environment.
+%% Helpers for the command: the command line, programs and the environment.
 -module(dream_model_ffi).
--export([sha256_hex/1, arguments/0, run/3, read_environment_variable/1]).
-
-%% The SHA-256 hash of a text, as 64 lowercase hexadecimal digits.
-sha256_hex(Text) ->
-    binary:encode_hex(crypto:hash(sha256, Text), lowercase).
+-export([arguments/0, run/3, read_environment_variable/1]).
 
 %% The arguments after `gleam run -m dream_model --`.
 arguments() ->

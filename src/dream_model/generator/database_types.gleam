@@ -3,30 +3,26 @@
 //// models of the folder use.
 ////
 //// - An enum is a custom type with one constructor for each label, in the
-////   order of the database. The module has a function that gives the
-////   label of a value (`mood_to_string`), one that gives the value of a
-////   label (`mood_from_string`), the value function of a parameter
-////   (`mood`) and the decoder of a column (`mood_decoder`).
+////   order of the database. The module has its codec (`mood_codec`), which
+////   reads a column and writes a parameter.
 //// - A composite type is a record with one field for each field of the
 ////   type, each an `Option`: PostgreSQL cannot forbid NULL in a field of a
-////   composite type. The module has the value function of a parameter
-////   (`address`), which sends the fields in order with
-////   `client.composite`, and the decoder of a column (`address_decoder`).
+////   composite type. The module has its codec (`address_codec`), which
+////   reads the fields in order and writes them in order.
 ////
 //// The constructors of every type share one module. A label whose
 //// constructor another type of the module also has gets the type name
 //// before it, for example `InviteRoleOwner`, and the command says so.
 
 import dream_model/generator/gleam_type.{
-  type Generated, GeneratedEnum, GeneratedRecord, function_base, label_variant,
-  local_decoder_text, local_encoder_text, local_type_text,
+  type Generated, GeneratedEnum, GeneratedRecord, codec_suffix, function_base,
+  label_variant, local_codec_text, local_type_text, standard_modules,
 }
 import dream_model/generator/model.{
   type Unit, reserved_type_names, string_literal, types_folder,
 }
 import dream_model/generator/query.{type Problem, type Query, Problem}
 import dream_model/generator/unqualified.{Import, unqualify}
-import gleam/int.{to_string}
 import gleam/list.{
   any, contains, count, filter, filter_map, find, flat_map, index_map, sort,
   unique,
@@ -52,10 +48,16 @@ pub type TypesModule {
 /// The file name of the module, in each folder of models.
 pub const file_name = "database_types.gleam"
 
-/// The names that a function of the module cannot take: the modules that
-/// it imports, and its fingerprint.
-const reserved_function_names = [
-  "client", "decode", "dict", "option", "schema_fingerprint",
+/// The end of the name of the function that gives the fields of a value
+/// of a composite type.
+const fields_suffix = "_fields"
+
+/// The modules of dream_postgres that the module can import, besides the
+/// modules of the standard codecs: the path and the alias of each.
+const api_modules = [
+  #("dream_postgres/boot_check", "boot_check"),
+  #("dream_postgres/codec", "codec"),
+  #("dream_postgres/row", "row"),
 ]
 
 /// The constructors that a constructor of the module cannot take: the
@@ -201,25 +203,21 @@ fn render_types(
       ..flat_map(types, render_type(_, constructors))
     ]
     |> join("\n\n")
-  let imports = [
-    Import(
-      path: "dream_postgres/client",
-      alias: "client",
-      constructors: ["SchemaFingerprint"],
-      records: [],
-    ),
-    Import(
-      path: "gleam/dynamic/decode",
-      alias: "decode",
-      constructors: [],
-      records: [],
-    ),
-    Import(path: "gleam/dict", alias: "dict", constructors: [], records: []),
-  ]
+  let imports =
+    list.append(api_modules, standard_modules())
+    |> unique
+    |> list.map(fn(entry) {
+      let constructors = case entry.1 {
+        "boot_check" -> ["SchemaFingerprint"]
+        _ -> []
+      }
+      Import(path: entry.0, alias: entry.1, constructors:, records: [])
+    })
   let #(import_lines, code) = unqualify(code, imports)
-  let option_import = case any(types, is_composite) {
-    True -> ["import gleam/option.{type Option}"]
-    False -> []
+  let option_import = case any(types, is_composite), any(types, has_fields) {
+    True, True -> ["import gleam/option.{type Option, None}"]
+    True, False -> ["import gleam/option.{type Option}"]
+    False, _ -> []
   }
   let import_text =
     list.append(import_lines, option_import)
@@ -239,10 +237,18 @@ fn is_composite(found: Generated) -> Bool {
   }
 }
 
+fn has_fields(found: Generated) -> Bool {
+  case found {
+    GeneratedRecord(definition) -> definition.fields != []
+    _ -> False
+  }
+}
+
 // --- Names -----------------------------------------------------------------
 
-/// Refuses two types with one Gleam name, a type name of the prelude, and
-/// a function name that another function of the module or an import uses.
+/// Refuses two types with one Gleam name and a type name of the prelude.
+/// The functions of two types never share a name, because each name is the
+/// name of its type with `_codec` or `_fields` after it.
 fn check_names(
   units: List(Unit),
   types: List(Generated),
@@ -282,46 +288,10 @@ fn check_names(
         False -> Error(Nil)
       }
     })
-  let functions = flat_map(types, function_names)
-  let clashing =
-    filter_map(types, fn(found) {
-      let own = function_names(found)
-      let taken =
-        filter(own, fn(function) {
-          contains(reserved_function_names, function)
-          || count(functions, fn(other) { other == function }) > 1
-        })
-      case taken {
-        [] -> Error(Nil)
-        [function, ..] ->
-          Ok(problem(
-            units,
-            found,
-            "the type "
-              <> sql_name(found)
-              <> " gives the function "
-              <> function
-              <> ", which another type or an import of the module database_types also has; rename the type",
-          ))
-      }
-    })
-  case same, list.append(reserved, clashing) {
+  case same, reserved {
     [], [] -> Ok(Nil)
     [], problems -> Error(problems)
     problems, _ -> Error(problems)
-  }
-}
-
-fn function_names(found: Generated) -> List(String) {
-  let base = function_base(type_name(found))
-  case found {
-    GeneratedEnum(..) -> [
-      base <> "_to_string",
-      base <> "_from_string",
-      base,
-      base <> "_decoder",
-    ]
-    GeneratedRecord(..) -> [base, base <> "_decoder"]
   }
 }
 
@@ -433,9 +403,9 @@ fn render_fingerprint(
   "/// The tables and composite types that the types of this module come
 /// from, the types that their queries use, and the fingerprint of their
 /// schema when dream_model generated the module. Give it to
-/// `client.check_schema` when the application starts, next to the
+/// `boot_check.check_schema` when the application starts, next to the
 /// fingerprints of the model modules.
-pub const schema_fingerprint = client.SchemaFingerprint(
+pub const schema_fingerprint = boot_check.SchemaFingerprint(
   module: " <> string_literal(module) <> ",
   tables: [" <> join(list.map(relations, string_literal), ", ") <> "],
   types: [" <> join(list.map(types, string_literal), ", ") <> "],
@@ -450,7 +420,6 @@ fn render_type(
   case found {
     GeneratedEnum(definition) -> {
       let name = definition.type_name
-      let base = function_base(name)
       let pairs =
         list.map(definition.labels, fn(label) {
           #(
@@ -458,7 +427,8 @@ fn render_type(
             constructor_of(constructors, definition.sql_name, label),
           )
         })
-      let first = list.first(pairs) |> result.map(fn(pair) { pair.1 })
+      let values =
+        list.map(pairs, fn(pair) { "#(" <> pair.1 <> ", " <> pair.0 <> ")" })
       [
         "/// The enum "
           <> definition.sql_name
@@ -467,83 +437,42 @@ fn render_type(
           <> " {\n"
           <> join(list.map(pairs, fn(pair) { "  " <> pair.1 }), "\n")
           <> "\n}",
-        "/// Returns the label of a value of "
-          <> name
-          <> ".\npub fn "
-          <> base
-          <> "_to_string(value: "
-          <> name
-          <> ") -> String {\n  case value {\n"
-          <> join(
-          list.map(pairs, fn(pair) { "    " <> pair.1 <> " -> " <> pair.0 }),
-          "\n",
-        )
-          <> "\n  }\n}",
-        "/// Returns the value of "
-          <> name
-          <> " of a label, or `Error(Nil)` for a text that is not a label.\npub fn "
-          <> base
-          <> "_from_string(label: String) -> Result("
-          <> name
-          <> ", Nil) {\n  case label {\n"
-          <> join(
-          list.map(pairs, fn(pair) {
-            "    " <> pair.0 <> " -> Ok(" <> pair.1 <> ")"
-          }),
-          "\n",
-        )
-          <> "\n    _ -> Error(Nil)\n  }\n}",
-        "/// Returns the parameter value of a value of "
-          <> name
-          <> ".\npub fn "
-          <> base
-          <> "(value: "
-          <> name
-          <> ") -> client.Value {\n  client.text("
-          <> base
-          <> "_to_string(value))\n}",
-        "/// Decodes a column of the enum "
+        "/// The codec of the enum "
           <> definition.sql_name
-          <> ". A label that the type does not know fails the decoder.\npub fn "
-          <> base
-          <> "_decoder() -> decode.Decoder("
+          <> ". A query that uses it checks the labels against the database before it runs.\npub fn "
+          <> function_base(name)
+          <> codec_suffix
+          <> "() -> codec.Codec("
           <> name
-          <> ") {\n  use label <- decode.then(decode.string)\n  case "
-          <> base
-          <> "_from_string(label) {\n    Ok(value) -> decode.success(value)\n    Error(Nil) -> decode.failure("
-          <> result.unwrap(first, "")
+          <> ") {\n  codec.enum("
+          <> string_literal(definition.name)
           <> ", "
-          <> string_literal(name)
-          <> ")\n  }\n}",
+          <> { list.first(values) |> result.unwrap("") }
+          <> ", ["
+          <> join(list.drop(values, 1), ", ")
+          <> "])\n}",
       ]
     }
     GeneratedRecord(definition) -> {
       let name = definition.type_name
+      let base = function_base(name)
       let fields =
         list.map(definition.fields, fn(field) {
           field.0 <> ": Option(" <> local_type_text(field.1) <> ")"
         })
       let uses =
-        index_map(definition.fields, fn(field, index) {
-          "  use "
+        list.map(definition.fields, fn(field) {
+          "      use "
           <> field.0
-          <> " <- decode.field("
-          <> to_string(index)
-          <> ", decode.optional("
-          <> local_decoder_text(
-            field.1,
-            string_literal(definition.sql_name <> "." <> field.0),
-          )
-          <> "))"
+          <> " <- row.column("
+          <> field_codec(field.1)
+          <> ")\n"
         })
       let labels = list.map(definition.fields, fn(field) { field.0 <> ":" })
+      let empty = list.map(definition.fields, fn(field) { field.0 <> ": None" })
       let values =
         list.map(definition.fields, fn(field) {
-          "client.nullable("
-          <> local_encoder_text(field.1)
-          <> ", value."
-          <> field.0
-          <> ")"
+          "codec.field(" <> field_codec(field.1) <> ", value." <> field.0 <> ")"
         })
       // A composite type with no fields does not use the value.
       let value_name = case values {
@@ -559,36 +488,45 @@ fn render_type(
           <> name
           <> arguments(fields)
           <> "\n}",
-        "/// Returns the parameter value of a value of "
-          <> name
-          <> ": each field in the order of the composite type "
+        "/// The codec of the composite type "
           <> definition.sql_name
-          <> ", and NULL for a field that is `None`.\npub fn "
-          <> function_base(name)
+          <> ". It reads and writes the fields in the order of the type.\npub fn "
+          <> base
+          <> codec_suffix
+          <> "() -> codec.Codec("
+          <> name
+          <> ") {\n  row.composite(\n    "
+          <> string_literal(definition.name)
+          <> ",\n    read: {\n"
+          <> concat(uses)
+          <> "      row.row("
+          <> name
+          <> arguments(labels)
+          <> ")\n    },\n    write: "
+          <> base
+          <> fields_suffix
+          <> ",\n    placeholder: "
+          <> name
+          <> arguments(empty)
+          <> ",\n  )\n}",
+        "fn "
+          <> base
+          <> fields_suffix
           <> "("
           <> value_name
           <> ": "
           <> name
-          <> ") -> client.Value {\n  client.composite("
+          <> ") -> List(codec.Field) {\n  "
           <> composite_fields(values)
-          <> ")\n}",
-        "/// Decodes a column of the composite type "
-          <> definition.sql_name
-          <> ".\npub fn "
-          <> function_base(name)
-          <> "_decoder() -> decode.Decoder("
-          <> name
-          <> ") {\n"
-          <> join(
-          list.append(uses, [
-            "  decode.success(" <> name <> arguments(labels) <> ")",
-          ]),
-          "\n",
-        )
           <> "\n}",
       ]
     }
   }
+}
+
+/// The codec of a field of a composite type, which can be NULL.
+fn field_codec(field_type: gleam_type.GleamType) -> String {
+  gleam_type.optional_codec_text(local_codec_text(field_type), True)
 }
 
 /// The list of the field values of a composite value, one on each line.

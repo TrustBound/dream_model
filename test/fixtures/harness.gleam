@@ -5,13 +5,18 @@
 ////
 //// Each run is inside a transaction that is rolled back.
 
+import dream_errors.{type Error}
 import dream_model/nullability.{
-  type Analysis, type Column, broken_promise_to_string, check_row,
+  type Analysis, type Column, type Parameter, broken_promise_to_string,
+  check_row,
 }
 import dream_model/nullability/reason.{NotNullHint}
-import dream_model/postgres/wire.{
-  type Connection, type WireError, ServerError, error_to_string, execute,
-  get_field, simple_query,
+import dream_postgres/error.{type PostgresError, describe_error, sql_state}
+import dream_postgres/pool.{type Connection}
+import dream_postgres/query.{run_sql}
+import dream_postgres/sql_state.{sql_state_to_string}
+import fixtures/text_runner.{
+  type TextParameter, TextParameter, in_rolled_back_transaction, null_flags,
 }
 import gleam/list.{
   append, contains, filter, filter_map, flat_map, index_map, length, repeat,
@@ -123,14 +128,13 @@ fn check_run(
   parameters: List(Option(String)),
   reset: String,
 ) -> Result(Found, String) {
-  let ran = run(connection, sql, setup, parameters, reset)
-  rollback(connection)
+  let ran = run(connection, analysis, sql, setup, parameters, reset)
   case ran {
     Error(error) ->
       case contains(rejected_by_data, code(error)) {
         True -> Ok(Found([], []))
         False ->
-          Error("run failed on " <> label <> ": " <> error_to_string(error))
+          Error("run failed on " <> label <> ": " <> describe_error(error))
       }
     Ok(rows) -> Ok(check_rows(analysis.columns, rows, name, label, parameters))
   }
@@ -198,8 +202,7 @@ fn check_parameters(
     [] -> repeat(Some("1"), length(analysis.parameters))
     _ -> base
   }
-  let base_run = run(connection, sql, data_set.1, base, reset)
-  rollback(connection)
+  let base_run = run(connection, analysis, sql, data_set.1, base, reset)
   case base_run {
     Ok(_) ->
       check_null_parameters(connection, analysis, sql, data_set, base, reset)
@@ -225,8 +228,7 @@ fn check_null_parameters(
           False -> value
         }
       })
-    let ran = run(connection, sql, data_set.1, parameters, reset)
-    rollback(connection)
+    let ran = run(connection, analysis, sql, data_set.1, parameters, reset)
     case ran {
       Error(error) ->
         case contains(null_rejected, code(error)) {
@@ -235,7 +237,7 @@ fn check_null_parameters(
               "$"
               <> inspect(parameter.position)
               <> " typed Option but PostgreSQL rejected NULL: "
-              <> error_to_string(error),
+              <> describe_error(error),
             )
           False -> Error(Nil)
         }
@@ -244,30 +246,60 @@ fn check_null_parameters(
   })
 }
 
+/// Runs the statement inside a transaction that is rolled back, after the
+/// reset and the setup of the data set. Each row gives `None` for a NULL
+/// column and `Some("")` for any other value: the checks read only
+/// whether a column is NULL.
 fn run(
   connection: Connection,
+  analysis: Analysis,
   sql: String,
   setup: String,
   parameters: List(Option(String)),
   reset: String,
-) -> Result(List(List(Option(String))), WireError) {
-  use _ <- try(simple_query(connection, "begin"))
-  use _ <- try(simple_query(connection, reset))
-  use _ <- try(case setup {
-    "" -> Ok([])
-    _ -> simple_query(connection, setup)
+) -> Result(List(List(Option(String))), Error(PostgresError)) {
+  in_rolled_back_transaction(connection, fn(held) {
+    use _ <- try(run_unless_empty(reset, held))
+    use _ <- try(run_unless_empty(setup, held))
+    null_flags(
+      held,
+      sql,
+      zip(analysis.parameters, parameters) |> list.map(text_parameter),
+      list.map(analysis.columns, column_type),
+    )
+    |> result.map(list.map(_, list.map(_, null_flag_value)))
   })
-  execute(connection, sql, parameters)
+  |> result.flatten
 }
 
-fn rollback(connection: Connection) -> Nil {
-  let _ = simple_query(connection, "rollback")
-  Nil
+fn column_type(column: Column) -> Int {
+  column.type_oid
 }
 
-fn code(error: WireError) -> String {
-  case error {
-    ServerError(fields) -> get_field(fields, "C") |> result.unwrap("")
-    _ -> ""
+fn text_parameter(pair: #(Parameter, Option(String))) -> TextParameter {
+  let #(parameter, value) = pair
+  TextParameter(type_oid: parameter.type_oid, value:)
+}
+
+fn run_unless_empty(
+  sql: String,
+  connection: Connection,
+) -> Result(Nil, Error(PostgresError)) {
+  case sql {
+    "" -> Ok(Nil)
+    _ -> run_sql(sql, connection)
   }
+}
+
+fn null_flag_value(is_null: Bool) -> Option(String) {
+  case is_null {
+    True -> None
+    False -> Some("")
+  }
+}
+
+fn code(error: Error(PostgresError)) -> String {
+  sql_state(error)
+  |> option.map(sql_state_to_string)
+  |> option.unwrap("")
 }

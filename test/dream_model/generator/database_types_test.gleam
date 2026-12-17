@@ -8,7 +8,6 @@ import dream_model/generator/database_types.{
 }
 import dream_model/generator/gleam_type.{
   CompositeDefinition, EnumDefinition, GeneratedEnum, GeneratedRecord,
-  StringType,
 }
 import dream_model/generator/model.{type Unit, Unit}
 import dream_model/generator/query.{Model, Problem}
@@ -17,6 +16,7 @@ import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, it}
 import fixtures/model_database
+import fixtures/standard_types.{text_type}
 import gleam/int
 import gleam/list
 import gleam/option.{None}
@@ -70,7 +70,7 @@ pub fn tests(version: Int) -> TestSuite {
       found
       |> should
       |> be_equal([
-        GeneratedEnum(EnumDefinition("mood", "Mood", ["happy", "sad"])),
+        GeneratedEnum(EnumDefinition("mood", "mood", "Mood", ["happy", "sad"])),
       ])
       |> or_fail_with("Expected the enum of the parameter")
     }),
@@ -126,37 +126,44 @@ pub fn tests(version: Int) -> TestSuite {
       |> should
       |> be_equal(
         Ok(option.Some(
-          "/// Decodes a column of the composite type nothing.\npub fn nothing_decoder() -> Decoder(Nothing) {\n  success(Nothing)\n}\n",
+          "fn nothing_fields(_value: Nothing) -> List(Field) {\n  []\n}\n",
         )),
       )
-      |> or_fail_with("Expected a decoder with no fields")
+      |> or_fail_with("Expected a codec that writes no fields")
     }),
-    it("writes the value function of each composite type", fn() {
-      // Arrange
-      let unit =
-        make_unit(version, "src/app/models/user", [
-          "select null::nested_place as here, null::nothing as nothing",
-        ])
+    it(
+      "writes the codec of each composite type, with its fields in order",
+      fn() {
+        // Arrange
+        let unit =
+          make_unit(version, "src/app/models/user", [
+            "select null::nested_place as here, null::nothing as nothing",
+          ])
 
-      // Act
-      let found = render("src/app/models", [unit], "abc")
+        // Act
+        let found = render("src/app/models", [unit], "abc")
 
-      // Assert
-      found
-      |> result.map(option.map(_, fn(module) { value_functions(module.text) }))
-      |> should
-      |> be_equal(
-        Ok(
-          option.Some([
-            "/// Returns the parameter value of a value of Address: each field in the order of the composite type address, and NULL for a field that is `None`.\npub fn address(value: Address) -> Value {\n  composite([\n    nullable(text, value.street),\n    nullable(text, value.city),\n    nullable(text, value.zip),\n  ])\n}",
-            "/// Returns the parameter value of a value of NestedPlace: each field in the order of the composite type nested_place, and NULL for a field that is `None`.\npub fn nested_place(value: NestedPlace) -> Value {\n  composite([\n    nullable(place, value.place),\n    nullable(array(nullable(place, _), _), value.places),\n  ])\n}",
-            "/// Returns the parameter value of a value of Nothing: each field in the order of the composite type nothing, and NULL for a field that is `None`.\npub fn nothing(_value: Nothing) -> Value {\n  composite([])\n}",
-            "/// Returns the parameter value of a value of Place: each field in the order of the composite type place, and NULL for a field that is `None`.\npub fn place(value: Place) -> Value {\n  composite([\n    nullable(text, value.name),\n    nullable(address, value.home),\n    nullable(mood, value.feeling),\n    nullable(array(nullable(text, _), _), value.tags),\n    nullable(point, value.spot),\n    nullable(numeric_text, value.amount),\n  ])\n}",
-          ]),
-        ),
-      )
-      |> or_fail_with("Expected client.composite of the fields in order")
-    }),
+        // Assert
+        found
+        |> result.map(
+          option.map(_, fn(module) { codec_functions(module.text) }),
+        )
+        |> should
+        |> be_equal(
+          Ok(
+            option.Some([
+              "/// The codec of the composite type address. It reads and writes the fields in the order of the type.\npub fn address_codec() -> Codec(Address) {\n  composite(\n    \"address\",\n    read: {\n      use street <- column(nullable(text))\n      use city <- column(nullable(text))\n      use zip <- column(nullable(text))\n      row(Address(street:, city:, zip:))\n    },\n    write: address_fields,\n    placeholder: Address(street: None, city: None, zip: None),\n  )\n}",
+              "fn address_fields(value: Address) -> List(Field) {\n  [\n    field(nullable(text), value.street),\n    field(nullable(text), value.city),\n    field(nullable(text), value.zip),\n  ]\n}",
+              "/// The codec of the composite type nested_place. It reads and writes the fields in the order of the type.\npub fn nested_place_codec() -> Codec(NestedPlace) {\n  composite(\n    \"nested_place\",\n    read: {\n      use place <- column(nullable(place_codec()))\n      use places <- column(nullable(array(nullable(place_codec()))))\n      row(NestedPlace(place:, places:))\n    },\n    write: nested_place_fields,\n    placeholder: NestedPlace(place: None, places: None),\n  )\n}",
+              "fn nested_place_fields(value: NestedPlace) -> List(Field) {\n  [\n    field(nullable(place_codec()), value.place),\n    field(nullable(array(nullable(place_codec()))), value.places),\n  ]\n}",
+              "/// The codec of the composite type place. It reads and writes the fields in the order of the type.\npub fn place_codec() -> Codec(Place) {\n  composite(\n    \"place\",\n    read: {\n      use name <- column(nullable(text))\n      use home <- column(nullable(address_codec()))\n      use feeling <- column(nullable(mood_codec()))\n      use tags <- column(nullable(array(nullable(text))))\n      use spot <- column(nullable(point))\n      use amount <- column(nullable(numeric))\n      row(Place(name:, home:, feeling:, tags:, spot:, amount:))\n    },\n    write: place_fields,\n    placeholder: Place(name: None, home: None, feeling: None, tags: None, spot: None, amount: None),\n  )\n}",
+              "fn place_fields(value: Place) -> List(Field) {\n  [\n    field(nullable(text), value.name),\n    field(nullable(address_codec()), value.home),\n    field(nullable(mood_codec()), value.feeling),\n    field(nullable(array(nullable(text))), value.tags),\n    field(nullable(point), value.spot),\n    field(nullable(numeric), value.amount),\n  ]\n}\n",
+            ]),
+          ),
+        )
+        |> or_fail_with("Expected row.composite with the fields in order")
+      },
+    ),
     it("says which labels get the type name before their constructor", fn() {
       // Arrange
       let unit =
@@ -227,58 +234,6 @@ pub fn tests(version: Int) -> TestSuite {
       )
       |> or_fail_with("Expected the refusal of Result")
     }),
-    it("refuses a function name of an import", fn() {
-      // Arrange
-      let unit =
-        make_unit(version, "src/app/models/user", ["select null::client as a"])
-
-      // Act
-      let found = render("src/app/models", [unit], "abc")
-
-      // Assert
-      found
-      |> should
-      |> be_equal(
-        Error([
-          Problem(
-            "src/app/models/user/q1.sql",
-            1,
-            "the type client gives the function client, which another type or an import of the module database_types also has; rename the type",
-          ),
-        ]),
-      )
-      |> or_fail_with("Expected the refusal of the function client")
-    }),
-    it("refuses a function name that two types give", fn() {
-      // Arrange
-      let unit =
-        make_unit(version, "src/app/models/user", [
-          "select null::spot as a",
-          "select null::spot_to_string as b",
-        ])
-
-      // Act
-      let found = render("src/app/models", [unit], "abc")
-
-      // Assert
-      found
-      |> should
-      |> be_equal(
-        Error([
-          Problem(
-            "src/app/models/user/q1.sql",
-            1,
-            "the type spot gives the function spot_to_string, which another type or an import of the module database_types also has; rename the type",
-          ),
-          Problem(
-            "src/app/models/user/q2.sql",
-            1,
-            "the type spot_to_string gives the function spot_to_string, which another type or an import of the module database_types also has; rename the type",
-          ),
-        ]),
-      )
-      |> or_fail_with("Expected the refusal of both types")
-    }),
     it("path_of gives the module in the folder of the model folder", fn() {
       // Act
       let found = path_of("src/app/models/user")
@@ -320,7 +275,7 @@ pub fn tests(version: Int) -> TestSuite {
       found
       |> should
       |> be_equal([
-        [#("street", StringType), #("city", StringType), #("zip", StringType)],
+        [#("street", text_type), #("city", text_type), #("zip", text_type)],
       ])
       |> or_fail_with("Expected the three fields of address")
     }),
@@ -371,20 +326,21 @@ fn type_name(found: gleam_type.Generated) -> String {
   }
 }
 
-/// The text after the last empty line but one: the last function.
-/// The value functions of the composite types of a module.
-fn value_functions(text: String) -> List(String) {
+/// The codec function of each composite type of a module that has fields,
+/// and the function that gives its fields.
+fn codec_functions(text: String) -> List(String) {
   string.split(text, "\n\n")
   |> list.filter(fn(part) {
-    string.starts_with(part, "/// Returns the parameter value of a value of ")
-    && string.contains(part, "composite(")
+    string.contains(part, "composite(\n")
+    && string.contains(part, "use ")
+    || string.contains(part, "    field(")
   })
 }
 
+/// The text after the last empty line: the last function.
 fn last_part(text: String) -> String {
-  string.split(text, "\n\n/// ")
+  string.split(text, "\n\n")
   |> list.last
-  |> result.map(fn(part) { "/// " <> part })
   |> result.unwrap(text)
 }
 
@@ -392,13 +348,13 @@ fn last_part(text: String) -> String {
 const spot_module =
   "//// Generated by dream_model from the types of the database that the models in src use. Do not edit.
 
-import dream_postgres/client.{type Value, SchemaFingerprint, text}
-import gleam/dynamic/decode.{type Decoder, failure, string, success, then}
+import dream_postgres/boot_check.{SchemaFingerprint}
+import dream_postgres/codec.{type Codec, enum}
 
 /// The tables and composite types that the types of this module come
 /// from, the types that their queries use, and the fingerprint of their
 /// schema when dream_model generated the module. Give it to
-/// `client.check_schema` when the application starts, next to the
+/// `boot_check.check_schema` when the application starts, next to the
 /// fingerprints of the model modules.
 pub const schema_fingerprint = SchemaFingerprint(
   module: \"database_types\",
@@ -412,32 +368,8 @@ pub type SpotToString {
   There
 }
 
-/// Returns the label of a value of SpotToString.
-pub fn spot_to_string_to_string(value: SpotToString) -> String {
-  case value {
-    There -> \"there\"
-  }
-}
-
-/// Returns the value of SpotToString of a label, or `Error(Nil)` for a text that is not a label.
-pub fn spot_to_string_from_string(label: String) -> Result(SpotToString, Nil) {
-  case label {
-    \"there\" -> Ok(There)
-    _ -> Error(Nil)
-  }
-}
-
-/// Returns the parameter value of a value of SpotToString.
-pub fn spot_to_string(value: SpotToString) -> Value {
-  text(spot_to_string_to_string(value))
-}
-
-/// Decodes a column of the enum spot_to_string. A label that the type does not know fails the decoder.
-pub fn spot_to_string_decoder() -> Decoder(SpotToString) {
-  use label <- then(string)
-  case spot_to_string_from_string(label) {
-    Ok(value) -> success(value)
-    Error(Nil) -> failure(There, \"SpotToString\")
-  }
+/// The codec of the enum spot_to_string. A query that uses it checks the labels against the database before it runs.
+pub fn spot_to_string_codec() -> Codec(SpotToString) {
+  enum(\"spot_to_string\", #(There, \"there\"), [])
 }
 "

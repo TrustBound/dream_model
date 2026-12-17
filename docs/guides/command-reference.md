@@ -69,17 +69,21 @@ The command refuses any other key in the table.
 
 ## The database URL
 
-The URL has the form `postgresql://user:password@host:port/database`. The scheme `postgres://` works too. The user name and the password end at the last `@` before the first `/`, `?` or `#`, so a raw `@` in the password works. Write `/`, `?` and `#` in the user name or the password as `%2F`, `%3F` and `%23`. No message holds the password.
+dream_model reads the URL with `parse_database_url` of dream_postgres. An app can read its own URL with the same function, so one URL works for the generation and for the app. The URL has the form `postgresql://user:password@host:port/database?sslmode=disable`. The scheme `postgres://` works too. The user name, the password, the host and the database are percent-decoded, so write `%40` for an `@` in the password. No message holds the password.
 
-The query string can hold only `sslmode`. dream_model refuses any other key, for example `options` or `sslrootcert`, with a message that lists the keys. To set a `search_path`, set it on the role or the database (`alter role app set search_path = app, public`). The app then gets the same `search_path` at run time.
+To set a `search_path`, set it on the role or the database (`alter role app set search_path = app, public`). The app then gets the same `search_path` at run time.
 
 | `sslmode` | Effect |
 | --- | --- |
-| `disable`, or no `sslmode` | No TLS |
+| no `sslmode`, or `verify-full` | TLS, with a check of the certificate chain against the system CA certificates and of the host name |
+| `verify-ca` | TLS, with a check of the certificate chain |
 | `require` | TLS, with no check of the server certificate |
-| `verify-full` | TLS, with a check of the certificate chain against the system CA certificates and of the host name |
+| `prefer` | TLS when the server offers it, with no check of the server certificate |
+| `disable` | No TLS |
 
-dream_model supports trust, cleartext, MD5 and SCRAM-SHA-256 authentication. It sends a cleartext password only over TLS (`sslmode=require` or `verify-full`). It computes at most 1,000,000 SCRAM iterations. It needs PostgreSQL 16, 17, 18 or 19.
+A local database often has no TLS. Add `?sslmode=disable` to its URL.
+
+The [Connecting](https://hexdocs.pm/dream_postgres/guides/connecting.html) guide of dream_postgres gives each key of the query string, and each URL that the function refuses. The login uses the method that the server asks for: SCRAM-SHA-256, MD5, a cleartext password or no password. dream_model needs PostgreSQL 16, 17, 18 or 19.
 
 ## Output and exit status
 
@@ -183,26 +187,26 @@ Each problem of a SQL file is one line: `<file>:<line>: <message>`. After the pr
 | `the column '<column>' has the enum <enum>, whose labels '<label>' and '<label>' both give the Gleam name <Name>; ...` | Rename one of the labels |
 | `the column '<column>' has the enum <enum>, which has no labels, and a Gleam type needs at least one constructor; ...` | Add a label to the enum |
 | `the column '<column>' has the PostgreSQL type <type>, whose name gives no Gleam type name; ...` | Rename the type in snake case |
-| `the column '<column>' has the composite type <type>, whose field '<field>' gives no Gleam name, or a name that the generated decoder uses (client, decode); ...` | Rename the field |
+| `the column '<column>' has the composite type <type>, whose field '<field>' gives no Gleam name; rename the field` | Rename the field |
 | `the column '<column>' has the composite type <type>, whose fields '<field>' and '<field>' give the same Gleam name; ...` | Rename one of the fields |
 | `the column '<column>' has the composite type <type>, whose field '<field>' has the PostgreSQL type <type>, which dream_model does not support; ...` | Cast the field in the SQL |
 | `the types <sql type> and <sql type> both give the Gleam type <Type>; rename one of them` | Rename one of the types of the database |
 | `the type <sql type> gives the Gleam type <Type>, which is a type or a constructor of the Gleam prelude or of gleam/option; rename the type` | Rename the type of the database |
-| `the type <sql type> gives the function <name>, which another type or an import of the module database_types also has; rename the type` | Rename the type of the database |
 | `result column <n> ('<name>') has no Gleam name; name it with AS in the SQL, for example AS total` | Name the column with AS |
-| `the result column '<column>' gives the field name '<name>', which the generated decoder uses itself; rename it with AS in the SQL` | Rename the column with AS |
+| `the result column '<column>' gives the field name '<name>', which is the name of a module that the generated code uses, and the column is a composite type; rename it with AS in the SQL` | Rename the column with AS. The names are `codec`, `database_types`, `query` and `row` |
 | `two result columns give the field name '<name>'; rename one with AS in the SQL` | Rename a column with AS |
 | `the type <Type> <difference>; every file that returns one type must give it the same fields, in the same order, with the same types` | Give each file of the type the same columns |
 | `<module> is not a model that dream_model generates in this run; the type <module>.<Type> must come from a model folder` | Name a type of a model folder |
 | `no .sql file of <module> returns the type <Type>; name a type that a file of that model returns` | Name a type that the model returns |
 | `the module <module> would be imported as '<alias>', which another import of this model uses; name the type of another model whose module ends in another name` | Use a type of a module with another last name |
-| `the field '<name>' has the name of the imported module <module>, which its decoder uses; rename the column with AS in the SQL` | Rename the column with AS |
+| `the field '<name>' has the name of the imported module <module>, which its row reader uses; rename the column with AS in the SQL` | Rename the column with AS |
 | `the type name '<Type>' is a type or a constructor of the Gleam prelude or of an import of the generated module; write another type name in the 'returns' hint, for example 'returns: one <Type>Row', or rename the model folder` | Use another type name. See [Names that the module uses](hints.md#names-that-the-module-uses) |
-| `the types <Type> and <module>.<Type> would both get the decoder <name>; rename one of the types` | Rename one of the types |
-| `the type name '<Type>' is the name of <the cause type, the constraint type, a constructor of the type <Model>Cause> of the generated module; write another type name in the 'returns' hint, for example 'returns: one <Type>Row', or rename the model folder` | Use another type name than `<Model>Cause`, `<Model>Constraint`, `Query` or `Violated` |
+| `the types <Type> and <module>.<Type> would both get the row reader <name>; rename one of the types` | Rename one of the types |
+| `the type name '<Type>' is the name of the constraint type of the generated module; write another type name in the 'returns' hint, for example 'returns: one <Type>Row', or rename the model folder` | Use another type name than `<Model>Constraint` |
+| `the function name '<name>' is a name that the generated module uses itself; rename the file` | Rename the file. The names are `queries`, `schema_fingerprint`, `violated` and each row reader of the module, such as `user_row` |
 | `the unique constraint '<name>' gives no Gleam constructor name, because the name holds no letter or digit, or starts with a digit; rename the constraint in the schema` | Rename the constraint |
 | `the unique constraint '<name>' gives the constructor <Name>, which is a type or a constructor of the Gleam prelude or of an import of the generated module; rename the constraint in the schema` | Rename the constraint |
-| `the unique constraint '<name>' gives the constructor <Name>, which is the name of <a constructor of the type <Model>Cause, the record type <Name>> of the generated module; rename the constraint in the schema` | Rename the constraint |
+| `the unique constraint '<name>' gives the constructor <Name>, which is the name of <the constraint type, the record type <Name>> of the generated module; rename the constraint in the schema` | Rename the constraint |
 | `the unique constraint '<name>' gives the constructor <Name>, and so does the unique constraint '<other>'; rename one of them in the schema` | Rename one of the constraints |
 
 ### Parameters
@@ -214,7 +218,9 @@ Each problem of a SQL file is one line: `<file>:<line>: <message>`. After the pr
 | `hint 'nullable elements: <name>' names an unknown parameter; the parameters are <names>` | Name a parameter of the statement |
 | `hint 'nullable elements: <name>' names a parameter, and the statement has no parameters` | Remove the hint |
 | `the 'params' hint names <n> parameters, and the statement has <m>; name every parameter, in order` | Name every parameter |
-| `the parameter name '<name>' is a name that the generated function uses itself: its connection, a module, a helper or a decoder; choose another name` | Choose another name than `db`, `client`, `decode`, a helper (`one_row`, `single_row`, `maybe_row`, `optional_row`, `many_rows`, `no_rows`, `query_error_to_error`, `unique_violation`, `schema_fingerprint`) or a name that ends in `_decoder` |
+| `the parameter name '<name>' is a name that the generated function uses itself: its connection; choose another name` | Choose another name than `connection` |
+| `the parameter name '<name>' is the name of the row reader of the generated function; choose another name with a '-- params:' hint` | Choose another name |
+| `the parameter name '<name>' is the name of a module that the generated function uses, and the parameter is a composite type; choose another name with a '-- params:' hint` | Choose another name than `codec`, `database_types`, `query` or `row` |
 | `'<name>' is not a Gleam name; write the parameter names in snake case, for example user_id` | Fix the name |
 | `the parameter $<n> is not stored into or compared with a table column, so it has no name; name every parameter, in order, with a line like '-- params: ...'` | Add a `params` hint |
 | `the parameter $<n> is used with the columns <columns>, so its name is not clear; ...` | Add a `params` hint |
@@ -230,12 +236,5 @@ These messages come after `dream_model cannot use the database: `.
 | --- | --- |
 | `PostgreSQL <version> is not supported: dream_model needs PostgreSQL 16 or newer, because older versions do not record which columns an outer join can make NULL` | PostgreSQL 15 or older |
 | `PostgreSQL <version> is not supported yet: dream_model is tested on PostgreSQL 16 to 19, and it reads PostgreSQL's analyzed query, whose form can change in each major version` | PostgreSQL 20 or newer |
-| `the PostgreSQL URL cannot be used: <reason>` | The URL is not valid. The reason can be `it has an @ after the host; write @, /, ? and # in the user name and the password as %40, %2F, %3F and %23`, or `its query string has the keys <keys>, which dream_model does not support; the only supported key is sslmode` |
-| `cannot connect to PostgreSQL at <host>:<port>: <reason>` | The server does not answer |
-| `PostgreSQL asks for a password, and the URL has none` | Put the password in the URL |
-| `PostgreSQL asks for the password in cleartext, and the connection has no TLS; add sslmode=require or sslmode=verify-full to the URL, or use SCRAM-SHA-256 on the server` | Use TLS, or SCRAM-SHA-256 |
-| `the server asks for <n> SCRAM iterations, and dream_model computes at most 1000000; lower scram_iterations on the server and set the password again` | Lower `scram_iterations` |
-| `PostgreSQL asks for an authentication method that dream_model does not support: <method>` | Use trust, cleartext, MD5 or SCRAM-SHA-256 |
-| `the URL asks for TLS (sslmode), and the PostgreSQL server does not offer it` | Turn on TLS on the server, or remove `sslmode` |
-| `the TLS handshake with PostgreSQL failed: <reason>` | Fix the certificate or the host name. The reason can also be `cannot read the system CA certificates: ...` or `the ssl application does not start: ...` |
-| `the PostgreSQL connection failed: <reason>` | The connection closed |
+
+Each other message is the text of an error of dream_postgres, from `describe_error`: a URL that it refuses, a server that does not answer, a failed login or a failed TLS handshake. The message names the cause, and it never holds the password.
