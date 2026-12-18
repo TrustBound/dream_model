@@ -159,7 +159,7 @@ fn check_types_tests(version: Int) {
         Problem(
           "src/app/models/user/list.sql",
           1,
-          "the type User has the field 'created_at: client.Timestamp' here, and src/app/models/user/find.sql does not; every file that returns one type must give it the same fields, in the same order, with the same types",
+          "the type User has the field 'created_at: timestamp.Timestamp' here, and src/app/models/user/find.sql does not; every file that returns one type must give it the same fields, in the same order, with the same types",
         ),
       ])
       |> or_fail_with("Expected the extra field")
@@ -285,74 +285,77 @@ fn render_tests(version: Int) {
       |> be_equal(Ok(count_module))
       |> or_fail_with("Expected the count module")
     }),
-    it("qualifies int on both sides only where client and decode give it", fn() {
+    it("imports a codec bare only when no parameter has its name", fn() {
       // Arrange
-      let both =
+      let named_int =
         make_unit(version, "app/models/user", [
           #(
             "total.sql",
-            "-- returns: one\nselect count(*) as total from users where id = $1",
+            "-- returns: one\n-- params: int\nselect count(*) as total from users where id = $1",
           ),
         ])
-      let decode_only =
+      let plain =
         make_unit(version, "app/models/user", [
           #("count.sql", "-- returns: one\nselect count(*) as total from users"),
         ])
 
       // Act
       let found = #(
-        model.render(both, "abc") |> result.map(import_lines),
-        model.render(decode_only, "abc") |> result.map(import_lines),
+        model.render(named_int, "abc")
+          |> result.map(import_lines)
+          |> result.map(
+            filter(_, starts_with(_, "import dream_postgres/codec")),
+          ),
+        model.render(plain, "abc")
+          |> result.map(import_lines)
+          |> result.map(
+            filter(_, starts_with(_, "import dream_postgres/codec")),
+          ),
       )
 
       // Assert
       found
       |> should
       |> be_equal(#(
-        Ok([
-          "import dream_errors.{type Error, Conflict, Failed, NotFound, Timeout, Unavailable}",
-          "import dream_postgres/client.{type Connection, type QueryError, type Returned, SchemaFingerprint, broken_promise, execute, infinite_value, more_than_one_row, parameter, query, returning, to_error, violated_constraint}",
-          "import gleam/dynamic/decode.{at}",
-        ]),
-        Ok([
-          "import dream_errors.{type Error, Conflict, Failed, NotFound, Timeout, Unavailable}",
-          "import dream_postgres/client.{type Connection, type QueryError, type Returned, SchemaFingerprint, broken_promise, execute, infinite_value, more_than_one_row, query, returning, to_error, violated_constraint}",
-          "import gleam/dynamic/decode.{at, int}",
-        ]),
+        Ok(["import dream_postgres/codec.{get_codec_placeholder}"]),
+        Ok(["import dream_postgres/codec.{int}"]),
       ))
       |> or_fail_with(
-        "Expected client.int and decode.int in the first module, and int from decode in the second",
+        "Expected codec.int with its module in the first module, and int in the second",
       )
     }),
-    it("gives a file with a promise a decoder of its own", fn() {
-      // Arrange
-      let unit =
-        make_unit(version, "app/models/user", [
-          #(
-            "count.sql",
-            "-- returns: one Total\nselect count(*) as total from users",
-          ),
-          #(
-            "sum.sql",
-            "-- returns: one Total\n-- not null: total\nselect sum(id)::int as total from users",
-          ),
-        ])
+    it(
+      "reads a column with a not null promise with the reader of its type",
+      fn() {
+        // Arrange
+        let unit =
+          make_unit(version, "app/models/user", [
+            #(
+              "count.sql",
+              "-- returns: one Total\nselect count(*) as total from users",
+            ),
+            #(
+              "sum.sql",
+              "-- returns: one Total\n-- not null: total\nselect sum(id)::int as total from users",
+            ),
+          ])
 
-      // Act
-      let text = model.render(unit, "abc") |> result.unwrap("")
+        // Act
+        let text =
+          model.render(unit, "abc")
+          |> result.map(fn(module) {
+            last_line_of(function_text(module, "sum"))
+          })
 
-      // Assert
-      #(
-        string.contains(text, "|> returning(sum_decoder())"),
-        string.contains(
-          text,
-          "promised_not_null(int, \"src/app/models/user/sum.sql\", \"total\")",
-        ),
-      )
-      |> should
-      |> be_equal(#(True, True))
-      |> or_fail_with("Expected sum_decoder with the promise")
-    }),
+        // Assert
+        text
+        |> should
+        |> be_equal(Ok("  |> one(total_row(), connection)"))
+        |> or_fail_with(
+          "Expected the reader total_row, whose codec refuses a NULL",
+        )
+      },
+    ),
     it("reads a numeric column as exact text", fn() {
       // Arrange
       let unit =
@@ -371,33 +374,36 @@ fn render_tests(version: Int) {
       text
       |> should
       |> be_equal(Ok(
-        "pub fn amount(db: Connection, id: Int) -> Result(String, Error(QueryError)) {\n  \"select amount from prices where id = $1\"\n  |> query\n  |> parameter(int(id))\n  |> numeric_as_text\n  |> returning(at([0], numeric_text_decoder()))\n  |> execute(db)\n  |> one_row(\"price.amount\", [])\n}",
+        "pub fn amount(connection: Connection, id: Int) -> Result(String, Error(PostgresError)) {\n  query(\"select amount from prices where id = $1\")\n  |> named(\"price.amount\")\n  |> parameter(int, id)\n  |> one(single(numeric), connection)\n}",
       ))
       |> or_fail_with("Expected the amount function")
     }),
-    it("sends a numeric parameter as text", fn() {
-      // Arrange
-      let unit =
-        make_unit(version, "app/models/price", [
-          #(
-            "cheaper.sql",
-            "-- returns: none\nupdate prices set cost = $2 where amount < $1",
-          ),
-        ])
+    it(
+      "sends a numeric parameter as text, and gives the number of changed rows",
+      fn() {
+        // Arrange
+        let unit =
+          make_unit(version, "app/models/price", [
+            #(
+              "cheaper.sql",
+              "-- returns: none\nupdate prices set cost = $2 where amount < $1",
+            ),
+          ])
 
-      // Act
-      let text =
-        model.render(unit, "abc") |> result.map(function_text(_, "cheaper"))
+        // Act
+        let text =
+          model.render(unit, "abc") |> result.map(function_text(_, "cheaper"))
 
-      // Assert
-      text
-      |> should
-      |> be_equal(Ok(
-        "pub fn cheaper(db: Connection, amount: String, cost: Option(String)) -> Result(Nil, Error(QueryError)) {\n  \"update prices set cost = $2 where amount < $1\"\n  |> query\n  |> parameter(numeric_text(amount))\n  |> parameter(nullable(numeric_text, cost))\n  |> execute(db)\n  |> no_rows(\"price.cheaper\", [])\n}",
-      ))
-      |> or_fail_with("Expected the cheaper function")
-    }),
-    it("checks the promised elements of an array column", fn() {
+        // Assert
+        text
+        |> should
+        |> be_equal(Ok(
+          "pub fn cheaper(connection: Connection, amount: String, cost: Option(String)) -> Result(Int, Error(PostgresError)) {\n  query(\"update prices set cost = $2 where amount < $1\")\n  |> named(\"price.cheaper\")\n  |> parameter(numeric, amount)\n  |> parameter(nullable(numeric), cost)\n  |> affected(connection)\n}",
+        ))
+        |> or_fail_with("Expected the cheaper function")
+      },
+    ),
+    it("reads the promised elements of an array column as never NULL", fn() {
       // Arrange
       let unit =
         make_unit(version, "app/models/price", [
@@ -415,11 +421,11 @@ fn render_tests(version: Int) {
       text
       |> should
       |> be_equal(Ok(
-        "pub fn tags(db: Connection, id: Int) -> Result(Option(List(String)), Error(QueryError)) {\n  \"select labels from prices where id = $1\"\n  |> query\n  |> parameter(int(id))\n  |> returning(at([0], optional(promised_elements_not_null(string, \"src/app/models/price/tags.sql\", \"labels\"))))\n  |> execute(db)\n  |> one_row(\"price.tags\", [])\n}",
+        "pub fn tags(connection: Connection, id: Int) -> Result(Option(List(String)), Error(PostgresError)) {\n  query(\"select labels from prices where id = $1\")\n  |> named(\"price.tags\")\n  |> parameter(int, id)\n  |> one(single(nullable(array(text))), connection)\n}",
       ))
       |> or_fail_with("Expected the tags function")
     }),
-    it("checks the promised elements in a record decoder", fn() {
+    it("reads the promised elements in the reader of a record", fn() {
       // Arrange
       let unit =
         make_unit(version, "app/models/price", [
@@ -432,41 +438,109 @@ fn render_tests(version: Int) {
       // Act
       let text =
         model.render(unit, "abc")
-        |> result.map(function_text(_, "price_decoder"))
+        |> result.map(function_text(_, "price_row"))
 
       // Assert
       text
       |> should
       |> be_equal(Ok(
-        "fn price_decoder() -> Decoder(Price) {\n  use id <- field(0, decode.int)\n  use tags <- field(1, promised_elements_not_null(string, \"src/app/models/price/find.sql\", \"tags\"))\n  use history <- field(2, optional(list(optional(numeric_text_decoder()))))\n  success(Price(id:, tags:, history:))\n}",
+        "fn price_row() -> Row(Price) {\n  use id <- column(int)\n  use tags <- column(array(text))\n  use history <- column(nullable(array(nullable(numeric))))\n  row(Price(id:, tags:, history:))\n}",
       ))
-      |> or_fail_with("Expected the price decoder")
+      |> or_fail_with("Expected the reader of Price")
     }),
-    it("reads a numeric array of a record as exact text", fn() {
+    it("imports Option for a NOT NULL array of Option elements", fn() {
       // Arrange
       let unit =
         make_unit(version, "app/models/price", [
           #(
-            "find.sql",
-            "-- returns: one\n-- not null elements: tags\nselect id, tags, history from prices where id = $1",
+            "tags.sql",
+            "-- returns: one\nselect tags from prices where id = $1",
           ),
         ])
 
       // Act
-      let text =
-        model.render(unit, "abc")
-        |> result.map(string.contains(
-          _,
-          "  |> numeric_as_text\n  |> returning(price_decoder())",
-        ))
+      let text = model.render(unit, "abc") |> result.unwrap("")
 
       // Assert
-      text
+      import_lines(text)
+      |> filter(starts_with(_, "import gleam/option"))
       |> should
-      |> be_equal(Ok(True))
-      |> or_fail_with("Expected numeric_as_text before the returning")
+      |> be_equal(["import gleam/option.{type Option}"])
+      |> or_fail_with("Expected the import of Option")
     }),
-    it("imports no decoder for a module with no result columns", fn() {
+    it("imports Option for an array parameter with nullable elements", fn() {
+      // Arrange
+      let unit =
+        make_unit(version, "app/models/price", [
+          #(
+            "set_tags.sql",
+            "-- returns: none\n-- params: tags, id\n-- nullable elements: tags\nupdate prices set tags = $1 where id = $2",
+          ),
+        ])
+
+      // Act
+      let text = model.render(unit, "abc") |> result.unwrap("")
+
+      // Assert
+      import_lines(text)
+      |> filter(starts_with(_, "import gleam/option"))
+      |> should
+      |> be_equal(["import gleam/option.{type Option}"])
+      |> or_fail_with("Expected the import of Option")
+    }),
+    it(
+      "sends an array parameter with nullable elements through codec.nullable",
+      fn() {
+        // Arrange
+        let unit =
+          make_unit(version, "app/models/price", [
+            #(
+              "set_tags.sql",
+              "-- returns: none\n-- params: tags, id\n-- nullable elements: tags\nupdate prices set tags = $1 where id = $2",
+            ),
+          ])
+
+        // Act
+        let text = model.render(unit, "abc") |> result.unwrap("")
+
+        // Assert
+        string.contains(text, "|> parameter(array(nullable(text)), tags)")
+        |> should
+        |> be_equal(True)
+        |> or_fail_with("Expected array(nullable(text)), tags")
+      },
+    ),
+    it("imports the generated types from database_types of the folder", fn() {
+      // Arrange
+      let unit =
+        make_unit(version, "app/models/sample", [
+          #(
+            "feeling.sql",
+            "-- returns: one\nselect feeling from samples where id = $1",
+          ),
+        ])
+
+      // Act
+      let text = model.render(unit, "abc") |> result.unwrap("")
+
+      // Assert
+      import_lines(text)
+      |> filter(starts_with(_, "import app/models/database_types"))
+      |> should
+      |> be_equal(["import app/models/database_types.{type Mood, mood_codec}"])
+      |> or_fail_with("Expected the import of Mood")
+    }),
+    it("types_module gives database_types for a model folder in src", fn() {
+      // Act
+      let found = model.types_module("src/user")
+
+      // Assert
+      found
+      |> should
+      |> be_equal("database_types")
+      |> or_fail_with("Expected database_types")
+    }),
+    it("imports no row module for a module with no result columns", fn() {
       // Arrange
       let unit =
         make_unit(version, "app/models/post", [
@@ -477,20 +551,41 @@ fn render_tests(version: Int) {
       let text = model.render(unit, "abc") |> result.unwrap("")
 
       // Assert
-      #(
-        string.contains(text, "import gleam/dynamic/decode"),
-        string.contains(text, "import gleam/result"),
-      )
+      import_lines(text)
+      |> filter(starts_with(_, "import dream_postgres/row"))
       |> should
-      |> be_equal(#(False, True))
-      |> or_fail_with("Expected gleam/result and no decode import")
+      |> be_equal([])
+      |> or_fail_with("Expected no import of dream_postgres/row")
     }),
-    it("refuses a function name that a helper uses", fn() {
+    it("lists the check of each query, with a placeholder for each value", fn() {
+      // Arrange
+      let unit =
+        make_unit(version, "app/models/post", [
+          #("delete.sql", "delete from posts where id = $1"),
+          #(
+            "find.sql",
+            "-- returns: maybe\nselect id, title from posts where id = $1",
+          ),
+        ])
+
+      // Act
+      let text =
+        model.render(unit, "abc") |> result.map(function_text(_, "queries"))
+
+      // Assert
+      text
+      |> should
+      |> be_equal(Ok(
+        "pub fn queries() -> List(QueryCheck) {\n  [\n    query(\"delete from posts where id = $1\")\n    |> named(\"post.delete\")\n    |> parameter(int, get_codec_placeholder(int))\n    |> command_check,\n    query(\"select id, title from posts where id = $1\")\n    |> named(\"post.find\")\n    |> parameter(int, get_codec_placeholder(int))\n    |> query_check(post_row())\n  ]\n}",
+      ))
+      |> or_fail_with("Expected a command check and a query check")
+    }),
+    it("refuses a function name that the module uses itself", fn() {
       // Arrange
       let unit =
         make_unit(version, "app/models/user", [
           #(
-            "one_row.sql",
+            "queries.sql",
             "-- returns: one\nselect count(*) as total from users",
           ),
         ])
@@ -504,26 +599,22 @@ fn render_tests(version: Int) {
       |> be_equal(
         Error([
           Problem(
-            "src/app/models/user/one_row.sql",
+            "src/app/models/user/queries.sql",
             1,
-            "the function name 'one_row' is a name that the generated module uses itself; rename the file",
+            "the function name 'queries' is a name that the generated module uses itself; rename the file",
           ),
         ]),
       )
       |> or_fail_with("Expected the refused function name")
     }),
-    it("refuses an import whose alias another import uses", fn() {
+    it("refuses a function name that a row reader of the module has", fn() {
       // Arrange
       let unit =
-        make_unit(version, "app/models/client", [
-          #("count.sql", "-- returns: one\nselect count(*) as total from users"),
+        make_unit(version, "app/models/user", [
+          #("find.sql", "-- returns: one\nselect id, email from users"),
           #(
-            "authors.sql",
-            "-- returns: many app/models/user.User\nselect id, email, nickname from users",
-          ),
-          #(
-            "admins.sql",
-            "-- returns: many admin/client.Client\nselect id from users",
+            "user_row.sql",
+            "-- returns: one\nselect count(*) as total from users",
           ),
         ])
 
@@ -536,9 +627,71 @@ fn render_tests(version: Int) {
       |> be_equal(
         Error([
           Problem(
-            "src/app/models/client/admins.sql",
+            "src/app/models/user/user_row.sql",
             1,
-            "the module admin/client would be imported as 'client', which another import of this model uses; name the type of another model whose module ends in another name",
+            "the function name 'user_row' is a name that the generated module uses itself; rename the file",
+          ),
+        ]),
+      )
+      |> or_fail_with("Expected the refused function name")
+    }),
+    it(
+      "refuses a parameter with the name of the row reader of its function",
+      fn() {
+        // Arrange
+        let unit =
+          make_unit(version, "app/models/user", [
+            #(
+              "find.sql",
+              "-- returns: one\n-- params: user_row\nselect id, email from users where id = $1",
+            ),
+          ])
+
+        // Act
+        let text = model.render(unit, "abc")
+
+        // Assert
+        text
+        |> should
+        |> be_equal(
+          Error([
+            Problem(
+              "src/app/models/user/find.sql",
+              1,
+              "the parameter name 'user_row' is the name of the row reader of the generated function; choose another name with a '-- params:' hint",
+            ),
+          ]),
+        )
+        |> or_fail_with("Expected the refused parameter name")
+      },
+    ),
+    it("refuses an import whose alias another import uses", fn() {
+      // Arrange
+      let unit =
+        make_unit(version, "app/models/thing", [
+          #("count.sql", "-- returns: one\nselect count(*) as total from users"),
+          #(
+            "authors.sql",
+            "-- returns: many app/models/user.User\nselect id, email, nickname from users",
+          ),
+          #(
+            "admins.sql",
+            "-- returns: many admin/codec.Codec\nselect id from users",
+          ),
+        ])
+
+      // Act
+      let text = model.render(unit, "abc")
+
+      // Assert
+      text
+      |> should
+      |> be_equal(
+        Error([
+          Problem(
+            "src/app/models/thing/admins.sql",
+            1,
+            "the module admin/codec would be imported as 'codec', which another import of this model uses; name the type of another model whose module ends in another name",
           ),
         ]),
       )
@@ -565,7 +718,7 @@ fn render_tests(version: Int) {
           Problem(
             "src/app/models/post/authors.sql",
             1,
-            "the field 'user' has the name of the imported module app/models/user, which its decoder uses; rename the column with AS in the SQL",
+            "the field 'user' has the name of the imported module app/models/user, which its row reader uses; rename the column with AS in the SQL",
           ),
         ]),
       )
@@ -599,7 +752,7 @@ fn render_tests(version: Int) {
     ),
     refused_names_case(
       version,
-      "refuses two types that would get one decoder name",
+      "refuses two types that would get one row reader",
       "app/models/post",
       [
         #("local.sql", "-- returns: many UserUser\nselect id, email from users"),
@@ -612,7 +765,189 @@ fn render_tests(version: Int) {
         Problem(
           "src/app/models/post/imported.sql",
           1,
-          "the types UserUser and user.User would both get the decoder user_user_decoder; rename one of the types",
+          "the types UserUser and user.User would both get the row reader user_user_row; rename one of the types",
+        ),
+      ],
+    ),
+    it("writes a constructor for each constraint that a file hints", fn() {
+      // Arrange
+      let unit =
+        make_unit(version, "app/models/user", [
+          #(
+            "create.sql",
+            "-- returns: one\n-- unique: users_email_key\ninsert into users (email) values ($1) returning id",
+          ),
+          #(
+            "move.sql",
+            "-- unique: users_pkey, users_email_key\nupdate users set id = $1, email = $2 where nickname = $3",
+          ),
+        ])
+
+      // Act
+      let text =
+        model.render(unit, "abc") |> result.map(type_text(_, "UserConstraint"))
+
+      // Assert
+      text
+      |> should
+      |> be_equal(Ok(
+        "pub type UserConstraint {\n  UsersEmailKey\n  UsersPkey\n}",
+      ))
+      |> or_fail_with("Expected a constructor for each hinted constraint")
+    }),
+    it("writes violated, which names each hinted constraint of an error", fn() {
+      // Arrange
+      let unit =
+        make_unit(version, "app/models/user", [
+          #(
+            "create.sql",
+            "-- returns: one\n-- unique: users_email_key\ninsert into users (email) values ($1) returning id",
+          ),
+          #(
+            "move.sql",
+            "-- unique: users_pkey, users_email_key\nupdate users set id = $1, email = $2 where nickname = $3",
+          ),
+        ])
+
+      // Act
+      let text =
+        model.render(unit, "abc") |> result.map(function_text(_, "violated"))
+
+      // Assert
+      text
+      |> should
+      |> be_equal(Ok(
+        "pub fn violated(\n  error: Error(PostgresError),\n) -> Option(UserConstraint) {\n  case get_constraint_name(error) {\n    Some(\"users_email_key\") -> Some(UsersEmailKey)\n    Some(\"users_pkey\") -> Some(UsersPkey)\n    Some(_) | None -> None\n  }\n}",
+      ))
+      |> or_fail_with("Expected a branch for each hinted constraint")
+    }),
+    it("writes no constraint type for a model with no hint", fn() {
+      // Arrange
+      let unit =
+        make_unit(version, "app/models/user", [
+          #("count.sql", "-- returns: one\nselect count(*) as total from users"),
+        ])
+
+      // Act
+      let text =
+        model.render(unit, "abc")
+        |> result.map(string.contains(_, "UserConstraint"))
+
+      // Assert
+      text
+      |> should
+      |> be_equal(Ok(False))
+      |> or_fail_with("Expected no constraint type")
+    }),
+    it("writes no violated function for a model with no hint", fn() {
+      // Arrange
+      let unit =
+        make_unit(version, "app/models/user", [
+          #("count.sql", "-- returns: one\nselect count(*) as total from users"),
+        ])
+
+      // Act
+      let text =
+        model.render(unit, "abc")
+        |> result.map(string.contains(_, "fn violated("))
+
+      // Assert
+      text
+      |> should
+      |> be_equal(Ok(False))
+      |> or_fail_with("Expected no violated function")
+    }),
+    refused_names_case(
+      version,
+      "refuses a constraint name that gives no Gleam name",
+      "app/models/user",
+      [
+        #(
+          "add.sql",
+          "-- unique: 9lives_key\ninsert into constraint_names (id) values ($1)",
+        ),
+      ],
+      [
+        Problem(
+          "src/app/models/user/add.sql",
+          1,
+          "the unique constraint '9lives_key' gives no Gleam constructor name, because the name holds no letter or digit, or starts with a digit; rename the constraint in the schema",
+        ),
+      ],
+    ),
+    refused_names_case(
+      version,
+      "refuses a constraint that gives a constructor of the prelude",
+      "app/models/user",
+      [
+        #(
+          "add.sql",
+          "-- unique: ok\ninsert into constraint_names (id) values ($1)",
+        ),
+      ],
+      [
+        Problem(
+          "src/app/models/user/add.sql",
+          1,
+          "the unique constraint 'ok' gives the constructor Ok, which is a type or a constructor of the Gleam prelude or of an import of the generated module; rename the constraint in the schema",
+        ),
+      ],
+    ),
+    refused_names_case(
+      version,
+      "refuses a constraint that gives the name of a record type",
+      "app/models/user",
+      [
+        #(
+          "add.sql",
+          "-- returns: one Row\n-- unique: row\ninsert into constraint_names (id) values ($1) returning id",
+        ),
+      ],
+      [
+        Problem(
+          "src/app/models/user/add.sql",
+          1,
+          "the unique constraint 'row' gives the constructor Row, which is the name of the record type Row of the generated module; rename the constraint in the schema",
+        ),
+      ],
+    ),
+    refused_names_case(
+      version,
+      "refuses two constraints that give one constructor",
+      "app/models/user",
+      [
+        #(
+          "add.sql",
+          "-- unique: a_b\ninsert into constraint_names (id) values ($1)",
+        ),
+        #(
+          "put.sql",
+          "-- unique: aB\ninsert into constraint_names (id) values ($1)",
+        ),
+      ],
+      [
+        Problem(
+          "src/app/models/user/add.sql",
+          1,
+          "the unique constraint 'a_b' gives the constructor AB, and so does the unique constraint 'aB'; rename one of them in the schema",
+        ),
+      ],
+    ),
+    refused_names_case(
+      version,
+      "refuses a record type with the name of the constraint type",
+      "app/models/user",
+      [
+        #(
+          "find.sql",
+          "-- returns: one UserConstraint\n-- unique: users_email_key\ninsert into users (email) values ($1) returning id",
+        ),
+      ],
+      [
+        Problem(
+          "src/app/models/user/find.sql",
+          1,
+          "the type name 'UserConstraint' is the name of the constraint type of the generated module; write another type name in the 'returns' hint, for example 'returns: one UserConstraintRow', or rename the model folder",
         ),
       ],
     ),
@@ -632,90 +967,43 @@ fn render_tests(version: Int) {
 const count_module =
   "//// Generated by dream_model from src/app/models/user/*.sql. Do not edit.
 
-import dream_errors.{type Error, Conflict, Failed, NotFound, Timeout, Unavailable}
-import dream_postgres/client.{type Connection, type QueryError, type Returned, SchemaFingerprint, broken_promise, execute, infinite_value, more_than_one_row, query, returning, to_error, violated_constraint}
-import gleam/dynamic/decode.{at, int}
+import dream_errors.{type Error}
+import dream_postgres/boot_check.{type QueryCheck, SchemaFingerprint, query_check}
+import dream_postgres/codec.{int}
+import dream_postgres/error.{type PostgresError}
+import dream_postgres/pool.{type Connection}
+import dream_postgres/query.{named, one, query}
+import dream_postgres/row.{single}
 
-/// The tables that the functions of this module read and write, and the
-/// fingerprint of their schema when dream_model generated the module. Give
-/// it to `client.check_schema` when the application starts, to stop with a
-/// clear message when the schema changed after the generation.
+/// The tables that the functions of this module read and write, the
+/// types that they use, and the fingerprint of their schema when dream_model
+/// generated the module. Give it to `boot_check.check_schema` when the
+/// application starts, to stop with a clear message when the schema changed
+/// after the generation.
 pub const schema_fingerprint = SchemaFingerprint(
   module: \"app/models/user\",
   tables: [\"public.users\"],
+  types: [],
   hash: \"abc\",
 )
 
 /// Generated from count.sql.
-pub fn count(db: Connection) -> Result(Int, Error(QueryError)) {
-  \"select count(*) as total from users\"
-  |> query
-  |> returning(at([0], int))
-  |> execute(db)
-  |> one_row(\"user.count\", [])
+pub fn count(connection: Connection) -> Result(Int, Error(PostgresError)) {
+  query(\"select count(*) as total from users\")
+  |> named(\"user.count\")
+  |> one(single(int), connection)
 }
 
-fn one_row(
-  executed: Result(Returned(row), QueryError),
-  query_name: String,
-  unique: List(String),
-) -> Result(row, Error(QueryError)) {
-  case executed {
-    Ok(returned) -> single_row(returned, query_name)
-    Error(query_error) ->
-      Error(query_error_to_error(query_error, query_name, unique))
-  }
-}
-
-fn single_row(
-  returned: Returned(row),
-  query_name: String,
-) -> Result(row, Error(QueryError)) {
-  case returned.rows {
-    [row] -> Ok(row)
-    [] -> Error(NotFound(query_name <> \" found no row\"))
-    _ ->
-      Error(Failed(
-        query_name <> \" returned more than one row\",
-        more_than_one_row(returned.count),
-      ))
-  }
-}
-
-fn query_error_to_error(
-  query_error: QueryError,
-  query_name: String,
-  unique: List(String),
-) -> Error(QueryError) {
-  let conflict =
-    unique_violation(violated_constraint(query_error), unique)
-  let promise = broken_promise(query_error)
-  let infinite = infinite_value(query_error)
-  let shared = to_error(query_error)
-  let described = query_name <> \": \" <> dream_errors.message(shared)
-  case conflict, promise, infinite, shared {
-    Ok(_), _, _, _ -> Conflict(described, query_error)
-    Error(Nil), Ok(message), _, _ -> Failed(message, query_error)
-    Error(Nil), Error(Nil), Ok(message), _ ->
-      Failed(query_name <> \": \" <> message, query_error)
-    Error(Nil), Error(Nil), Error(Nil), Timeout(..) ->
-      Timeout(described, query_error)
-    Error(Nil), Error(Nil), Error(Nil), Unavailable(..) ->
-      Unavailable(described, query_error)
-    Error(Nil), Error(Nil), Error(Nil), _ ->
-      Failed(described, query_error)
-  }
-}
-
-fn unique_violation(
-  constraint: Result(String, Nil),
-  unique: List(String),
-) -> Result(String, Nil) {
-  case constraint, unique {
-    Ok(violated), [name, ..] if name == violated -> Ok(violated)
-    Ok(_), [_, ..rest] -> unique_violation(constraint, rest)
-    _, _ -> Error(Nil)
-  }
+/// The check of each query of this module. Give the checks of every
+/// model to `boot_check.verify_queries` when the application starts. It runs
+/// no query. It stops with a message that names the query and the column
+/// when a query no longer fits the schema.
+pub fn queries() -> List(QueryCheck) {
+  [
+    query(\"select count(*) as total from users\")
+    |> named(\"user.count\")
+    |> query_check(single(int))
+  ]
 }
 "
 
@@ -734,6 +1022,28 @@ fn function_text(module: String, name: String) -> String {
     Ok(#(body, _)) -> body <> "\n}"
     Error(Nil) -> start
   }
+}
+
+/// The text of the type `name` of a module, from its `pub type` line to
+/// its closing brace.
+fn type_text(module: String, name: String) -> String {
+  case split_once(module, "pub type " <> name <> " {") {
+    Ok(#(_, rest)) ->
+      case split_once(rest, "\n}") {
+        Ok(#(body, _)) -> "pub type " <> name <> " {" <> body <> "\n}"
+        Error(Nil) -> rest
+      }
+    Error(Nil) -> ""
+  }
+}
+
+/// The last line of a function before its closing brace.
+fn last_line_of(text: String) -> String {
+  split(text, "\n")
+  |> list.reverse
+  |> list.drop(1)
+  |> list.first
+  |> result.unwrap("")
 }
 
 fn import_lines(text: String) -> List(String) {

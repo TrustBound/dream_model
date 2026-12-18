@@ -1,15 +1,17 @@
 //// Tests for `dream_model/postgres/catalog`, on the attack database.
 
 import dream_model/postgres/catalog.{Attribute, Domain, Function}
-import dream_model/postgres/wire.{type Connection, close, simple_query}
+import dream_postgres/codec
+import dream_postgres/pool.{type Connection}
+import dream_postgres/query.{all, query}
+import dream_postgres/row.{type Row, column, row}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, it}
 import fixtures/attack_database.{database}
-import fixtures/servers.{connect}
-import gleam/int.{compare, parse}
-import gleam/list.{filter_map, key_find, sort}
-import gleam/option.{Some}
+import fixtures/servers.{close, connect}
+import gleam/int.{compare}
+import gleam/list.{key_find, sort}
 import gleam/result.{replace, try, unwrap}
 import gleam/string.{join}
 
@@ -230,7 +232,7 @@ fn catalog_case(
       ])
     let assert Ok(loaded) =
       catalog.load(loaded, connection, relations, [2803, 669], [])
-    let _ = close(connection)
+    close(connection)
 
     // Assert
     read(loaded, oids)
@@ -242,18 +244,18 @@ fn catalog_case(
 
 fn read_oids(connection: Connection) -> List(#(String, Int)) {
   let assert Ok(rows) =
-    simple_query(
-      connection,
-      "select relname, oid from pg_class where relname in ("
-        <> list.map(names, fn(pair) { "'" <> pair.0 <> "'" })
+    query(
+      "select relname::text, oid from pg_class where relname in ("
+      <> list.map(names, fn(pair) { "'" <> pair.0 <> "'" })
       |> join(", ")
-        <> ") union all select 'strict_text', 'strict_text'::regtype::oid",
+      <> ") union all select 'strict_text', 'strict_text'::regtype::oid",
     )
-  filter_map(rows, fn(row) {
-    case row {
-      [Some(name), Some(oid)] ->
-        parse(oid) |> result.map(fn(oid) { #(name, oid) })
-      _ -> Error(Nil)
-    }
-  })
+    |> all(name_and_oid(), connection)
+  rows
+}
+
+fn name_and_oid() -> Row(#(String, Int)) {
+  use name <- column(codec.text)
+  use oid <- column(codec.int)
+  row(#(name, oid))
 }

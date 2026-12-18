@@ -6,9 +6,10 @@
 //// `create` drops and creates both databases on a server, so each test
 //// run starts from the same state.
 
-import dream_model/postgres/wire.{close, error_to_string, simple_query}
-import fixtures/servers.{connect, database_name, default_database}
-import gleam/result.{map_error, replace, try}
+import dream_postgres/error.{describe_error as describe_database_error}
+import dream_postgres/query.{run_sql}
+import fixtures/servers.{close, connect, database_name, default_database}
+import gleam/result.{map_error, try}
 import simplifile.{describe_error, read}
 
 /// The database of the generator tests on each server, with the prefix of
@@ -38,9 +39,11 @@ create table events_a partition of events for values in ('a');
 create table logged (id int primary key, note text);
 create table log (note text);
 create rule log_insert as on insert to logged do also insert into log values (new.note);
+create table quiet (a int);
+create rule quiet_nothing as on insert to quiet do instead nothing;
 create table spans (id int primary key, span interval, label text unique);
 create table \"Odd Names\" (\"Mixed Case\" int primary key, \"type\" text);
-create table reserved_names (db int primary key, \"9lives\" int, decode int);
+create table reserved_names (connection int primary key, \"9lives\" int, decode int);
 create table accounts (id int primary key, handle text constraint accounts_handle_key unique);
 create table audits (id int primary key, handle text constraint accounts_handle_key check (handle <> ''));
 create table badges (id int primary key, code text);
@@ -52,6 +55,30 @@ create table teams (id int constraint teams_id_key unique);
 create table members (team_id int constraint teams_id_key references teams (id));
 create domain team_code as text constraint teams_id_key check (value <> '');
 create domain money_amount as numeric(12, 2);
+create extension vector;
+create extension cube;
+create type archive.citext;
+create type empty_enum as enum ();
+create type bad_label as enum ('1st', 'second');
+create type same_label as enum ('in progress', 'in_progress');
+create type bad_field as (\"1x\" int);
+create type decode_field as (decode int);
+create type same_field as (\"aB\" int, a_b int);
+create type vector_field as (embedding vector);
+create type cube_field as (shape cube);
+create type \"9types\" as enum ('a');
+create domain mood_domain as mood;
+create type nested_place as (place place, places place[]);
+create type archive.mood as enum ('calm');
+create type result as enum ('fine');
+create type client as enum ('one');
+create type spot as enum ('here');
+create type spot_to_string as enum ('there');
+create type kind as enum ('address', 'ok', 'plain');
+create type nothing as ();
+create table constraint_names (id int constraint \"9lives_key\" primary key, a text constraint \"ok\" unique, b text constraint \"violated\" unique, c text constraint \"a_b\" unique, d text constraint \"aB\" unique, e text constraint \"row\" unique);
+create table embeddings (id int primary key, embedding vector(3), counts int4multirange);
+create table shapes (id int primary key, shape cube);
 create table prices (
   id int primary key,
   amount numeric(10, 2) not null,
@@ -80,20 +107,19 @@ pub fn recreate(
 ) -> Result(Nil, String) {
   let admin = connect(version, default_database)
   let created = {
-    use _ <- try(simple_query(
-      admin,
+    use _ <- try(run_sql(
       "drop database if exists " <> name <> " with (force)",
+      admin,
     ))
-    simple_query(admin, "create database " <> name)
+    run_sql("create database " <> name, admin)
   }
-  let _ = close(admin)
-  use _ <- try(created |> map_error(error_to_string))
+  close(admin)
+  use _ <- try(created |> map_error(describe_database_error))
   let connection = connect(version, name)
-  let filled = simple_query(connection, schema)
-  let _ = close(connection)
+  let filled = run_sql(schema, connection)
+  close(connection)
   filled
-  |> replace(Nil)
-  |> map_error(error_to_string)
+  |> map_error(describe_database_error)
 }
 
 /// Returns the URL of the generator database on the server of a version.

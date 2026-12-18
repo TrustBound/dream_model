@@ -2,7 +2,7 @@
 
 # CI and schema drift
 
-A generated module is correct for the schema and the `.sql` files that dream_model read. Two things can make it wrong later: a `.sql` file changes, or a migration changes a table. This guide catches the first in CI with `--check`, and the second when the app starts, with `client.check_schema`.
+A generated module is correct for the schema and the `.sql` files that dream_model read. Two things can make it wrong later: a `.sql` file changes, or a migration changes a table. This guide catches the first in CI with `--check`, and the second when the app starts, with `check_schema` and `verify_queries` of `dream_postgres/boot_check`.
 
 ## Table of Contents
 
@@ -17,7 +17,7 @@ A generated module is correct for the schema and the `.sql` files that dream_mod
 ## What you'll build
 
 - A CI step that fails when a module is missing or differs from its `.sql` files.
-- A start-up check that stops the app when a table changed after the generation.
+- A start-up check that stops the app when a table changed after the generation, with a message that names what no longer fits.
 
 ## Step 1: Check the modules in CI
 
@@ -42,44 +42,70 @@ The CI job needs a database with the schema of the app:
 
 ## Step 2: Check the schema at start-up
 
-Each module holds `schema_fingerprint`: its module name, the tables that its functions read and write, and the fingerprint hash of those tables when dream_model generated it.
+Each module holds `schema_fingerprint`: its module name, the tables that its functions read and write, the types that they use, and the fingerprint hash of those tables and types when dream_model generated it. The types are the enums, composite types, ranges and multiranges of the queries, each as `schema.name`, also a type that a query names only in a cast, such as `$1::mood`.
 
-### The fingerprint of the user module <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L20-L25"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The fingerprint of the user module <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L24-L30"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 pub const schema_fingerprint =
   SchemaFingerprint(
     module: "app/models/user",
     tables: ["public.users"],
-    hash: "41437081a0c965016a4ec7e8d4f16e650be16bea5d22317d552c0e782c7e6988",
+    types: [],
+    hash: "b188c255e904aa0e9d4208805e51be1eeabed141b6089c16f693110f06eeb30d",
   )
 ```
 
-Give the fingerprints of every module to `client.check_schema` right after the pool starts:
+Give the fingerprints of every module to `check_schema` right after the pool starts, also the fingerprint of `database_types`. It covers the tables of each query that uses an enum or a composite type, each composite type, and the types of those queries.
 
-### Compare the models with the database <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/startup.gleam#L10-L18"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+Each module with queries also has `queries()`: one check for each of its functions. Give the checks of every module to `verify_queries`. It asks PostgreSQL to describe each statement, and it runs none. It compares the parameter types, the column count, the column types and the labels of each enum with the codecs of the generated code.
+
+### Compare the models with the database <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/startup.gleam#L16-L45"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
-/// Compares the schema fingerprint of each model with the database.
-pub fn check_models(db: Connection) -> Result(Nil, String) {
-  check_schema(db, [
+/// Compares the schema fingerprint of each model with the database, then
+/// checks each query of each model against the database. It runs no query.
+/// An error is the text of each problem, for a log line.
+pub fn check_models(connection: Connection) -> Result(Nil, List(String)) {
+  use Nil <- try(check_fingerprints(connection))
+  check_queries(connection)
+}
+
+fn check_fingerprints(connection: Connection) -> Result(Nil, List(String)) {
+  check_schema(connection, [
     user.schema_fingerprint,
     post.schema_fingerprint,
     sample.schema_fingerprint,
+    oddity.schema_fingerprint,
+    clash.schema_fingerprint,
+    database_types.schema_fingerprint,
   ])
-  |> map_error(format_schema_check_error)
+  |> map_error(list.map(_, describe_error))
+}
+
+fn check_queries(connection: Connection) -> Result(Nil, List(String)) {
+  verify_queries(connection, [
+    user.queries(),
+    post.queries(),
+    sample.queries(),
+    oddity.queries(),
+    clash.queries(),
+  ])
+  |> map_error(list.map(_, describe_error))
 }
 ```
 
-`check_schema` reads the fingerprint of the tables of each module from the database, and compares it with the hash in the module. When a migration changed a table after the generation, the result is an error. `client.format_schema_check_error` gives a message with one line for each module that changed:
+`check_schema` reads the fingerprint of the tables of each module from the database, and compares it with the hash in the module. When a migration changed a table after the generation, the result is one error for each module that changed. `describe_error` of `dream_postgres/error` gives the text of an error:
 
-### The first line after a new column <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/expected_output.txt#L53"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The result after a new column <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/expected_output.txt#L78"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```text
-| startup.check_models after a new column: Error("The database schema changed after dream_model generated these modules. Regenerate them with dream_model:")
+| startup.check_models after a new column: Error(["failed: app/models/user: the schema of public.users changed after the module was generated; generate it again", "failed: app/models/post: the schema of public.posts, public.users changed after the module was generated; generate it again", "failed: app/models/sample: the schema of public.samples, public.address, public.float_range, public.invite_role, public.membership_role, public.mood, public.place changed after the module was generated; generate it again", "failed: app/models/oddity: the schema of public.oddities, public.address, public.float_multirange, public.many_labels, public.mood, public.odd_label, public.place changed after the module was generated; generate it again", "failed: app/models/database_types: the schema of public.address, public.oddities, public.place, public.samples, public.address, public.float_multirange, public.float_range, public.invite_role, public.many_labels, public.membership_role, public.mood, public.odd_label, public.place changed after the module was generated; generate it again"])
 ```
 
-Each line after the first one names a module, its tables, the expected fingerprint and the found fingerprint. Stop the app with the message. Then generate the modules again, and deploy them with the migration.
+Each text names a module with its tables and types. Stop the app with the messages. Then generate the modules again, and deploy them with the migration.
+
+The fingerprint is the gate, because it also covers what PostgreSQL does not describe for a statement, such as a column that can now be NULL. `verify_queries` adds the reason: its error names the query and the parameter or column that no longer fits its codec.
 
 ## What the fingerprint covers
 
@@ -91,7 +117,7 @@ The fingerprint is the SHA-256 hash of the catalog facts that the NULL rules of 
 - Each constraint: its kind, its name, if it is validated, and its definition
 - Each policy, and each domain and enum type that a column uses
 
-The tables of a module are each table and view that its statements read or write, with the tables that each view reads, and each child table and partition. `client.schema_fingerprint_sql` of dream_postgres is the full list of facts. The fingerprint does not change when only OIDs change. It changes when the order of the columns changes, because the generated decoders read the columns by position. A table that does not exist gives a fingerprint too, so a dropped table also stops the app.
+The tables of a module are each table and view that its statements read or write, with the tables that each view reads, and each child table and partition. The fingerprint does not change when only OIDs change. It changes when the order of the columns changes, because the generated row readers read the columns by position. A table that does not exist gives a fingerprint too, so a dropped table also stops the app.
 
 A change that does not change the generated code can still change the fingerprint, for example a new CHECK constraint. The start-up check then stops the app, and a new generation writes a new hash.
 
@@ -107,7 +133,7 @@ The fingerprint of one schema is different on PostgreSQL 16, on 17, and on 18 an
 
 - **CI uses another major version.** `--check` then reports `differs` for each module, because the hash differs. Use the production major version in CI.
 - **The migration ran after the generation.** Run the migrations first, then generate.
-- **A module is not in the start-up check.** Give the fingerprint of every generated module to `check_schema`.
+- **A module is not in the start-up check.** Give the fingerprint of every generated module to `check_schema`, and the `queries()` of every model to `verify_queries`.
 
 ## Where to go next
 

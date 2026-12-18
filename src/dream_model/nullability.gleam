@@ -14,6 +14,7 @@
 //// The rules are in `dream_model/nullability/rules`, the reasons in
 //// `dream_model/nullability/reason`.
 
+import dream_errors.{type Error}
 import dream_model/nullability/hint.{
   type Hints, is_optional_parameter, parse_hints,
 }
@@ -21,7 +22,8 @@ import dream_model/nullability/reason.{
   type ColumnReason, type Origin, type ParameterReason, Table,
 }
 import dream_model/nullability/rules.{
-  collect_catalog_oids, decide_parameters, output_entries, trace_output_columns,
+  collect_catalog_oids, collect_type_oids, decide_parameters, output_entries,
+  trace_output_columns,
 }
 import dream_model/postgres/catalog.{type Catalog}
 import dream_model/postgres/parameter_column.{
@@ -30,9 +32,16 @@ import dream_model/postgres/parameter_column.{
 import dream_model/postgres/tree.{
   type TreeError, Captured, capture, check_version, tree_options,
 }
-import dream_model/postgres/wire.{
-  type Connection, type WireError, Config, abort, get_parameter, parse_url,
+import dream_postgres/codec
+import dream_postgres/config.{pool_size}
+import dream_postgres/error.{type PostgresError, describe_error}
+import dream_postgres/pool.{type Connection, start_pool, stop_pool}
+import dream_postgres/query.{named, one, query}
+import dream_postgres/row.{single}
+import dream_postgres/server_text.{
+  type ServerTextConnection, start_connection, stop_connection,
 }
+import dream_postgres/url.{parse_database_url}
 import gleam/bool.{guard}
 import gleam/int.{to_string}
 import gleam/list.{
@@ -40,7 +49,7 @@ import gleam/list.{
   sort, unique, zip,
 }
 import gleam/option.{type Option, None, Some, to_result}
-import gleam/result.{map_error, or, try, unwrap}
+import gleam/result.{map_error, try, unwrap}
 import gleam/string.{compare, join}
 
 /// A result column.
@@ -89,6 +98,9 @@ pub type Analysis {
     /// The tables that the statement writes (INSERT, UPDATE, DELETE,
     /// MERGE, also in a CTE), sorted.
     written_relations: List(String),
+    /// Each type that a node of the query tree has, also a type that the
+    /// statement names only in a cast, such as `$1::mood`, by oid.
+    types: List(Int),
   )
 }
 
@@ -107,7 +119,7 @@ pub type HintError {
 /// Why a statement cannot be analyzed.
 pub type AnalysisError {
   /// The connection failed, or a catalog query failed.
-  DatabaseFailed(error: WireError)
+  DatabaseFailed(error: Error(PostgresError))
   /// The server version is not supported, or the query tree cannot be read.
   TreeFailed(error: TreeError)
   /// The tree and Describe disagree on the number of result columns.
@@ -121,10 +133,12 @@ pub type BrokenPromise {
   BrokenPromise(query_name: String, column: String)
 }
 
-/// Two connections to one database, and the catalog facts read so far.
+/// Two connections to one database, and the catalog facts read so far: a
+/// connection that reads the analyzed query of each statement, and a pool
+/// of one connection for the catalog queries.
 pub opaque type Analyzer {
   Analyzer(
-    tree_connection: Connection,
+    tree_connection: ServerTextConnection,
     catalog_connection: Connection,
     catalog: Catalog,
   )
@@ -133,19 +147,23 @@ pub opaque type Analyzer {
 /// Connects to the database at a `postgresql://` URL and checks that
 /// dream_model supports the server version.
 pub fn connect(url: String) -> Result(Analyzer, AnalysisError) {
-  use config <- try(parse_url(url) |> map_error(DatabaseFailed))
+  use config <- try(parse_database_url(url) |> map_error(DatabaseFailed))
   use catalog_connection <- try(
-    wire.connect(config) |> map_error(DatabaseFailed),
+    config
+    |> pool_size(1)
+    |> start_pool
+    |> map_error(DatabaseFailed),
   )
   let opened = {
-    use version <- try(
-      get_parameter(catalog_connection, "server_version")
-      |> unwrap("")
-      |> check_version
-      |> map_error(TreeFailed),
+    use server_version <- try(
+      query("SELECT current_setting('server_version')")
+      |> named("dream_model.server_version")
+      |> one(single(codec.text), catalog_connection)
+      |> map_error(DatabaseFailed),
     )
+    use version <- try(check_version(server_version) |> map_error(TreeFailed))
     use tree_connection <- try(
-      wire.connect(Config(..config, options: tree_options))
+      start_connection(config, options: tree_options)
       |> map_error(DatabaseFailed),
     )
     Ok(Analyzer(
@@ -154,16 +172,15 @@ pub fn connect(url: String) -> Result(Analyzer, AnalysisError) {
       catalog: catalog.new(version),
     ))
   }
-  map_error(opened, close_after_failure(catalog_connection, _))
+  map_error(opened, stop_after_failure(catalog_connection, _))
 }
 
-/// Closes the connection after a failure, without a goodbye message, and
-/// returns the failure.
-fn close_after_failure(
+/// Stops the pool after a failure, and returns the failure.
+fn stop_after_failure(
   connection: Connection,
   error: AnalysisError,
 ) -> AnalysisError {
-  abort(connection)
+  stop_pool(connection)
   error
 }
 
@@ -172,13 +189,17 @@ pub fn version(analyzer: Analyzer) -> Int {
   catalog.version(analyzer.catalog)
 }
 
-/// Closes both connections. Returns the first error of saying goodbye to
-/// the server; both connections are closed either way.
-pub fn close(analyzer: Analyzer) -> Result(Nil, AnalysisError) {
-  let tree_closed = wire.close(analyzer.tree_connection)
-  let catalog_closed = wire.close(analyzer.catalog_connection)
-  or(tree_closed, catalog_closed)
-  |> map_error(DatabaseFailed)
+/// Closes both connections.
+pub fn close(analyzer: Analyzer) -> Nil {
+  stop_connection(analyzer.tree_connection)
+  stop_pool(analyzer.catalog_connection)
+}
+
+/// The connection of the catalog queries. The generator reads the catalog
+/// facts that the NULL rules do not need with it: types, unique
+/// constraints and the schema fingerprint.
+pub fn catalog_connection(analyzer: Analyzer) -> Connection {
+  analyzer.catalog_connection
 }
 
 /// Decides each result column and parameter of one SQL statement, with the
@@ -190,7 +211,7 @@ pub fn analyze(
 ) -> Result(#(Analysis, Analyzer), AnalysisError) {
   let hints = parse_hints(sql)
   use captured <- try(
-    capture(analyzer.tree_connection, sql)
+    capture(analyzer.tree_connection, analyzer.catalog_connection, sql)
     |> map_error(TreeFailed),
   )
   let Captured(query:, description:, queries:) = captured
@@ -257,22 +278,15 @@ pub fn analyze(
     find_written_relations(query)
     |> relation_names(catalog)
   Ok(#(
-    Analysis(columns:, parameters:, relations:, written_relations:),
+    Analysis(
+      columns:,
+      parameters:,
+      relations:,
+      written_relations:,
+      types: collect_type_oids(query),
+    ),
     analyzer,
   ))
-}
-
-/// Runs one statement on the catalog connection, with each parameter as
-/// text (`None` is NULL). The generator reads the catalog facts that the
-/// NULL rules do not need with it: types, unique constraints and the
-/// schema fingerprint.
-pub fn execute(
-  analyzer: Analyzer,
-  sql: String,
-  parameters: List(Option(String)),
-) -> Result(List(List(Option(String))), AnalysisError) {
-  wire.execute(analyzer.catalog_connection, sql, parameters)
-  |> map_error(DatabaseFailed)
 }
 
 fn name_parameter_columns(
@@ -302,7 +316,7 @@ fn relation_names(oids: List(Int), catalog: Catalog) -> List(String) {
 }
 
 /// Checks one row of results against the `-- not null:` hints, the same
-/// way the generated decoder does: a NULL in a hinted column is an error.
+/// way the generated row reader does: a NULL in a hinted column is an error.
 pub fn check_row(
   columns: List(Column),
   query_name: String,
@@ -325,7 +339,7 @@ pub fn broken_promise_to_string(promise: BrokenPromise) -> String {
 /// Returns a readable message for an analysis error.
 pub fn error_to_string(error: AnalysisError) -> String {
   case error {
-    DatabaseFailed(error) -> wire.error_to_string(error)
+    DatabaseFailed(error) -> describe_error(error)
     TreeFailed(error) -> tree.error_to_string(error)
     ColumnCountMismatch(tree_columns, described_columns) ->
       "the analyzed query has "

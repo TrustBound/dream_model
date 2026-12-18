@@ -40,6 +40,7 @@ fn parse_tests() {
             parameters_line: None,
             column_names: [],
             element_names: [],
+            nullable_element_names: [],
           ),
         ),
       )
@@ -48,7 +49,7 @@ fn parse_tests() {
     it("reads every hint with its line", fn() {
       // Arrange
       let sql =
-        "-- Returns: One User\n  -- UNIQUE: users_email_key, , users_name_key \n-- unique: users_pkey\n-- not null: a, b\n-- nullable: c\n-- params: id\n-- other: x\n-- Not Null Elements: tags, , scores\n-- not null elements: labels\nselect 1"
+        "-- Returns: One User\n  -- UNIQUE: users_email_key, , users_name_key \n-- unique: users_pkey\n-- not null: a, b\n-- nullable: c\n-- params: id\n-- other: x\n-- Not Null Elements: tags, , scores\n-- not null elements: labels\n-- Nullable Elements: ids, , names\nselect 1"
 
       // Act
       let hints = parse(sql)
@@ -76,6 +77,10 @@ fn parse_tests() {
               NamedLine("scores", 8),
               NamedLine("labels", 9),
             ],
+            nullable_element_names: [
+              NamedLine("ids", 10),
+              NamedLine("names", 10),
+            ],
           ),
         ),
       )
@@ -100,6 +105,7 @@ fn parse_tests() {
             parameters_line: None,
             column_names: [],
             element_names: [],
+            nullable_element_names: [],
           ),
         ),
       )

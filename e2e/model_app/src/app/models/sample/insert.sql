@@ -1,3 +1,4 @@
+-- nullable elements: tags
 -- returns: one
 -- unique: samples_label_index
 insert into samples (

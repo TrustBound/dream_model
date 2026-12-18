@@ -7,15 +7,18 @@ version = "1.0.0"
 
 [dependencies]
 gleam_stdlib = ">= 1.0.0 and < 2.0.0"
-dream = ">= 3.0.0 and < 4.0.0"
-dream_errors = ">= 1.0.0 and < 2.0.0"
-dream_postgres = ">= 2.1.0 and < 3.0.0"
+# Until Dream 3.0.0, dream_postgres 3.0.0 and dream_errors 2.0.0 are on Hex,
+# the app takes each from its repository at one commit.
+dream = { git = "https://github.com/TrustBound/dream.git", ref = "516c9199134427ebb4529f198fefdabcec21363f" }
+dream_errors = { git = "https://github.com/TrustBound/dream_errors.git", ref = "266ccad6bd91d1bf12e14d8d2bf86d569c70db75" }
+dream_postgres = { git = "https://github.com/TrustBound/dream_postgres.git", ref = "b7154bd73cfce3bdc3f489192c0be296bc2275b5" }
+# The generated models name the types of these two packages: the times and
+# dates of gleam_time, and the Uuid of dream_uuid.
+dream_uuid = ">= 1.0.0 and < 2.0.0"
+gleam_time = ">= 1.0.0 and < 2.0.0"
 
 [dev-dependencies]
 dream_model = ">= 1.0.0 and < 2.0.0"
-# The checks of test/model_app_test.gleam make times. The generated models
-# do not import gleam_time.
-gleam_time = ">= 1.0.0 and < 2.0.0"
 
 [tools.dream_model]
 database_url_variable = "MODEL_APP_DATABASE_URL"
