@@ -1,32 +1,64 @@
 //// Gets PostgreSQL's analyzed and rewritten query for a SQL text.
 ////
-//// A connection opened with `tree_options` in its startup `options` makes
-//// PostgreSQL send the rewritten query tree of each statement it parses, in
-//// a LOG notice. `capture` parses and describes the statement on such a
-//// connection, and reads the tree from that notice.
+//// A `server_text` connection opened with `tree_options` in its startup
+//// `options` makes PostgreSQL send the rewritten query tree of each
+//// statement it parses, in a LOG notice. `capture` parses and describes the
+//// statement on such a connection, and reads the tree from that notice.
+////
+//// The connection reads the server's own encoding as bytes, because
+//// PostgreSQL cuts the lines of the tree inside characters. PostgreSQL
+//// converts between UTF-8 and its own encoding on the catalog connection,
+//// with `convert_to` and `convert_from`, so every database goes the same
+//// way.
 
+import dream_errors.{type Error}
 import dream_model/postgres/node.{
-  type Node, type ParseError, items, parse_error_to_string,
+  type Node, type ParseError, get_field, items, parse, parse_error_to_string,
+  text,
 }
-import dream_model/postgres/wire.{
-  type Connection, type Description, type Notice, type WireError, describe,
-}
-import gleam/bit_array.{from_string}
-import gleam/int.{max, to_string}
-import gleam/list.{filter, filter_map, last, length, take_while}
+import dream_model/postgres/node_dump.{read}
+import dream_postgres/codec.{array, bytea}
+import dream_postgres/config.{type ServerNotice}
+import dream_postgres/error.{type PostgresError, describe_error}
+import dream_postgres/pool.{type Connection}
+import dream_postgres/query.{all, named, one, parameter, query}
+import dream_postgres/raw.{type ColumnDescription, type ParameterDescription}
+import dream_postgres/row.{single}
+import dream_postgres/server_text.{type ServerTextConnection, describe}
+import gleam/int.{to_string}
+import gleam/list.{filter, filter_map, last, length, map, map2, take_while}
+import gleam/option.{Some}
 import gleam/result.{is_ok, map_error, replace_error, try}
 import gleam/string.{concat, to_graphemes}
 
 /// The startup `options` of a connection that sends the rewritten query
 /// tree of each statement as a LOG notice.
 pub const tree_options =
-  "-c debug_print_rewritten=on -c debug_pretty_print=off -c client_min_messages=log"
+  "-c debug_print_rewritten=on -c debug_pretty_print=on -c client_min_messages=log"
 
 /// The oldest PostgreSQL major version that dream_model supports.
 pub const oldest_version = 16
 
 /// The newest PostgreSQL major version that dream_model is tested on.
 pub const newest_version = 19
+
+/// A result column, as Describe tells it.
+pub type Field {
+  Field(
+    name: String,
+    /// The oid of the table of the column, or 0 when the column is not a
+    /// plain table column.
+    table_oid: Int,
+    /// The column number in that table, or 0.
+    column_number: Int,
+    type_oid: Int,
+  )
+}
+
+/// What Describe tells about a statement.
+pub type Description {
+  Description(parameter_types: List(Int), fields: List(Field))
+}
 
 /// The analyzed query, and what Describe told about the statement.
 pub type Captured {
@@ -49,14 +81,13 @@ pub type TreeError {
   /// The `server_version` parameter does not start with a number.
   UnknownVersion(version: String)
   /// PostgreSQL did not accept the statement, or the connection failed.
-  QueryFailed(error: WireError)
+  QueryFailed(error: Error(PostgresError))
   /// The connection did not get the notice with the query tree. It was not
   /// opened with `tree_options`.
   NoTreeNotice
-  /// The tree holds a token too long to read safely. PostgreSQL breaks the
-  /// notice text into lines of 78 bytes, and in a token longer than that it
-  /// puts a line break inside the token.
-  TokenTooLong
+  /// The notice text is not text that PostgreSQL's
+  /// `pretty_format_node_dump` writes: no node text gives these lines.
+  UnreadableLines
   /// The notice text is not valid node text.
   UnreadableTree(error: ParseError)
   /// Rewriting gave `queries` queries, and `main` of them return the
@@ -82,22 +113,39 @@ pub fn check_version(server_version: String) -> Result(Int, TreeError) {
   }
 }
 
-/// Parses and describes `sql` on a connection opened with `tree_options`,
-/// and returns the one rewritten query that returns the statement's
-/// result.
+/// Parses and describes `sql` on `tree_connection`, opened with
+/// `tree_options`, and returns the one rewritten query that returns the
+/// statement's result. `catalog_connection` converts between UTF-8 and
+/// the database's encoding.
 pub fn capture(
-  connection: Connection,
+  tree_connection: ServerTextConnection,
+  catalog_connection: Connection,
   sql: String,
 ) -> Result(Captured, TreeError) {
-  use description <- try(describe(connection, sql) |> map_error(QueryFailed))
-  use text <- try(find_tree_text(description.notices))
-  use Nil <- try(check_token_lengths(text))
-  use parsed <- try(node.parse(text) |> map_error(UnreadableTree))
+  use sql_bytes <- try(
+    query("SELECT convert_to($1, getdatabaseencoding())")
+    |> named("dream_model.encode_sql")
+    |> parameter(codec.text, sql)
+    |> one(single(bytea), catalog_connection)
+    |> map_error(QueryFailed),
+  )
+  use described <- try(
+    describe(tree_connection, sql_bytes) |> map_error(QueryFailed),
+  )
+  use output <- try(find_tree_text(described.notices))
+  use parsed <- try(read_tree(output, catalog_connection))
+  use names <- try(column_names(
+    described.description.columns,
+    catalog_connection,
+  ))
+  let description =
+    Description(
+      parameter_types: map(described.description.parameters, parameter_type),
+      fields: map2(described.description.columns, names, field),
+    )
   let queries = items(parsed)
   let main =
-    filter(queries, fn(query) {
-      node.text(node.get_field(query, "canSetTag")) == "true"
-    })
+    filter(queries, fn(query) { text(get_field(query, "canSetTag")) == "true" })
   case main {
     [query] -> Ok(Captured(query:, description:, queries: length(queries)))
     _ -> Error(WrongQueryCount(length(queries), length(main)))
@@ -123,12 +171,12 @@ pub fn error_to_string(error: TreeError) -> String {
       <> ", and it reads PostgreSQL's analyzed query, whose form can change in each major version"
     UnknownVersion(version) ->
       "cannot read the PostgreSQL version from \"" <> version <> "\""
-    QueryFailed(error) -> wire.error_to_string(error)
+    QueryFailed(error) -> describe_error(error)
     NoTreeNotice ->
       "PostgreSQL sent no analyzed query; the connection must use the options "
       <> tree_options
-    TokenTooLong ->
-      "the query has a name that is too long to read from PostgreSQL's analyzed query (77 bytes or more with its escapes); use a shorter name"
+    UnreadableLines ->
+      "cannot read PostgreSQL's analyzed query: its lines are not lines that PostgreSQL's pretty_format_node_dump writes"
     UnreadableTree(error) ->
       "cannot read PostgreSQL's analyzed query: "
       <> parse_error_to_string(error)
@@ -141,36 +189,69 @@ pub fn error_to_string(error: TreeError) -> String {
   }
 }
 
-fn find_tree_text(notices: List(Notice)) -> Result(String, TreeError) {
+fn find_tree_text(
+  notices: List(ServerNotice(BitArray)),
+) -> Result(BitArray, TreeError) {
   notices
-  |> filter_map(fn(notice) {
-    case wire.get_field(notice.fields, "M") {
-      Ok("rewritten parse tree" <> _) -> wire.get_field(notice.fields, "D")
-      _ -> Error(Nil)
-    }
-  })
+  |> filter_map(tree_detail)
   |> last
   |> replace_error(NoTreeNotice)
 }
 
-/// PostgreSQL's `format_node_dump` breaks the tree text into lines of at
-/// most 78 bytes. It breaks at a space when the line has one, so a line
-/// break is then only white space. A token of 78 bytes or more gets a line
-/// break inside it, which changes the token. This refuses any run of 77
-/// bytes or more without a space or a line break.
-fn check_token_lengths(text: String) -> Result(Nil, TreeError) {
-  case longest_run(from_string(text), 0, 0) >= 77 {
-    True -> Error(TokenTooLong)
-    False -> Ok(Nil)
+fn tree_detail(notice: ServerNotice(BitArray)) -> Result(BitArray, Nil) {
+  case notice.message, notice.detail {
+    <<"rewritten parse tree":utf8, _:bytes>>, Some(detail) -> Ok(detail)
+    _, _ -> Error(Nil)
   }
 }
 
-fn longest_run(bytes: BitArray, current: Int, longest: Int) -> Int {
-  case bytes {
-    <<32, rest:bytes>> | <<10, rest:bytes>> | <<9, rest:bytes>> ->
-      longest_run(rest, 0, longest)
-    <<_, rest:bytes>> ->
-      longest_run(rest, current + 1, max(longest, current + 1))
-    _ -> longest
-  }
+/// Reads the node text back from PostgreSQL's lines, has PostgreSQL turn
+/// it into UTF-8, and reads the tree.
+fn read_tree(
+  output: BitArray,
+  catalog_connection: Connection,
+) -> Result(Node, TreeError) {
+  use dump <- try(read(output) |> replace_error(UnreadableLines))
+  use text <- try(
+    query("SELECT convert_from($1, getdatabaseencoding())")
+    |> named("dream_model.decode_tree")
+    |> parameter(bytea, dump)
+    |> one(single(codec.text), catalog_connection)
+    |> map_error(QueryFailed),
+  )
+  parse(text) |> map_error(UnreadableTree)
+}
+
+/// The names of the result columns, which Describe gives in the
+/// database's encoding, as UTF-8.
+fn column_names(
+  columns: List(ColumnDescription(BitArray)),
+  catalog_connection: Connection,
+) -> Result(List(String), TreeError) {
+  query(
+    "SELECT convert_from(name, getdatabaseencoding())
+FROM unnest($1::bytea[]) WITH ORDINALITY AS names(name, position)
+ORDER BY position",
+  )
+  |> named("dream_model.decode_column_names")
+  |> parameter(array(bytea), map(columns, column_name))
+  |> all(single(codec.text), catalog_connection)
+  |> map_error(QueryFailed)
+}
+
+fn column_name(column: ColumnDescription(BitArray)) -> BitArray {
+  column.name
+}
+
+fn parameter_type(parameter: ParameterDescription) -> Int {
+  parameter.type_id
+}
+
+fn field(column: ColumnDescription(BitArray), name: String) -> Field {
+  Field(
+    name:,
+    table_oid: column.table_id,
+    column_number: column.column_number,
+    type_oid: column.type_id,
+  )
 }

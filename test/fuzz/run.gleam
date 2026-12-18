@@ -16,11 +16,15 @@
 //// error that the data checks do not expect, for example a FULL JOIN
 //// condition that the planner cannot run.
 
+import dream_errors.{type Error}
 import dream_model/nullability.{
-  type Analysis, type Analyzer, DatabaseFailed, TreeFailed, analyze,
+  type Analysis, type AnalysisError, type Analyzer, DatabaseFailed, TreeFailed,
+  analyze,
 }
 import dream_model/postgres/tree.{QueryFailed}
-import dream_model/postgres/wire.{type Connection, ServerError, simple_query}
+import dream_postgres/error.{type PostgresError, describe_error, get_sql_state}
+import dream_postgres/pool.{type Connection}
+import dream_postgres/query.{run_sql} as _database_query
 import fixtures/harness.{Broken, PromiseEnforced, RunFailed, Sound, check}
 import fixtures/servers.{database_name, default_database}
 import fuzz/query.{type Generator, add_schema_facts, add_view, new, view}
@@ -29,7 +33,7 @@ import fuzz/schema.{type DataSet, type Schema, Relation}
 import gleam/int.{to_string}
 import gleam/list.{append, flat_map, fold, length, map, reverse, take, try_each}
 import gleam/option.{type Option, Some}
-import gleam/result.{map_error, replace, try}
+import gleam/result.{map_error, try}
 import gleam/string.{join}
 
 /// The size of a fuzz run.
@@ -80,14 +84,13 @@ pub fn run(settings: Settings) -> Report {
 fn drop_database(settings: Settings) -> Result(Nil, String) {
   let admin = servers.connect(settings.version, default_database)
   let dropped =
-    simple_query(
-      admin,
+    run_sql(
       "drop database if exists " <> database(settings.seed) <> " with (force)",
+      admin,
     )
-  let _ = wire.close(admin)
+  servers.close(admin)
   dropped
-  |> replace(Nil)
-  |> map_error(wire.error_to_string)
+  |> map_error(describe_error)
 }
 
 fn create_database(settings: Settings) -> Result(Nil, String) {
@@ -96,14 +99,13 @@ fn create_database(settings: Settings) -> Result(Nil, String) {
   let created =
     // FILE_COPY does not write the template database into the WAL, so the
     // many databases of a run do not fill the disk with WAL.
-    simple_query(
-      admin,
+    run_sql(
       "create database " <> database(settings.seed) <> " strategy = file_copy",
+      admin,
     )
-  let _ = wire.close(admin)
+  servers.close(admin)
   created
-  |> replace(Nil)
-  |> map_error(wire.error_to_string)
+  |> map_error(describe_error)
 }
 
 fn run_schema(
@@ -123,17 +125,11 @@ fn run_schema(
   let created = {
     use Nil <- try(create_database(settings))
     let connection = servers.connect(settings.version, database(settings.seed))
-    let made =
-      try_each(schema.statements, fn(statement) {
-        simple_query(connection, statement)
-        |> map_error(fn(error) {
-          statement <> ": " <> wire.error_to_string(error)
-        })
-      })
+    let made = try_each(schema.statements, run_statement(_, connection))
     case made {
       Ok(_) -> Ok(connection)
       Error(message) -> {
-        let _ = wire.close(connection)
+        servers.close(connection)
         Error(message)
       }
     }
@@ -158,11 +154,23 @@ fn run_schema(
           describe_failure(label, problem, schema, views, data_sets)
         })
       let run_failed = list.count(outcomes, fn(outcome) { outcome.0 })
-      let _ = wire.close(connection)
+      servers.close(connection)
       let report = Report(..report, run_failed: report.run_failed + run_failed)
       #(add_failures(report, failures), random)
     }
   }
+}
+
+fn run_statement(
+  statement: String,
+  connection: Connection,
+) -> Result(Nil, String) {
+  run_sql(statement, connection)
+  |> map_error(statement_failure(statement, _))
+}
+
+fn statement_failure(statement: String, error: Error(PostgresError)) -> String {
+  statement <> ": " <> describe_error(error)
 }
 
 fn add_failures(report: Report, failures: List(String)) -> Report {
@@ -182,7 +190,7 @@ fn create_views(
     let #(#(sql, columns), generator) = view(generator)
     let name = "v" <> to_string(index)
     let statement = "create view " <> name <> " as " <> sql
-    case simple_query(connection, statement) {
+    case run_sql(statement, connection) {
       Ok(_) -> #(
         add_view(generator, Relation(name, columns)),
         append(views, [statement]),
@@ -221,7 +229,7 @@ fn analyze_queries(
             analyze_one(report, analyzer, sql, label)
           #(report, append(found, analyzed), generator, analyzer)
         })
-      let _ = nullability.close(analyzer)
+      nullability.close(analyzer)
       #(report, reverse(analyzed), generator)
     }
   }
@@ -240,13 +248,24 @@ fn analyze_one(
       [Analyzed(sql, analysis)],
       analyzer,
     )
-    Error(DatabaseFailed(ServerError(_)))
-    | Error(TreeFailed(QueryFailed(ServerError(_)))) -> #(
+    Error(error) -> count_failure(report, analyzer, sql, label, error)
+  }
+}
+
+fn count_failure(
+  report: Report,
+  analyzer: Analyzer,
+  sql: String,
+  label: String,
+  error: AnalysisError,
+) -> #(Report, List(Analyzed), Analyzer) {
+  case rejected_by_postgres(error) {
+    True -> #(
       Report(..report, rejected_by_postgres: report.rejected_by_postgres + 1),
       [],
       analyzer,
     )
-    Error(error) -> #(
+    False -> #(
       add_failures(report, [
         label
         <> ": the analysis crashed: "
@@ -257,6 +276,16 @@ fn analyze_one(
       [],
       analyzer,
     )
+  }
+}
+
+/// Whether the failure is an error that PostgreSQL itself sent, for
+/// example for a query it rejects.
+fn rejected_by_postgres(error: AnalysisError) -> Bool {
+  case error {
+    DatabaseFailed(error) | TreeFailed(QueryFailed(error)) ->
+      option.is_some(get_sql_state(error))
+    _ -> False
   }
 }
 

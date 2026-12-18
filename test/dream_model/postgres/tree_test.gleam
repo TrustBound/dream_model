@@ -4,23 +4,21 @@ import dream_model/postgres/node.{
   NotAnInteger, UnexpectedEnd, UnexpectedToken, node_name,
 }
 import dream_model/postgres/tree.{
-  type TreeError, NoTreeNotice, QueryFailed, TokenTooLong, UnknownVersion,
+  type TreeError, NoTreeNotice, QueryFailed, UnknownVersion, UnreadableLines,
   UnreadableTree, VersionNotTested, VersionTooOld, WrongQueryCount, capture,
   check_version, error_to_string, tree_options,
 }
-import dream_model/postgres/wire.{
-  type Connection, Config, ServerError, TlsRefused, close, parse_url,
-  simple_query,
+import dream_postgres/error.{get_sql_state}
+import dream_postgres/sql_state.{sql_state_to_string}
+import dream_test/matchers.{
+  be_equal, be_error, contain_string, or_fail_with, should,
 }
-import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
-import fixtures/fake_server.{
-  ReceiveMessage, ReceiveStartup, Send, authentication_ok, message, ready, start,
-}
-import fixtures/servers.{default_database}
-import gleam/list.{filter}
-import gleam/result.{map, map_error, replace, try}
+import fixtures/servers
+import fixtures/tree_schema.{with_tree_schema}
+import gleam/option
+import gleam/result.{map, map_error, replace}
 import gleam/string.{inspect, repeat}
 
 pub fn tests(version: Int) -> TestSuite {
@@ -57,46 +55,39 @@ fn check_version_tests() {
   ])
 }
 
-fn tree_connection(version: Int) -> Connection {
-  let assert Ok(config) = parse_url(servers.url(version, default_database))
-  let assert Ok(connection) =
-    wire.connect(Config(..config, options: tree_options))
-  connection
-}
-
 fn capture_case(
   name: String,
   version: Int,
   setup: String,
   sql: String,
-  expected: Result(String, TreeError),
+  expected: Result(String, String),
 ) {
   it(name, fn() {
-    // Arrange
-    let connection = tree_connection(version)
-    let _ = simple_query(connection, setup)
-
     // Act
-    let captured = capture(connection, sql)
-    let _ = close(connection)
+    let captured =
+      with_tree_schema(version, setup, fn(tree_connection, catalog_connection) {
+        capture(tree_connection, catalog_connection, sql)
+      })
 
     // Assert
     captured
     |> map(fn(captured) { node_name(captured.query) })
-    |> map_error(without_server_fields)
+    |> map_error(error_label)
     |> should
     |> be_equal(expected)
     |> or_fail_with("Expected the capture result")
   })
 }
 
-/// Keeps only the SQLSTATE of a server error, so the test does not depend
-/// on the file and line that PostgreSQL reports.
-fn without_server_fields(error: TreeError) -> TreeError {
+/// The name of a tree error, with only the SQLSTATE of a server error, so
+/// the test does not depend on the text that PostgreSQL reports.
+fn error_label(error: TreeError) -> String {
   case error {
-    QueryFailed(ServerError(fields)) ->
-      QueryFailed(ServerError(filter(fields, fn(field) { field.0 == "C" })))
-    other -> other
+    QueryFailed(failure) ->
+      "QueryFailed "
+      <> option.map(get_sql_state(failure), sql_state_to_string)
+      |> option.unwrap("")
+    other -> inspect(other)
   }
 }
 
@@ -109,41 +100,69 @@ fn capture_tests(version: Int) {
       "select 1 as a",
       Ok("QUERY"),
     ),
-    capture_case(
-      "skips the other notices",
-      version,
-      "set debug_print_parse = on",
-      "select 1 as a",
-      Ok("QUERY"),
-    ),
+    it("skips the other notices", fn() {
+      // Arrange
+      let connections =
+        servers.tree_connections(
+          version,
+          tree_options <> " -c debug_print_parse=on",
+        )
+
+      // Act
+      let captured = capture(connections.0, connections.1, "select 1 as a")
+      servers.close_tree_connections(connections)
+
+      // Assert
+      captured
+      |> map(fn(captured) { node_name(captured.query) })
+      |> map_error(error_label)
+      |> should
+      |> be_equal(Ok("QUERY"))
+      |> or_fail_with("Expected the query, after the parse tree notice")
+    }),
+    it("describes a statement that PostgreSQL refuses with its message", fn() {
+      // Act
+      let captured =
+        with_tree_schema(version, "", fn(tree_connection, catalog_connection) {
+          capture(tree_connection, catalog_connection, "select nope")
+        })
+
+      // Assert
+      captured
+      |> map_error(error_to_string)
+      |> should
+      |> be_error()
+      |> contain_string("column \"nope\" does not exist")
+      |> or_fail_with("Expected PostgreSQL's message in the text")
+    }),
     capture_case(
       "returns QueryFailed when PostgreSQL rejects the statement",
       version,
       "select 1",
       "select nope",
-      Error(QueryFailed(ServerError([#("C", "42703")]))),
+      Error("QueryFailed 42703"),
     ),
     capture_case(
-      "returns TokenTooLong for a name of 77 bytes or more with escapes",
+      "reads a name of 80 bytes with its escapes",
       version,
       "select 1",
       "select 1 as \"" <> repeat("(", 40) <> "\"",
-      Error(TokenTooLong),
+      Ok("QUERY"),
     ),
     capture_case(
       "returns WrongQueryCount when a rule leaves no query",
       version,
-      "create temporary table quiet (a int); create rule quiet_nothing as on insert to quiet do instead nothing",
+      "create table quiet (a int); create rule quiet_nothing as on insert to quiet do instead nothing",
       "insert into quiet values (1)",
-      Error(WrongQueryCount(0, 0)),
+      Error("WrongQueryCount(0, 0)"),
     ),
     it("returns NoTreeNotice on a connection without the tree options", fn() {
       // Arrange
-      let connection = servers.connect(version, default_database)
+      let connections = servers.tree_connections(version, "")
 
       // Act
-      let captured = capture(connection, "select 1")
-      let _ = close(connection)
+      let captured = capture(connections.0, connections.1, "select 1")
+      servers.close_tree_connections(connections)
 
       // Assert
       captured
@@ -151,37 +170,6 @@ fn capture_tests(version: Int) {
       |> should
       |> be_equal(Error(NoTreeNotice))
       |> or_fail_with("Expected NoTreeNotice")
-    }),
-    it("returns UnreadableTree for a notice that is not node text", fn() {
-      // Arrange
-      let notice =
-        message("N", <<
-          "M":utf8, "rewritten parse tree:":utf8, 0, "D":utf8, "({QUERY":utf8, 0,
-          0,
-        >>)
-      let url =
-        start([
-          ReceiveStartup,
-          Send(authentication_ok()),
-          Send(ready()),
-          ReceiveMessage,
-          ReceiveMessage,
-          ReceiveMessage,
-          Send(notice),
-          Send(ready()),
-        ])
-      let assert Ok(connection) = parse_url(url) |> try(wire.connect)
-
-      // Act
-      let captured = capture(connection, "select 1")
-      let _ = close(connection)
-
-      // Assert
-      captured
-      |> replace(Nil)
-      |> should
-      |> be_equal(Error(UnreadableTree(UnexpectedEnd)))
-      |> or_fail_with("Expected UnreadableTree")
     }),
   ])
 }
@@ -217,16 +205,12 @@ fn error_to_string_tests() {
       "cannot read the PostgreSQL version from \"devel\"",
     ),
     text_case(
-      QueryFailed(TlsRefused),
-      "the URL asks for TLS (sslmode), and the PostgreSQL server does not offer it",
-    ),
-    text_case(
       NoTreeNotice,
-      "PostgreSQL sent no analyzed query; the connection must use the options -c debug_print_rewritten=on -c debug_pretty_print=off -c client_min_messages=log",
+      "PostgreSQL sent no analyzed query; the connection must use the options -c debug_print_rewritten=on -c debug_pretty_print=on -c client_min_messages=log",
     ),
     text_case(
-      TokenTooLong,
-      "the query has a name that is too long to read from PostgreSQL's analyzed query (77 bytes or more with its escapes); use a shorter name",
+      UnreadableLines,
+      "cannot read PostgreSQL's analyzed query: its lines are not lines that PostgreSQL's pretty_format_node_dump writes",
     ),
     text_case(
       UnreadableTree(UnexpectedEnd),

@@ -11,15 +11,16 @@ import dream_model/nullability/rules.{
 }
 import dream_model/postgres/catalog.{load, new}
 import dream_model/postgres/node.{type Node, Empty}
-import dream_model/postgres/wire.{close, simple_query}
+import dream_postgres/codec
+import dream_postgres/query.{one, query}
+import dream_postgres/row.{single}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
 import fixtures/attack_database.{database}
-import fixtures/servers.{connect}
+import fixtures/servers.{close, connect}
 import gleam/int.{compare, to_string}
 import gleam/list.{sort}
-import gleam/option.{Some}
 import gleam/result.{unwrap}
 
 pub fn tests(version: Int) -> TestSuite {
@@ -65,11 +66,11 @@ pub fn tests(version: Int) -> TestSuite {
       it("a column number that the table does not have", fn() {
         // Arrange
         let connection = connect(version, database())
-        let assert Ok([[Some(oid)]]) =
-          simple_query(connection, "select 'users'::regclass::oid")
-        let oid = int.parse(oid) |> unwrap(0)
+        let assert Ok(oid) =
+          query("select 'users'::regclass::oid")
+          |> one(single(codec.int), connection)
         let assert Ok(loaded) = load(new(version), connection, [oid], [], [])
-        let _ = close(connection)
+        close(connection)
         let query =
           parse(
             "{QUERY :commandType 1 :rtable ({RANGETBLENTRY :rtekind 0 :relid "

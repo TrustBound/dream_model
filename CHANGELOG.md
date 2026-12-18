@@ -11,18 +11,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `gleam run -m dream_model` writes one typed Gleam module for each folder
   of `.sql` files under `src`. Each `.sql` file gives one function, and
   each function returns its error as data,
-  `dream_errors.Error(client.QueryError)`, the shared error of the Dream
-  ecosystem. No row gives `NotFound`, a violation of a constraint of a
-  `-- unique:` hint gives `Conflict`, a timeout gives `Timeout`, no free
-  connection gives `Unavailable`, and every other failure gives `Failed`.
-  The `cause` is the original error of the database call, and
-  `client.violated_constraint(cause)` gives the name of the constraint of
-  a `Conflict`. Each message is for developers and logs. The generated
-  code imports `dream_errors` and `dream_postgres/client`, so the app
-  needs both as dependencies. The controllers of the app pick the status
+  `dream_errors.Error(PostgresError)`, with the shared error of the Dream
+  ecosystem. Every model has the same error type. No row gives `NotFound`,
+  a violation of a unique constraint gives `Conflict`, a timeout gives
+  `Timeout`, no free connection gives `Unavailable`, a deadlock gives
+  `Retry`, a foreign key, check or exclusion violation gives `Invalid`,
+  and every other failure gives `Failed`. Each message is for developers
+  and logs.
+- Needs `dream_postgres` 3.0.0. The generated code is a pipe of its
+  functions: `query`, `named`, `parameter` with a codec, and `one`,
+  `maybe_one`, `all` or `affected`. A module has one row reader for each
+  record type and no helper function. A statement with no result columns
+  returns the number of rows that it changed.
+- Each constraint that a `-- unique:` hint of a model names is a
+  constructor of the constraint type of the module, in PascalCase:
+  `users_email_key` gives `UsersEmailKey` of `UserConstraint`. The type
+  covers the hints of every file of the model. The function
+  `violated(error)` of the module gives the constructor of the constraint
+  that an error names. An app matches each constructor, so a new hint, or
+  a misspelled name, does not compile. A model with no hint gets no
+  constraint type and no `violated` function. A constraint name that gives
+  no Gleam name, or a constructor that another name of the module uses, is
+  refused with a message that names the constraint. A record type cannot
+  take the name of the constraint type. The generated code imports
+  `dream_errors` and `dream_postgres`, so the app needs both as
+  dependencies. It also needs `gleam_time` or `dream_uuid` when a query
+  uses a type of one of them. The controllers of the app pick the status
   and the text of each error.
+- `queries()` in each model: one check for each function. Give the checks
+  to `verify_queries` of `dream_postgres/boot_check` at start-up. It runs
+  no query, and its error names the query and the parameter or column
+  that no longer fits.
 - The generated code imports each type, constructor and function that it
-  uses with no module, for example `query` and `NotFound`. A name keeps its
+  uses with no module, for example `query` and `int`. A name keeps its
   module only when the bare name is the same as a name from SQL, a name of
   the module, or a name that another import also gives. In the last case,
   both imports keep their module.
@@ -39,30 +60,75 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A unique hint whose name another index or constraint of the database
   also has, in any schema, is refused at generation time. PostgreSQL names
   a violation only by its constraint name.
-- An array column or parameter is `List(Option(T))`, because PostgreSQL
+- An array result column is `List(Option(T))`, because PostgreSQL
   never forbids a NULL element. The `-- not null elements: tags` hint
   makes the elements of an array result column `List(T)`. The generated
   code checks the promise on each row, and a NULL element gives a
   `Failed` that names the SQL file and the column. A column that can be NULL stays
   `Option(List(T))`. The hint is refused for a column that is not an
   array, a table column that is not in the result, and an unknown name.
+- An array parameter is `List(T)`: the app makes the list, so it knows if
+  the list holds a NULL. The `-- nullable elements: tags` hint makes the
+  elements of an array parameter `Option`. The hint is refused for a
+  parameter that is not an array, an unknown name, and a statement with
+  no parameters.
 - A `numeric` column or parameter is a `String`: the exact text of the
   number, the same text as `value::text` in PostgreSQL, with its scale,
   its trailing zeros, `NaN`, `Infinity` and `-Infinity`. This also holds
-  for an element of an array and a domain over `numeric`. PostgreSQL
-  parses a parameter, and a text that is not a number gives a `Failed`
-  that names the function and the PostgreSQL error. A `numeric[]` parameter is refused,
-  because the driver sends an array in binary; cast a text array in the
-  SQL, as `$1::text[]::numeric[]`. This needs dream_postgres_client 1.1.0
-  and dream_postgres_driver 1.1.0.
+  for an element of an array and a domain over `numeric`. The codec
+  checks a parameter, and a text that is not a number gives an `Invalid`
+  that names the function and the parameter. This also holds for a bound
+  of a range or a multirange, a field of a composite type and a
+  `numeric[]` parameter (`List(String)`).
 - A `timestamp`, `timestamptz` or `date` value of `infinity` or
   `-infinity` gives a `Failed` that names the function, the column
-  and the Gleam type.
+  and the Gleam type. An infinite bound of a range or a multirange of
+  these types gives a `Failed` that names the column too.
+- Full PostgreSQL type support. Each type has a Gleam type and one codec
+  of `dream_postgres` 3.0.0, which reads a column and writes a parameter.
+  dream_model reads the list of codecs from dream_postgres:
+  - `uuid` is `Uuid` of `dream_uuid`, `json` and `jsonb` are `Json`,
+    `interval` is `Interval` (`infinity` fails with the column name),
+    `inet` and `cidr` are `IpNetwork`, `macaddr` and `macaddr8` are
+    `MacAddress`, `timetz` is `TimeWithOffset`, and the seven geometric
+    types, `tsvector` and `tsquery` have their own types.
+  - `bit` and `varbit` are `BitArray`, `tid` is `Tid`, `money`,
+    `pg_lsn` and `xid8` are `Int`, and `xml`, `jsonpath` and `"char"` are
+    `String`.
+  - A range is `Range(T)` of its subtype, a multirange is
+    `List(Range(T))`, and a `numrange` is `Range(String)` with
+    exact bounds.
+  - Each enum and each composite type that a model uses is a type in one
+    generated module, `database_types.gleam`, next to the model folders.
+    An enum has one constructor for each label, and one codec function. A label whose
+    constructor another type has gets the type name before it, and the
+    command prints a note. A label with no Gleam name stops the
+    generator. A composite type is a record whose fields are each an
+    `Option`. The module has one codec function for each composite type,
+    which sends the fields in order, also for a composite type in a
+    composite type and an array of composite values. A parameter of a
+    domain over a composite type, also in an array, takes the record of
+    the composite type.
+    An anonymous `record` is refused, with the reason.
+  - The extension types `citext`, `hstore`, `ltree`, `lquery`,
+    `ltxtquery`, `vector`, `halfvec` and `sparsevec` are matched by the name of the extension and the type, in
+    any schema. A type with such a name that no extension owns is
+    refused.
+  - A domain has the type of its base type, also for each new type.
+  - Every other type is refused with the type, its extension and a cast,
+    for example `shape::text` for `cube`.
+- `database_types.gleam` has its own `schema_fingerprint`: the tables of
+  each query that uses one of its types, and each composite type.
+  `--check` lists it when it differs, and as stale when no model uses it.
+  A model folder with the name `database_types` is refused.
 - A parameter inside a built-in length coercion, such as the one of a
   `varchar(10)` column, is stored straight: it is `Option` when the column
   accepts NULL.
-- `schema_fingerprint` in each module, for `client.check_schema` of
-  dream_postgres at start-up.
+- `schema_fingerprint` in each module, for `check_schema` of
+  `dream_postgres/boot_check` at start-up. It lists the tables and the types of the
+  module: each enum, composite type, range and multirange that its
+  queries use, also a type that a query names only in a cast, such as
+  `$1::mood`. A change to one of these types changes the fingerprint.
 - The settings `database_url_variable` and `models` in
   `[tools.dream_model]` of `gleam.toml`.
 - Support for PostgreSQL 16, 17, 18 and 19.
@@ -90,20 +156,61 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   dream_postgres also holds `INSTEAD OF` row triggers, the
   `check_option` of views and the expression of generated columns.
 - The generator refuses a type name of the Gleam prelude or of an
-  import, two types with one decoder name, and a parameter name of a
-  helper or a decoder.
+  import, two types with one row reader name, a function name that the
+  module uses itself, and the parameter name `connection`.
 - Generation removes a stale module (its folder holds no `.sql` file),
   and `--check` lists it. The command never overwrites a file without
   the generated header line.
-- The URL: the password ends at the last `@`, an `@` after the host and
-  unknown query keys are refused, and no message holds the password.
+- The URL: `parse_database_url` of dream_postgres reads it, as an app
+  does at run time. With no `sslmode`, the connection uses TLS and checks
+  the certificate. No message holds the password.
   A cleartext password needs TLS, and SCRAM computes at most 1,000,000
   iterations. A connection that breaks in the middle of a response is
   closed.
 - The guides: Getting started, Hints, Why is this column Option?, Types,
   Errors, CI and schema drift, and Command reference.
 
+- A name of any length reads back from PostgreSQL's analyzed query. The
+  refusal of a token of 77 bytes or more is gone. The tree connection asks
+  for `debug_pretty_print=on`, and `dream_model/postgres/node_dump` reads
+  the lines of PostgreSQL's `pretty_format_node_dump` in one pass, with one
+  result: it takes out the newlines and indents that the formatter added,
+  and puts back the spaces that it dropped after `)` and `}`. A space after
+  an escaped `)` or `}` can only end a name before a field label, and the
+  count of labels after it decides it. So each notice has exactly one
+  reading, and no query is refused for its line breaks.
+- A space of a name at a line break was read as a newline. It is a space
+  again.
+- A UTF-8 character that a line break splits no longer fails the
+  connection: a notice keeps its fields as bytes.
+
 ### Testing
+- On the Dream Postgres 3.0 driver, with Dream Errors 2.0.0, on PostgreSQL
+  16, 17, 18 and 19: 3157 tests, 0 failed, 100.0% line coverage (2511 of
+  2511 lines). The four versions ran at the same time, and the longest
+  took 6 minutes 48 seconds. The 37 code blocks of the docs match their
+  files. Apple M1 Max, 10 cores, 64 GB, macOS 27.2.1, OTP 29, Gleam
+  1.19.2.
+- The constraint types, on PostgreSQL 16, 17, 18 and 19: 3415 tests, 0
+  failed, 100.0% line coverage (2765 of 2765 lines). `make check` took
+  100 seconds of wall time, with the format check, the build, one
+  `gleam test` with the default versions, the docs build and the snippet
+  check. The load average was 8 from other work. 12 mutants of the model
+  errors ran with their own test modules, each one killed, among them
+  the new mutants for each hinted constraint as a constructor and for
+  the constructor in the cause of a hinted violation. Same machine as
+  below.
+- Full type support, on PostgreSQL 16, 17, 18 and 19: 3355 tests, 0
+  failed, in 96 seconds of wall time for the format check, the build
+  and one `gleam test` with the default versions. Line coverage was
+  99.9% (2696 of 2697 lines). The missing line is the refusal of an
+  array of a type that is not supported. A new case for `regclass[]`
+  covers it, and it passed on each version in a run of its module. The
+  load average was 15 from other work. The end-to-end app writes and
+  reads a column of each type, with odd labels, an enum with 100
+  labels, domains, NULL fields and edge values sent back through
+  parameters. 19 new mutants of the type rules were each killed. Same
+  machine as below.
 - The full test run on PostgreSQL 16, 17, 18 and 19: 2832 tests, 0
   failed, 100.0% line coverage (2273 of 2273 lines). `make check` took 1
   minute 25 seconds of wall time, with the format check, the build, the

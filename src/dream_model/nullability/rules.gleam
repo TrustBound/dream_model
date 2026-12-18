@@ -142,6 +142,30 @@ pub fn collect_catalog_oids(query: Node) -> CatalogOids {
   )
 }
 
+/// The fields of the nodes of a query tree that hold a type oid: the type
+/// of a constant, a parameter, a column, a cast and the other expressions.
+const type_fields = [
+  "consttype", "paramtype", "vartype", "resulttype", "funcresulttype",
+  "opresulttype", "row_typeid", "array_typeid", "element_typeid", "casetype",
+  "coalescetype", "minmaxtype", "aggtype", "wintype", "typeId",
+]
+
+/// Returns each type that a node of the query tree has, also a type that
+/// the query names only in a cast, such as `$1::mood` or `'happy'::mood`.
+/// The schema fingerprint of a generated module holds these types.
+pub fn collect_type_oids(query: Node) -> List(Int) {
+  collect_types(query, [])
+  |> filter(fn(oid) { oid > 0 })
+  |> unique
+}
+
+fn collect_types(value: Node, found: List(Int)) -> List(Int) {
+  let own = list.map(type_fields, get_integer(value, _))
+  fold(children(value), append(own, found), fn(found, child) {
+    collect_types(child, found)
+  })
+}
+
 // --- Result columns --------------------------------------------------------
 
 fn trace_output_column(

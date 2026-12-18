@@ -2,9 +2,9 @@
 //// when the bare name clashes with no other name.
 ////
 //// The generator writes the code of a module with the module before each
-//// imported name, for example `client.query`. `unqualify` finds each such name
+//// imported name, for example `query.query`. `unqualify` finds each such name
 //// in the code, but not in strings and comments. It imports the name bare,
-//// as in `import dream_postgres/client.{query}`, and removes the module
+//// as in `import dream_postgres/query.{query}`, and removes the module
 //// from each use of the name. A name keeps its module when the bare name
 //// would clash:
 ////
@@ -12,9 +12,12 @@
 ////   SQL, for example the function `query` of a file `query.sql`, a
 ////   parameter, a field or a type. It can also be a name of the code
 ////   itself, for example a variable.
-//// - two imports give the same name, for example `client.int` and
-////   `decode.int`. Then both keep their module, so the order of the imports
-////   never changes the code.
+//// - two imports give the same name. Then both keep their module, so the
+////   order of the imports never changes the code.
+////
+//// A name that is the same as the alias of a module, such as `query` of
+//// `dream_postgres/query`, is imported bare too: Gleam keeps modules and
+//// values apart.
 ////
 //// Gleam keeps types and values apart. Thus a type `Error` does not clash
 //// with the constructor `Error` of the prelude.
@@ -29,12 +32,12 @@ import gleam/string.{compare, concat, contains, join, slice, to_graphemes}
 /// A module that a generated module can import.
 pub type Import {
   Import(
-    /// The module, for example `dream_postgres/client`.
+    /// The module, for example `dream_postgres/codec`.
     path: String,
-    /// The name before the `.` in the code, for example `client`.
+    /// The name before the `.` in the code, for example `codec`.
     alias: String,
     /// The names with a capital letter that the code uses only as a
-    /// constructor, for example `NotFound`.
+    /// constructor, for example `SchemaFingerprint`.
     constructors: List(String),
     /// The names with a capital letter that the code uses as a type and as
     /// a constructor, for example the record `User` of another model. Each
@@ -77,9 +80,7 @@ pub fn unqualify(
 ) -> #(List(String), String) {
   let aliases = map(imports, fn(entry) { entry.alias })
   let tokens = lex(to_graphemes(code), aliases, False, [])
-  let aliases_taken =
-    from_list(map(aliases, fn(alias) { #(ValueNamespace, alias) }))
-  let taken = fold(tokens, aliases_taken, add_bare)
+  let taken = fold(tokens, set.new(), add_bare)
   let references = flat_map(imports, references_of(_, tokens))
   let offered =
     flat_map(references, fn(reference) { keys_of(reference.1, reference.2) })

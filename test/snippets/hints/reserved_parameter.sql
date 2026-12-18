@@ -1,3 +1,3 @@
 -- returns: many
--- params: many_rows
+-- params: connection
 select email from users where id > $1

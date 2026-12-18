@@ -1,7 +1,7 @@
 //// Tests for `dream_model/generator/query`, on the generator database.
 
 import dream_model/generator/gleam_type.{
-  IntType, ListType, NumericType, StringType,
+  EnumDefinition, EnumType, ListType, RangeType, parameter_type_text,
 }
 import dream_model/generator/query.{
   type Problem, type Query, Argument, Field, Model, NoOutput, Problem, Query,
@@ -16,14 +16,15 @@ import dream_model/nullability.{
   hint_error_to_string,
 }
 import dream_model/nullability/reason.{NotNullInSchema}
-import dream_model/postgres/tree.{TokenTooLong}
+import dream_model/postgres/tree.{WrongQueryCount}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
 import fixtures/model_database.{url}
+import fixtures/standard_types.{int_type, numeric_type, text_type}
 import gleam/list.{append}
 import gleam/result
-import gleam/string.{inspect, repeat}
+import gleam/string.{inspect}
 
 const folder = "src/app/models/user/"
 
@@ -34,6 +35,8 @@ pub fn tests(version: Int) -> TestSuite {
     parameter_tests(version),
     numeric_tests(version),
     element_hint_tests(version),
+    nullable_element_tests(version),
+    type_tests(version),
     text_tests(),
   ])
 }
@@ -68,9 +71,9 @@ fn problem(file: String, line: Int, message: String) -> Problem {
 }
 
 const user_fields = [
-  Field("id", "id", IntType, False, False, False),
-  Field("email", "email", StringType, False, False, False),
-  Field("nickname", "nickname", StringType, True, False, False),
+  Field("id", "id", int_type, False, False, False),
+  Field("email", "email", text_type, False, False, False),
+  Field("nickname", "nickname", text_type, True, False, False),
 ]
 
 fn success_tests(version: Int) {
@@ -95,9 +98,10 @@ fn success_tests(version: Int) {
             sql: "select id, email, nickname from users where id = $1",
             returns: ReturnsOne,
             output: RecordOutput(LocalType("User"), user_fields, 1),
-            arguments: [Argument("id", IntType, False)],
+            arguments: [Argument("id", int_type, False, False)],
             unique: [],
             relations: ["public.users"],
+            types: [],
           ),
         ),
       )
@@ -120,14 +124,77 @@ fn success_tests(version: Int) {
         Ok(
           #(
             [
-              Argument("email", StringType, False),
-              Argument("nickname", StringType, True),
+              Argument("email", text_type, False, False),
+              Argument("nickname", text_type, True, False),
             ],
             ["users_email_key"],
           ),
         ),
       )
       |> or_fail_with("Expected the arguments and the unique constraint")
+    }),
+    it("takes a composite parameter and an array of one", fn() {
+      // Act
+      let found =
+        analyze(
+          version,
+          "homes.sql",
+          "-- returns: none\n-- params: home, places, id\nupdate samples\nset home = $1, place = ($2::place[])[1] where id = $3",
+        )
+
+      // Assert
+      found
+      |> result.map(fn(described) {
+        list.map(described.arguments, fn(argument) {
+          parameter_type_text(argument.gleam_type, False)
+        })
+      })
+      |> should
+      |> be_equal(
+        Ok(["database_types.Address", "List(database_types.Place)", "Int"]),
+      )
+      |> or_fail_with("Expected the composite parameters")
+    }),
+    it(
+      "takes a domain over a composite type and an array of it as its composite",
+      fn() {
+        // Act
+        let found =
+          analyze(
+            version,
+            "home.sql",
+            "-- returns: one\n-- params: home, homes\nselect $1::home_address as home, $2::home_address[] as homes",
+          )
+
+        // Assert
+        found
+        |> result.map(fn(described) {
+          list.map(described.arguments, fn(argument) {
+            parameter_type_text(argument.gleam_type, False)
+          })
+        })
+        |> should
+        |> be_equal(
+          Ok(["database_types.Address", "List(database_types.Address)"]),
+        )
+        |> or_fail_with("Expected the composite type for the domain")
+      },
+    ),
+    it("names the types of the fingerprint, also a type only in a cast", fn() {
+      // Act
+      let found =
+        analyze(
+          version,
+          "moods.sql",
+          "-- returns: one\n-- params: label, floats\nselect count(*) as total from users\nwhere 'happy'::mood = $1::text::mood and $2::float_range is not null\nand (select during from samples limit 1) is not null",
+        )
+
+      // Assert
+      found
+      |> result.map(fn(described) { described.types })
+      |> should
+      |> be_equal(Ok(["public.float_range", "public.mood"]))
+      |> or_fail_with("Expected the enum and the range of the casts")
     }),
     it("returns the only column of one with no type name", fn() {
       // Act
@@ -143,7 +210,7 @@ fn success_tests(version: Int) {
       |> result.map(fn(described) { described.output })
       |> should
       |> be_equal(
-        Ok(ValueOutput(Field("total", "total", IntType, False, False, False))),
+        Ok(ValueOutput(Field("total", "total", int_type, False, False, False))),
       )
       |> or_fail_with("Expected the total column")
     }),
@@ -161,7 +228,7 @@ fn success_tests(version: Int) {
       |> result.map(fn(described) { described.output })
       |> should
       |> be_equal(
-        Ok(ValueOutput(Field("total", "total", IntType, False, True, False))),
+        Ok(ValueOutput(Field("total", "total", int_type, False, True, False))),
       )
       |> or_fail_with("Expected the promised total column")
     }),
@@ -296,33 +363,49 @@ fn refusal_tests(version: Int) {
     ),
     #(
       "gives another error of the analysis at the statement",
-      "long.sql",
-      "-- returns: one\nselect 1 as \"" <> repeat("(", 40) <> "\"",
-      [
-        problem("long.sql", 2, error_to_string(TreeFailed(TokenTooLong))),
-      ],
-    ),
-    #(
-      "refuses a column of an unsupported type",
-      "spans.sql",
-      "select span from spans",
+      "quiet.sql",
+      "-- returns: none\ninsert into quiet values (1)",
       [
         problem(
-          "spans.sql",
-          1,
-          "the column 'span' has the PostgreSQL type interval, which dream_model does not support; cast it in the SQL to a supported type, for example span::text",
+          "quiet.sql",
+          2,
+          error_to_string(TreeFailed(WrongQueryCount(0, 0))),
         ),
       ],
     ),
     #(
-      "refuses a parameter of an unsupported type",
-      "spans.sql",
-      "-- returns: many\nselect id from spans\nwhere span = $1",
+      "refuses a column of an extension type that it does not know",
+      "shapes.sql",
+      "select shape from shapes",
       [
         problem(
-          "spans.sql",
+          "shapes.sql",
+          1,
+          "the column 'shape' has the PostgreSQL type cube of the extension cube, which dream_model does not support; cast it in the SQL to a supported type, for example shape::text",
+        ),
+      ],
+    ),
+    #(
+      "refuses a parameter of an extension type that it does not know",
+      "shapes.sql",
+      "-- returns: many\nselect id from shapes\nwhere shape = $1",
+      [
+        problem(
+          "shapes.sql",
           3,
-          "the parameter $1 has the PostgreSQL type interval, which dream_model does not support; cast it in the SQL from a supported type, for example $1::text::interval",
+          "the parameter $1 has the PostgreSQL type cube of the extension cube, which dream_model does not support; cast it in the SQL from a supported type, for example $1::text::cube",
+        ),
+      ],
+    ),
+    #(
+      "refuses an anonymous record, a pseudo-type",
+      "pair.sql",
+      "-- returns: one\nselect row(1, 'a') as pair",
+      [
+        problem(
+          "pair.sql",
+          2,
+          "the column 'pair' is an anonymous record (the PostgreSQL type record): it has no field names and no fixed field types, so it has no Gleam type; select each field as its own column, or cast the row to a composite type, for example pair::my_type",
         ),
       ],
     ),
@@ -375,14 +458,14 @@ fn refusal_tests(version: Int) {
       ],
     ),
     #(
-      "refuses a field name that the decoder uses",
+      "refuses a composite column with the name of a module of the generated code",
       "odd.sql",
-      "select 1 as decode, 2 as b",
+      "select null::address as codec, 2 as b",
       [
         problem(
           "odd.sql",
           1,
-          "the result column 'decode' gives the field name 'decode', which the generated decoder uses itself; rename it with AS in the SQL",
+          "the result column 'codec' gives the field name 'codec', which is the name of a module that the generated code uses, and the column is a composite type; rename it with AS in the SQL",
         ),
       ],
     ),
@@ -491,34 +574,23 @@ fn parameter_tests(version: Int) {
     ),
     #(
       "refuses a params name that the function uses",
-      "-- params: db\nselect id from users where id = $1",
+      "-- params: connection\nselect id from users where id = $1",
       [
         problem(
           "find.sql",
           1,
-          "the parameter name 'db' is a name that the generated function uses itself: its connection, a module, a helper or a decoder; choose another name",
+          "the parameter name 'connection' is a name that the generated function uses itself: its connection; choose another name",
         ),
       ],
     ),
     #(
-      "refuses a params name of a helper",
-      "-- params: many_rows\nselect id from users where id = $1",
+      "refuses a composite parameter with the name of a module of the generated code",
+      "-- returns: none\n-- params: codec\nupdate samples set home = $1",
       [
         problem(
           "find.sql",
-          1,
-          "the parameter name 'many_rows' is a name that the generated function uses itself: its connection, a module, a helper or a decoder; choose another name",
-        ),
-      ],
-    ),
-    #(
-      "refuses a params name of a decoder",
-      "\n-- params: user_decoder\nselect id from users where id = $1",
-      [
-        problem(
-          "find.sql",
-          2,
-          "the parameter name 'user_decoder' is a name that the generated function uses itself: its connection, a module, a helper or a decoder; choose another name",
+          3,
+          "the parameter name 'codec' is the name of a module that the generated function uses, and the parameter is a composite type; choose another name with a '-- params:' hint",
         ),
       ],
     ),
@@ -568,18 +640,18 @@ fn parameter_tests(version: Int) {
     ),
     #(
       "refuses a parameter named after a reserved column",
-      "select db from reserved_names where db = $1",
+      "select connection from reserved_names where connection = $1",
       [
         problem(
           "find.sql",
           1,
-          "the parameter $1 would be named 'db', which the generated function uses itself; name every parameter, in order, with a line like '-- params: db'",
+          "the parameter $1 would be named 'connection', which the generated function uses itself; name every parameter, in order, with a line like '-- params: connection'",
         ),
       ],
     ),
     #(
       "refuses a parameter whose column gives no Gleam name",
-      "select db from reserved_names where \"9lives\" = $1",
+      "select connection from reserved_names where \"9lives\" = $1",
       [
         problem(
           "find.sql",
@@ -608,8 +680,8 @@ fn parameter_tests(version: Int) {
           |> should
           |> be_equal(
             Ok([
-              Argument("pattern", StringType, False),
-              Argument("nickname", StringType, True),
+              Argument("pattern", text_type, False, False),
+              Argument("nickname", text_type, True, False),
             ]),
           )
           |> or_fail_with("Expected pattern and nickname?")
@@ -627,7 +699,7 @@ fn parameter_tests(version: Int) {
           found
           |> result.map(fn(described) { described.arguments })
           |> should
-          |> be_equal(Ok([Argument("type_", StringType, True)]))
+          |> be_equal(Ok([Argument("type_", text_type, True, False)]))
           |> or_fail_with("Expected type_")
         }),
       ],
@@ -677,7 +749,7 @@ fn numeric_tests(version: Int) {
           ValueOutput(Field(
             "amount",
             "amount",
-            NumericType,
+            numeric_type,
             False,
             False,
             False,
@@ -699,7 +771,7 @@ fn numeric_tests(version: Int) {
       found
       |> should
       |> be_equal(
-        Ok(ValueOutput(Field("cost", "cost", NumericType, True, False, False))),
+        Ok(ValueOutput(Field("cost", "cost", numeric_type, True, False, False))),
       )
       |> or_fail_with("Expected a numeric cost field")
     }),
@@ -715,13 +787,13 @@ fn numeric_tests(version: Int) {
       // Assert
       found
       |> should
-      |> be_equal(Ok([Argument("amount", NumericType, False)]))
+      |> be_equal(Ok([Argument("amount", numeric_type, False, False)]))
       |> or_fail_with("Expected a numeric amount argument")
     }),
-    it("refuses a numeric[] parameter at its line", fn() {
+    it("takes a numeric[] parameter as a list of exact texts", fn() {
       // Act
       let found =
-        problems(
+        arguments_of(
           version,
           "history.sql",
           "-- returns: none\nupdate prices\nset history = $1\nwhere id = $2",
@@ -730,14 +802,13 @@ fn numeric_tests(version: Int) {
       // Assert
       found
       |> should
-      |> be_equal([
-        problem(
-          "history.sql",
-          3,
-          "the parameter $1 is an array of numeric, which dream_model cannot send exactly; take a text array and cast it in the SQL, for example $1::text[]::numeric[], and the parameter is a List(Option(String))",
-        ),
-      ])
-      |> or_fail_with("Expected the refusal of the numeric[] parameter")
+      |> be_equal(
+        Ok([
+          Argument("history", ListType(numeric_type), True, False),
+          Argument("id", int_type, False, False),
+        ]),
+      )
+      |> or_fail_with("Expected a numeric list argument and the id")
     }),
     it("takes a text[] parameter that the SQL casts to numeric[]", fn() {
       // Act
@@ -753,8 +824,8 @@ fn numeric_tests(version: Int) {
       |> should
       |> be_equal(
         Ok([
-          Argument("history", ListType(StringType), False),
-          Argument("id", IntType, False),
+          Argument("history", ListType(text_type), False, False),
+          Argument("id", int_type, False, False),
         ]),
       )
       |> or_fail_with("Expected a text list argument and the id")
@@ -827,7 +898,7 @@ fn element_hint_tests(version: Int) {
           ValueOutput(Field(
             "tags",
             "tags",
-            ListType(StringType),
+            ListType(text_type),
             False,
             False,
             True,
@@ -853,7 +924,7 @@ fn element_hint_tests(version: Int) {
           ValueOutput(Field(
             "labels",
             "labels",
-            ListType(StringType),
+            ListType(text_type),
             True,
             False,
             True,
@@ -878,8 +949,8 @@ fn element_hint_tests(version: Int) {
         Ok(RecordOutput(
           LocalType("Price"),
           [
-            Field("tags", "tags", ListType(StringType), False, False, True),
-            Field("labels", "labels", ListType(StringType), True, False, False),
+            Field("tags", "tags", ListType(text_type), False, False, True),
+            Field("labels", "labels", ListType(text_type), True, False, False),
           ],
           1,
         )),
@@ -933,6 +1004,150 @@ fn text_tests() {
       |> should
       |> be_equal(#(4, "select 1\n-- c"))
       |> or_fail_with("Expected line 4")
+    }),
+  ])
+}
+
+fn nullable_element_tests(version: Int) {
+  let refusals = [
+    #(
+      "refuses a parameter that is not an array",
+      "-- returns: none\n-- params: id\n-- nullable elements: id\ndelete from prices where id = $1",
+      [
+        problem(
+          "find.sql",
+          3,
+          "hint 'nullable elements: id' names a parameter that is not an array: its Gleam type is Int; the hint is only for array parameters",
+        ),
+      ],
+    ),
+    #(
+      "refuses an unknown parameter",
+      "-- returns: none\n-- params: id\n-- nullable elements: tags\ndelete from prices where id = $1",
+      [
+        problem(
+          "find.sql",
+          3,
+          "hint 'nullable elements: tags' names an unknown parameter; the parameters are id",
+        ),
+      ],
+    ),
+    #(
+      "refuses a name when the statement has no parameters",
+      "-- returns: none\n-- nullable elements: tags\ndelete from prices",
+      [
+        problem(
+          "find.sql",
+          2,
+          "hint 'nullable elements: tags' names a parameter, and the statement has no parameters",
+        ),
+      ],
+    ),
+  ]
+  group("nullable elements", [
+    it("takes an array parameter as a list of plain values by default", fn() {
+      // Act
+      let found =
+        arguments_of(
+          version,
+          "tags.sql",
+          "-- returns: none\n-- params: tags, id\nupdate prices set tags = $1 where id = $2",
+        )
+
+      // Assert
+      found
+      |> should
+      |> be_equal(
+        Ok([
+          Argument("tags", ListType(text_type), False, False),
+          Argument("id", int_type, False, False),
+        ]),
+      )
+      |> or_fail_with("Expected a tags argument without nullable elements")
+    }),
+    it("lets the elements of a hinted array parameter be NULL", fn() {
+      // Act
+      let found =
+        arguments_of(
+          version,
+          "tags.sql",
+          "-- returns: none\n-- params: tags, id\n-- nullable elements: tags\nupdate prices set tags = $1 where id = $2",
+        )
+
+      // Assert
+      found
+      |> should
+      |> be_equal(
+        Ok([
+          Argument("tags", ListType(text_type), False, True),
+          Argument("id", int_type, False, False),
+        ]),
+      )
+      |> or_fail_with("Expected a tags argument with nullable elements")
+    }),
+    ..list.map(refusals, fn(example) {
+      let #(name, sql, expected) = example
+      it(name, fn() {
+        // Act
+        let found = problems(version, "find.sql", sql)
+
+        // Assert
+        found
+        |> should
+        |> be_equal(expected)
+        |> or_fail_with("Expected the refusal of the hint")
+      })
+    })
+  ])
+}
+
+fn type_tests(version: Int) {
+  group("types", [
+    it("types an enum column as its generated type", fn() {
+      // Act
+      let found =
+        output_of(
+          version,
+          "feeling.sql",
+          "-- returns: one\nselect feeling from samples where id = $1",
+        )
+
+      // Assert
+      found
+      |> should
+      |> be_equal(
+        Ok(
+          ValueOutput(Field(
+            "feeling",
+            "feeling",
+            EnumType(EnumDefinition("mood", "mood", "Mood", ["happy", "sad"])),
+            True,
+            False,
+            False,
+          )),
+        ),
+      )
+      |> or_fail_with("Expected a Mood field")
+    }),
+    it("types a range parameter as a range of its subtype", fn() {
+      // Act
+      let found =
+        arguments_of(
+          version,
+          "during.sql",
+          "-- returns: none\n-- params: during, id\nupdate samples set during = $1 where id = $2",
+        )
+
+      // Assert
+      found
+      |> should
+      |> be_equal(
+        Ok([
+          Argument("during", RangeType(int_type), True, False),
+          Argument("id", int_type, False, False),
+        ]),
+      )
+      |> or_fail_with("Expected a Range(Int) argument")
     }),
   ])
 }

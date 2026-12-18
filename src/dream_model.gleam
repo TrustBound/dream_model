@@ -1,6 +1,8 @@
 //// dream_model writes a typed Gleam module for each folder of `.sql` files
 //// in an app. Each function of the module returns its error as data,
-//// `dream_errors.Error(dream_postgres/client.QueryError)`.
+//// `dream_errors.Error(PostgresError)`, the error of dream_postgres. For a
+//// violation of a hinted unique constraint, the function `violated` of the
+//// module gives the constraint as a constructor of a generated type.
 ////
 //// Put the `.sql` files of a model in one folder under `src`, for example
 //// `src/app/models/user/find.sql`. The comment lines at the top of a file
@@ -37,7 +39,7 @@
 //// of the app. `database_url_variable` names another environment variable,
 //// and `models` lists the model folders:
 ////
-//// ### The settings of an app <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/gleam.toml#L20-L21"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+//// ### The settings of an app <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/gleam.toml#L23-L24"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ////
 //// ```toml
 //// [tools.dream_model]
@@ -47,17 +49,18 @@
 //// The generated function of `find.sql` reads one `User`, or gives
 //// `dream_errors.NotFound`:
 ////
-//// ### The generated function <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L82-L90"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+//// ### The generated function <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L98-L107"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ////
 //// ```gleam
 //// /// Generated from find.sql.
-//// pub fn find(db: Connection, id: Int) -> Result(User, Error(QueryError)) {
-////   "select id, email, nickname from users where id = $1"
-////   |> query
-////   |> parameter(client.int(id))
-////   |> returning(user_decoder())
-////   |> execute(db)
-////   |> one_row("user.find", [])
+//// pub fn find(
+////   connection: Connection,
+////   id: Int,
+//// ) -> Result(User, Error(PostgresError)) {
+////   query("select id, email, nickname from users where id = $1")
+////   |> named("user.find")
+////   |> parameter(int, id)
+////   |> one(user_row(), connection)
 //// }
 //// ```
 ////

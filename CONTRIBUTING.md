@@ -2,21 +2,17 @@
 
 ## Set up the packages that are not on Hex yet
 
-dream_model needs dream_postgres 2.1.0, with dream_postgres_client 1.1.0 and dream_postgres_driver 1.1.0, which read and write a `numeric` as exact text, and dream_errors 1.0.0. The generated modules of the end-to-end app import dream_errors too. The end-to-end app in `e2e/model_app` also needs Dream 3.0.0 and dream_model itself. Until dream_postgres 2.1.0, dream_errors 1.0.0 and Dream 3.0.0 are on Hex, the build uses local copies of these packages, and CI fails at `gleam deps download`.
+dream_model needs dream_postgres 3.0.0. The end-to-end app in `e2e/model_app` also needs Dream 3.0.0 and dream_model itself. Until dream_postgres 3.0.0 and Dream 3.0.0 are on Hex, `gleam.toml` here names one commit of dream_postgres, and `e2e/model_app/gleam.toml` names one commit of dream_postgres and one of Dream. Gleam gets each commit with git, so no local clone is needed.
 
-1. Clone dream_postgres and check out the branch with version 2.1.0. Run `gleam build` there, so that its `build/packages` holds dream_postgres_client 1.1.0, dream_postgres_driver 1.1.0, dream_errors 1.0.0 and the other packages of dream_postgres.
-2. Clone Dream, and run `gleam build` in a checkout of the Dream 3.0.0 commit, so that its `build/packages` holds the Hex packages of Dream.
-3. Run `sh scripts/stand-ins.sh` in this repository. Set `DREAM_POSTGRES_SOURCE`, `DREAM_SOURCE`, `DREAM_COMMIT` and `DREAM_PACKAGES` when the clones are not next to this repository. The script lists each variable.
+Run `sh scripts/e2e-packages.sh` before the tests. It puts the dream_model of the checkout into the packages of the app, and it downloads the other packages. `e2e/model_app/manifest.toml` holds the entry of dream_model with a checksum of zeros, because the tests always use the dream_model of the checkout.
 
-The script copies each package into `build/packages` and into `build/e2e/model_app/build/packages`, and lists it in `packages.toml`. Gleam then makes no Hex request for these packages. `manifest.toml` and `e2e/model_app/manifest.toml` hold the entries of the unpublished packages, with a checksum of zeros.
+To use a newer commit of dream_postgres, change the `ref` in both `gleam.toml` files. Then run `gleam deps update dream_postgres` here and in `e2e/model_app`.
 
-CI runs `sh scripts/e2e-packages.sh` for the end-to-end app. It puts the dream_model of the checkout into the packages of the app and downloads the other packages from Hex, so it works when dream_postgres 2.1.0 and Dream 3.0.0 are on Hex.
-
-When these packages are on Hex, remove `scripts/stand-ins.sh` and this section, and run `gleam deps update dream_postgres dream_postgres_client dream_postgres_driver dream_errors` here and `gleam deps update dream dream_errors dream_postgres dream_postgres_client dream_postgres_driver dream_model` in `e2e/model_app`, to write the real checksums.
+When the packages are on Hex, replace each git dependency with its Hex version and remove this section.
 
 ## Run the tests
 
-1. Start the PostgreSQL servers with `make db-up`.
+1. Start the PostgreSQL servers with `make db-up`. The servers of PostgreSQL 16 to 19 use the images `dream-test-postgres:<version>`, which have the extensions pgvector, hstore, ltree and citext. `docker compose` builds them from `test/docker/Dockerfile` when they are not there yet.
 2. Run `gleam test`. `DREAM_MODEL_TEST_VERSIONS="16 18"` picks the versions. The line coverage must be 100% when the tests run on every version.
 
 The tests that are the same on every version are one group, and each version is one group. The groups run at the same time, because each version has its own server and databases. The suites of one group run one after the other. Each group writes its own report, and the coverage is measured over all groups together. With arguments after `--`, for example `gleam test -- --only ...`, the groups run one after the other in one run.
