@@ -9,7 +9,7 @@ import dream_postgres/boot_check.{
   type QueryCheck, SchemaFingerprint, query_check,
 }
 import dream_postgres/codec.{
-  array, bit_string, circle, codec_placeholder, date, float, hstore, int,
+  array, bit_string, circle, date, float, get_codec_placeholder, hstore, int,
   interval, ip_network, json, jsonb, label_path, log_sequence_number, money,
   multirange, nullable, numeric, path, point, polygon, range, text,
   text_search_query, text_search_vector, tid, time_with_offset,
@@ -637,52 +637,67 @@ pub fn queries() -> List(QueryCheck) {
   $39::ltree as tree",
     )
       |> named("oddity.echo_edges")
-      |> parameter(uuid, codec_placeholder(uuid))
-      |> parameter(uuid, codec_placeholder(uuid))
-      |> parameter(jsonb, codec_placeholder(jsonb))
-      |> parameter(json, codec_placeholder(json))
-      |> parameter(range(int), codec_placeholder(range(int)))
-      |> parameter(range(int), codec_placeholder(range(int)))
-      |> parameter(range(int), codec_placeholder(range(int)))
-      |> parameter(range(numeric), codec_placeholder(range(numeric)))
-      |> parameter(interval, codec_placeholder(interval))
-      |> parameter(interval, codec_placeholder(interval))
-      |> parameter(ip_network, codec_placeholder(ip_network))
-      |> parameter(ip_network, codec_placeholder(ip_network))
-      |> parameter(ip_network, codec_placeholder(ip_network))
-      |> parameter(ip_network, codec_placeholder(ip_network))
-      |> parameter(text_search_vector, codec_placeholder(text_search_vector))
-      |> parameter(text_search_vector, codec_placeholder(text_search_vector))
-      |> parameter(text_search_query, codec_placeholder(text_search_query))
-      |> parameter(bit_string, codec_placeholder(bit_string))
-      |> parameter(bit_string, codec_placeholder(bit_string))
-      |> parameter(bit_string, codec_placeholder(bit_string))
-      |> parameter(money, codec_placeholder(money))
-      |> parameter(tid, codec_placeholder(tid))
-      |> parameter(log_sequence_number, codec_placeholder(log_sequence_number))
-      |> parameter(log_sequence_number, codec_placeholder(log_sequence_number))
-      |> parameter(transaction_id, codec_placeholder(transaction_id))
-      |> parameter(point, codec_placeholder(point))
-      |> parameter(circle, codec_placeholder(circle))
-      |> parameter(polygon, codec_placeholder(polygon))
-      |> parameter(path, codec_placeholder(path))
-      |> parameter(time_with_offset, codec_placeholder(time_with_offset))
-      |> parameter(hstore(), codec_placeholder(hstore()))
-      |> parameter(hstore(), codec_placeholder(hstore()))
-      |> parameter(multirange(int), codec_placeholder(multirange(int)))
-      |> parameter(multirange(int), codec_placeholder(multirange(int)))
-      |> parameter(multirange(numeric), codec_placeholder(multirange(numeric)))
-      |> parameter(odd_label_codec(), codec_placeholder(odd_label_codec()))
+      |> parameter(uuid, get_codec_placeholder(uuid))
+      |> parameter(uuid, get_codec_placeholder(uuid))
+      |> parameter(jsonb, get_codec_placeholder(jsonb))
+      |> parameter(json, get_codec_placeholder(json))
+      |> parameter(range(int), get_codec_placeholder(range(int)))
+      |> parameter(range(int), get_codec_placeholder(range(int)))
+      |> parameter(range(int), get_codec_placeholder(range(int)))
+      |> parameter(range(numeric), get_codec_placeholder(range(numeric)))
+      |> parameter(interval, get_codec_placeholder(interval))
+      |> parameter(interval, get_codec_placeholder(interval))
+      |> parameter(ip_network, get_codec_placeholder(ip_network))
+      |> parameter(ip_network, get_codec_placeholder(ip_network))
+      |> parameter(ip_network, get_codec_placeholder(ip_network))
+      |> parameter(ip_network, get_codec_placeholder(ip_network))
+      |> parameter(
+        text_search_vector,
+        get_codec_placeholder(text_search_vector),
+      )
+      |> parameter(
+        text_search_vector,
+        get_codec_placeholder(text_search_vector),
+      )
+      |> parameter(text_search_query, get_codec_placeholder(text_search_query))
+      |> parameter(bit_string, get_codec_placeholder(bit_string))
+      |> parameter(bit_string, get_codec_placeholder(bit_string))
+      |> parameter(bit_string, get_codec_placeholder(bit_string))
+      |> parameter(money, get_codec_placeholder(money))
+      |> parameter(tid, get_codec_placeholder(tid))
+      |> parameter(
+        log_sequence_number,
+        get_codec_placeholder(log_sequence_number),
+      )
+      |> parameter(
+        log_sequence_number,
+        get_codec_placeholder(log_sequence_number),
+      )
+      |> parameter(transaction_id, get_codec_placeholder(transaction_id))
+      |> parameter(point, get_codec_placeholder(point))
+      |> parameter(circle, get_codec_placeholder(circle))
+      |> parameter(polygon, get_codec_placeholder(polygon))
+      |> parameter(path, get_codec_placeholder(path))
+      |> parameter(time_with_offset, get_codec_placeholder(time_with_offset))
+      |> parameter(hstore(), get_codec_placeholder(hstore()))
+      |> parameter(hstore(), get_codec_placeholder(hstore()))
+      |> parameter(multirange(int), get_codec_placeholder(multirange(int)))
+      |> parameter(multirange(int), get_codec_placeholder(multirange(int)))
+      |> parameter(
+        multirange(numeric),
+        get_codec_placeholder(multirange(numeric)),
+      )
+      |> parameter(odd_label_codec(), get_codec_placeholder(odd_label_codec()))
       |> parameter(
         array(nullable(odd_label_codec())),
-        codec_placeholder(array(nullable(odd_label_codec()))),
+        get_codec_placeholder(array(nullable(odd_label_codec()))),
       )
-      |> parameter(text, codec_placeholder(text))
-      |> parameter(label_path, codec_placeholder(label_path))
+      |> parameter(text, get_codec_placeholder(text))
+      |> parameter(label_path, get_codec_placeholder(label_path))
       |> query_check(edges_row()),
     query("select $1::odd_label as odd")
       |> named("oddity.echo_odd")
-      |> parameter(odd_label_codec(), codec_placeholder(odd_label_codec()))
+      |> parameter(odd_label_codec(), get_codec_placeholder(odd_label_codec()))
       |> query_check(single(odd_label_codec())),
     query(
       "select
@@ -737,7 +752,7 @@ pub fn queries() -> List(QueryCheck) {
 from oddities where id = $1",
     )
       |> named("oddity.get")
-      |> parameter(int, codec_placeholder(int))
+      |> parameter(int, get_codec_placeholder(int))
       |> query_check(oddity_row()),
     query("select '[2020-01-01, infinity)'::daterange as days")
       |> named("oddity.infinite_days")
@@ -758,50 +773,53 @@ returning id",
       |> named("oddity.insert")
       |> parameter(
         nullable(odd_label_codec()),
-        codec_placeholder(nullable(odd_label_codec())),
+        get_codec_placeholder(nullable(odd_label_codec())),
       )
       |> parameter(
         nullable(array(nullable(odd_label_codec()))),
-        codec_placeholder(nullable(array(nullable(odd_label_codec())))),
+        get_codec_placeholder(nullable(array(nullable(odd_label_codec())))),
       )
       |> parameter(
         nullable(many_labels_codec()),
-        codec_placeholder(nullable(many_labels_codec())),
+        get_codec_placeholder(nullable(many_labels_codec())),
       )
       |> parameter(
         nullable(mood_codec()),
-        codec_placeholder(nullable(mood_codec())),
+        get_codec_placeholder(nullable(mood_codec())),
       )
-      |> parameter(interval, codec_placeholder(interval))
-      |> parameter(range(int), codec_placeholder(range(int)))
+      |> parameter(interval, get_codec_placeholder(interval))
+      |> parameter(range(int), get_codec_placeholder(range(int)))
       |> parameter(
         nullable(ip_network),
-        codec_placeholder(nullable(ip_network)),
+        get_codec_placeholder(nullable(ip_network)),
       )
-      |> parameter(nullable(hstore()), codec_placeholder(nullable(hstore())))
+      |> parameter(
+        nullable(hstore()),
+        get_codec_placeholder(nullable(hstore())),
+      )
       |> parameter(
         nullable(multirange(int)),
-        codec_placeholder(nullable(multirange(int))),
+        get_codec_placeholder(nullable(multirange(int))),
       )
       |> parameter(
         nullable(multirange(numeric)),
-        codec_placeholder(nullable(multirange(numeric))),
+        get_codec_placeholder(nullable(multirange(numeric))),
       )
       |> parameter(
         nullable(multirange(timestamp_with_time_zone)),
-        codec_placeholder(nullable(multirange(timestamp_with_time_zone))),
+        get_codec_placeholder(nullable(multirange(timestamp_with_time_zone))),
       )
       |> parameter(
         nullable(multirange(float)),
-        codec_placeholder(nullable(multirange(float))),
+        get_codec_placeholder(nullable(multirange(float))),
       )
       |> parameter(
         nullable(address_codec()),
-        codec_placeholder(nullable(address_codec())),
+        get_codec_placeholder(nullable(address_codec())),
       )
       |> parameter(
         nullable(array(place_codec())),
-        codec_placeholder(nullable(array(place_codec()))),
+        get_codec_placeholder(nullable(array(place_codec()))),
       )
       |> query_check(single(int)),
     query("select label from unnest(enum_range(null::many_labels)) as label")

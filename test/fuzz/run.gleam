@@ -22,7 +22,7 @@ import dream_model/nullability.{
   analyze,
 }
 import dream_model/postgres/tree.{QueryFailed}
-import dream_postgres/error.{type PostgresError, describe_error, sql_state}
+import dream_postgres/error.{type PostgresError, describe_error, get_sql_state}
 import dream_postgres/pool.{type Connection}
 import dream_postgres/query.{run_sql} as _database_query
 import fixtures/harness.{Broken, PromiseEnforced, RunFailed, Sound, check}
@@ -284,7 +284,7 @@ fn count_failure(
 fn rejected_by_postgres(error: AnalysisError) -> Bool {
   case error {
     DatabaseFailed(error) | TreeFailed(QueryFailed(error)) ->
-      option.is_some(sql_state(error))
+      option.is_some(get_sql_state(error))
     _ -> False
   }
 }

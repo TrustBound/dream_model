@@ -21,7 +21,7 @@ import dream_model/nullability.{
 }
 import dream_model/nullability/reason.{Table, column_reason_to_string}
 import dream_model/postgres/tree.{QueryFailed}
-import dream_postgres/error.{type PostgresError, describe_error, sql_state}
+import dream_postgres/error.{type PostgresError, describe_error, get_sql_state}
 import dream_postgres/pool.{type Connection}
 import dream_postgres/query.{run_sql}
 import dream_postgres/sql_state.{sql_state_to_string}
@@ -375,7 +375,7 @@ fn count_failure(
 fn rejected_by_postgres(error: AnalysisError) -> Bool {
   case error {
     DatabaseFailed(error) | TreeFailed(QueryFailed(error)) ->
-      option.is_some(sql_state(error))
+      option.is_some(get_sql_state(error))
     _ -> False
   }
 }
@@ -466,7 +466,7 @@ fn count_timeout(state: State, code: String) -> State {
 }
 
 fn error_code(error: Error(PostgresError)) -> String {
-  sql_state(error)
+  get_sql_state(error)
   |> option.map(sql_state_to_string)
   |> option.unwrap("")
 }

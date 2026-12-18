@@ -7,8 +7,8 @@
 # You should check this file into your source control repository.
 
 packages = [
-  { name = "dream_errors", version = "1.0.0", build_tools = ["gleam"], requirements = ["gleam_stdlib"], otp_app = "dream_errors", source = "hex", outer_checksum = "360CFBA4B88458151675523961B33EEFABCBD8F62C3A7C075332EAFEA9370934" },
-  { name = "dream_postgres", version = "3.0.0", build_tools = ["gleam"], requirements = ["dream_errors", "dream_uuid", "gleam_erlang", "gleam_json", "gleam_otp", "gleam_stdlib", "gleam_time", "opentelemetry_api"], source = "git", repo = "https://github.com/TrustBound/dream_postgres.git", commit = "55399ed7b94d44862ffc1b6539d93010f2e52be4" },
+  { name = "dream_errors", version = "2.0.0", build_tools = ["gleam"], requirements = ["gleam_stdlib"], source = "git", repo = "https://github.com/TrustBound/dream_errors.git", commit = "266ccad6bd91d1bf12e14d8d2bf86d569c70db75" },
+  { name = "dream_postgres", version = "3.0.0", build_tools = ["gleam"], requirements = ["dream_errors", "dream_uuid", "gleam_erlang", "gleam_json", "gleam_otp", "gleam_stdlib", "gleam_time", "opentelemetry_api"], source = "git", repo = "https://github.com/TrustBound/dream_postgres.git", commit = "b7154bd73cfce3bdc3f489192c0be296bc2275b5" },
   { name = "dream_snippets", version = "1.0.0", build_tools = ["gleam"], requirements = ["gleam_stdlib", "simplifile", "tom"], otp_app = "dream_snippets", source = "hex", outer_checksum = "77912484128E2B5791115E920FA651B78D0D7139A0BD9C222EECD1CC8372EDFC" },
   { name = "dream_test", version = "3.0.0", build_tools = ["gleam"], requirements = ["gleam_erlang", "gleam_json", "gleam_otp", "gleam_regexp", "gleam_stdlib"], otp_app = "dream_test", source = "hex", outer_checksum = "879355A0F8180EE7160F672C1F9E6672ED38E5001D6C0125BEA8E4B95C3AFF4B" },
   { name = "dream_uuid", version = "1.0.0", build_tools = ["gleam"], requirements = ["gleam_stdlib"], otp_app = "dream_uuid", source = "hex", outer_checksum = "230E0687C447198FEC541E7C1DE21DAA1368CA9DC78F34DDABE095C0F9567E48" },
@@ -25,8 +25,8 @@ packages = [
 ]
 
 [requirements]
-dream_errors = { version = ">= 1.0.0 and < 2.0.0" }
-dream_postgres = { git = "https://github.com/TrustBound/dream_postgres.git", ref = "55399ed7b94d44862ffc1b6539d93010f2e52be4" }
+dream_errors = { git = "https://github.com/TrustBound/dream_errors.git", ref = "266ccad6bd91d1bf12e14d8d2bf86d569c70db75" }
+dream_postgres = { git = "https://github.com/TrustBound/dream_postgres.git", ref = "b7154bd73cfce3bdc3f489192c0be296bc2275b5" }
 dream_snippets = { version = ">= 1.0.0 and < 2.0.0" }
 dream_test = { version = ">= 3.0.0 and < 4.0.0" }
 filepath = { version = ">= 1.1.0 and < 2.0.0" }

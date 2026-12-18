@@ -5,9 +5,9 @@ import dream_postgres/boot_check.{
   type QueryCheck, SchemaFingerprint, command_check, query_check,
 }
 import dream_postgres/codec.{
-  codec_placeholder, int, nullable, text, timestamp_with_time_zone,
+  get_codec_placeholder, int, nullable, text, timestamp_with_time_zone,
 }
-import dream_postgres/error.{type PostgresError, constraint_name}
+import dream_postgres/error.{type PostgresError, get_constraint_name}
 import dream_postgres/pool.{type Connection}
 import dream_postgres/query.{
   affected, all, maybe_one, named, one, parameter, query,
@@ -44,7 +44,7 @@ pub type UserConstraint {
 /// `dream_errors.Conflict`. Each other error gives `None`, and so does a
 /// constraint with no `-- unique:` hint.
 pub fn violated(error: Error(PostgresError)) -> Option(UserConstraint) {
-  case constraint_name(error) {
+  case get_constraint_name(error) {
     Some("users_email_key") -> Some(UsersEmailKey)
     Some(_) | None -> None
   }
@@ -177,32 +177,32 @@ pub fn queries() -> List(QueryCheck) {
 returning id, email, nickname",
     )
       |> named("user.create")
-      |> parameter(text, codec_placeholder(text))
-      |> parameter(nullable(text), codec_placeholder(nullable(text)))
+      |> parameter(text, get_codec_placeholder(text))
+      |> parameter(nullable(text), get_codec_placeholder(nullable(text)))
       |> query_check(user_row()),
     query("select created_at from users where id = $1")
       |> named("user.created_at")
-      |> parameter(int, codec_placeholder(int))
+      |> parameter(int, get_codec_placeholder(int))
       |> query_check(single(timestamp_with_time_zone)),
     query("delete from users where id = $1")
       |> named("user.delete")
-      |> parameter(int, codec_placeholder(int))
+      |> parameter(int, get_codec_placeholder(int))
       |> command_check,
     query("select id, email, nickname from users where id = $1")
       |> named("user.find")
-      |> parameter(int, codec_placeholder(int))
+      |> parameter(int, get_codec_placeholder(int))
       |> query_check(user_row()),
     query("select id, email, nickname from users where email = $1")
       |> named("user.find_by_email")
-      |> parameter(text, codec_placeholder(text))
+      |> parameter(text, get_codec_placeholder(text))
       |> query_check(user_row()),
     query("select id, email, nickname from users order by id")
       |> named("user.list")
       |> query_check(user_row()),
     query("update users set nickname = $2 where id = $1")
       |> named("user.rename")
-      |> parameter(int, codec_placeholder(int))
-      |> parameter(nullable(text), codec_placeholder(nullable(text)))
+      |> parameter(int, get_codec_placeholder(int))
+      |> parameter(nullable(text), get_codec_placeholder(nullable(text)))
       |> command_check,
     query(
       "select id, email, nickname from users
@@ -210,8 +210,8 @@ where email like $1 and ($2::text is null or nickname = $2)
 order by id",
     )
       |> named("user.search")
-      |> parameter(text, codec_placeholder(text))
-      |> parameter(nullable(text), codec_placeholder(nullable(text)))
+      |> parameter(text, get_codec_placeholder(text))
+      |> parameter(nullable(text), get_codec_placeholder(nullable(text)))
       |> query_check(user_row()),
   ]
 }

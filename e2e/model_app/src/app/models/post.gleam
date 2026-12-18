@@ -5,7 +5,7 @@ import dream_errors.{type Error}
 import dream_postgres/boot_check.{
   type QueryCheck, SchemaFingerprint, query_check,
 }
-import dream_postgres/codec.{bool, codec_placeholder, int, nullable, text}
+import dream_postgres/codec.{bool, get_codec_placeholder, int, nullable, text}
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/pool.{type Connection}
 import dream_postgres/query.{all, maybe_one, named, one, parameter, query}
@@ -144,34 +144,34 @@ where posts.published = $1
 order by users.id",
     )
       |> named("post.authors")
-      |> parameter(bool, codec_placeholder(bool))
+      |> parameter(bool, get_codec_placeholder(bool))
       |> query_check(user_user_row()),
     query(
       "select id, user_id, title, body, published from posts
 where user_id = $1 order by id",
     )
       |> named("post.by_user")
-      |> parameter(int, codec_placeholder(int))
+      |> parameter(int, get_codec_placeholder(int))
       |> query_check(post_row()),
     query(
       "insert into posts (user_id, title, body) values ($1, $2, $3)
 returning id, user_id, title, body, published",
     )
       |> named("post.create")
-      |> parameter(int, codec_placeholder(int))
-      |> parameter(text, codec_placeholder(text))
-      |> parameter(nullable(text), codec_placeholder(nullable(text)))
+      |> parameter(int, get_codec_placeholder(int))
+      |> parameter(text, get_codec_placeholder(text))
+      |> parameter(nullable(text), get_codec_placeholder(nullable(text)))
       |> query_check(post_row()),
     query("update posts set published = true where id = $1 returning published")
       |> named("post.publish")
-      |> parameter(int, codec_placeholder(int))
+      |> parameter(int, get_codec_placeholder(int))
       |> query_check(single(bool)),
     query("select title from posts order by id")
       |> named("post.titles")
       |> query_check(single(nullable(text))),
     query("select sum(id)::int as total from posts where user_id = $1")
       |> named("post.total")
-      |> parameter(int, codec_placeholder(int))
+      |> parameter(int, get_codec_placeholder(int))
       |> query_check(single(int)),
   ]
 }

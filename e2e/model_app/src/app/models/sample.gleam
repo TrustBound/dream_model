@@ -10,14 +10,15 @@ import dream_postgres/boot_check.{
   type QueryCheck, SchemaFingerprint, command_check, query_check,
 }
 import dream_postgres/codec.{
-  array, bit_string, bool, box, bytea, circle, codec_placeholder, date, float,
-  int, interval, ip_network, json, jsonb, label_path, label_path_query,
-  label_path_text_query, line, line_segment, log_sequence_number, mac_address,
-  money, nullable, numeric, path, point, polygon, range, text, text_search_query,
-  text_search_vector, tid, time, time_with_offset, timestamp,
-  timestamp_with_time_zone, transaction_id, uuid, xml,
+  array, bit_string, bool, box, bytea, circle, date, float,
+  get_codec_placeholder, int, interval, ip_network, json, jsonb, label_path,
+  label_path_query, label_path_text_query, line, line_segment,
+  log_sequence_number, mac_address, money, nullable, numeric, path, point,
+  polygon, range, text, text_search_query, text_search_vector, tid, time,
+  time_with_offset, timestamp, timestamp_with_time_zone, transaction_id, uuid,
+  xml,
 }
-import dream_postgres/error.{type PostgresError, constraint_name}
+import dream_postgres/error.{type PostgresError, get_constraint_name}
 import dream_postgres/geometry.{
   type Box, type Circle, type Line, type LineSegment, type Path, type Point,
   type Polygon,
@@ -143,7 +144,7 @@ pub type SampleConstraint {
 /// `dream_errors.Conflict`. Each other error gives `None`, and so does a
 /// constraint with no `-- unique:` hint.
 pub fn violated(error: Error(PostgresError)) -> Option(SampleConstraint) {
-  case constraint_name(error) {
+  case get_constraint_name(error) {
     Some("samples_label_index") -> Some(SamplesLabelIndex)
     Some(_) | None -> None
   }
@@ -544,15 +545,15 @@ pub fn queries() -> List(QueryCheck) {
   [
     query("select $1::text[]::numeric[] as amounts")
       |> named("sample.amounts")
-      |> parameter(array(text), codec_placeholder(array(text)))
+      |> parameter(array(text), get_codec_placeholder(array(text)))
       |> query_check(single(nullable(array(nullable(numeric))))),
     query("select $1::numeric as exact")
       |> named("sample.echo_amount")
-      |> parameter(numeric, codec_placeholder(numeric))
+      |> parameter(numeric, get_codec_placeholder(numeric))
       |> query_check(single(numeric)),
     query("select $1::numeric[] as amounts")
       |> named("sample.echo_amounts")
-      |> parameter(array(numeric), codec_placeholder(array(numeric)))
+      |> parameter(array(numeric), get_codec_placeholder(array(numeric)))
       |> query_check(single(nullable(array(nullable(numeric))))),
     query(
       "select
@@ -562,7 +563,7 @@ pub fn queries() -> List(QueryCheck) {
 from samples where id = $1",
     )
       |> named("sample.get")
-      |> parameter(int, codec_placeholder(int))
+      |> parameter(int, get_codec_placeholder(int))
       |> query_check(sample_row()),
     query(
       "insert into samples (
@@ -576,41 +577,44 @@ from samples where id = $1",
 returning id",
     )
       |> named("sample.insert")
-      |> parameter(nullable(int), codec_placeholder(nullable(int)))
-      |> parameter(nullable(int), codec_placeholder(nullable(int)))
-      |> parameter(nullable(int), codec_placeholder(nullable(int)))
-      |> parameter(nullable(float), codec_placeholder(nullable(float)))
-      |> parameter(nullable(float), codec_placeholder(nullable(float)))
-      |> parameter(nullable(numeric), codec_placeholder(nullable(numeric)))
-      |> parameter(nullable(text), codec_placeholder(nullable(text)))
-      |> parameter(nullable(text), codec_placeholder(nullable(text)))
-      |> parameter(nullable(text), codec_placeholder(nullable(text)))
-      |> parameter(nullable(text), codec_placeholder(nullable(text)))
-      |> parameter(nullable(json), codec_placeholder(nullable(json)))
-      |> parameter(nullable(jsonb), codec_placeholder(nullable(jsonb)))
+      |> parameter(nullable(int), get_codec_placeholder(nullable(int)))
+      |> parameter(nullable(int), get_codec_placeholder(nullable(int)))
+      |> parameter(nullable(int), get_codec_placeholder(nullable(int)))
+      |> parameter(nullable(float), get_codec_placeholder(nullable(float)))
+      |> parameter(nullable(float), get_codec_placeholder(nullable(float)))
+      |> parameter(nullable(numeric), get_codec_placeholder(nullable(numeric)))
+      |> parameter(nullable(text), get_codec_placeholder(nullable(text)))
+      |> parameter(nullable(text), get_codec_placeholder(nullable(text)))
+      |> parameter(nullable(text), get_codec_placeholder(nullable(text)))
+      |> parameter(nullable(text), get_codec_placeholder(nullable(text)))
+      |> parameter(nullable(json), get_codec_placeholder(nullable(json)))
+      |> parameter(nullable(jsonb), get_codec_placeholder(nullable(jsonb)))
       |> parameter(
         nullable(mood_codec()),
-        codec_placeholder(nullable(mood_codec())),
+        get_codec_placeholder(nullable(mood_codec())),
       )
-      |> parameter(nullable(bool), codec_placeholder(nullable(bool)))
-      |> parameter(nullable(bytea), codec_placeholder(nullable(bytea)))
-      |> parameter(nullable(uuid), codec_placeholder(nullable(uuid)))
-      |> parameter(nullable(timestamp), codec_placeholder(nullable(timestamp)))
+      |> parameter(nullable(bool), get_codec_placeholder(nullable(bool)))
+      |> parameter(nullable(bytea), get_codec_placeholder(nullable(bytea)))
+      |> parameter(nullable(uuid), get_codec_placeholder(nullable(uuid)))
+      |> parameter(
+        nullable(timestamp),
+        get_codec_placeholder(nullable(timestamp)),
+      )
       |> parameter(
         nullable(timestamp_with_time_zone),
-        codec_placeholder(nullable(timestamp_with_time_zone)),
+        get_codec_placeholder(nullable(timestamp_with_time_zone)),
       )
-      |> parameter(nullable(date), codec_placeholder(nullable(date)))
-      |> parameter(nullable(time), codec_placeholder(nullable(time)))
+      |> parameter(nullable(date), get_codec_placeholder(nullable(date)))
+      |> parameter(nullable(time), get_codec_placeholder(nullable(time)))
       |> parameter(
         nullable(array(nullable(text))),
-        codec_placeholder(nullable(array(nullable(text)))),
+        get_codec_placeholder(nullable(array(nullable(text)))),
       )
       |> parameter(
         nullable(array(int)),
-        codec_placeholder(nullable(array(int))),
+        get_codec_placeholder(nullable(array(int))),
       )
-      |> parameter(int, codec_placeholder(int))
+      |> parameter(int, get_codec_placeholder(int))
       |> query_check(single(int)),
     query(
       "update samples set
@@ -625,138 +629,141 @@ returning id",
 where id = $1",
     )
       |> named("sample.set_typed")
-      |> parameter(int, codec_placeholder(int))
-      |> parameter(nullable(interval), codec_placeholder(nullable(interval)))
+      |> parameter(int, get_codec_placeholder(int))
       |> parameter(
-        nullable(ip_network),
-        codec_placeholder(nullable(ip_network)),
+        nullable(interval),
+        get_codec_placeholder(nullable(interval)),
       )
       |> parameter(
         nullable(ip_network),
-        codec_placeholder(nullable(ip_network)),
+        get_codec_placeholder(nullable(ip_network)),
+      )
+      |> parameter(
+        nullable(ip_network),
+        get_codec_placeholder(nullable(ip_network)),
       )
       |> parameter(
         nullable(mac_address),
-        codec_placeholder(nullable(mac_address)),
+        get_codec_placeholder(nullable(mac_address)),
       )
       |> parameter(
         nullable(mac_address),
-        codec_placeholder(nullable(mac_address)),
+        get_codec_placeholder(nullable(mac_address)),
       )
-      |> parameter(nullable(point), codec_placeholder(nullable(point)))
-      |> parameter(nullable(line), codec_placeholder(nullable(line)))
+      |> parameter(nullable(point), get_codec_placeholder(nullable(point)))
+      |> parameter(nullable(line), get_codec_placeholder(nullable(line)))
       |> parameter(
         nullable(line_segment),
-        codec_placeholder(nullable(line_segment)),
+        get_codec_placeholder(nullable(line_segment)),
       )
-      |> parameter(nullable(box), codec_placeholder(nullable(box)))
-      |> parameter(nullable(path), codec_placeholder(nullable(path)))
-      |> parameter(nullable(polygon), codec_placeholder(nullable(polygon)))
-      |> parameter(nullable(circle), codec_placeholder(nullable(circle)))
+      |> parameter(nullable(box), get_codec_placeholder(nullable(box)))
+      |> parameter(nullable(path), get_codec_placeholder(nullable(path)))
+      |> parameter(nullable(polygon), get_codec_placeholder(nullable(polygon)))
+      |> parameter(nullable(circle), get_codec_placeholder(nullable(circle)))
       |> parameter(
         nullable(text_search_vector),
-        codec_placeholder(nullable(text_search_vector)),
+        get_codec_placeholder(nullable(text_search_vector)),
       )
       |> parameter(
         nullable(text_search_query),
-        codec_placeholder(nullable(text_search_query)),
+        get_codec_placeholder(nullable(text_search_query)),
       )
       |> parameter(
         nullable(time_with_offset),
-        codec_placeholder(nullable(time_with_offset)),
+        get_codec_placeholder(nullable(time_with_offset)),
       )
       |> parameter(
         nullable(bit_string),
-        codec_placeholder(nullable(bit_string)),
+        get_codec_placeholder(nullable(bit_string)),
       )
       |> parameter(
         nullable(bit_string),
-        codec_placeholder(nullable(bit_string)),
+        get_codec_placeholder(nullable(bit_string)),
       )
-      |> parameter(nullable(tid), codec_placeholder(nullable(tid)))
-      |> parameter(nullable(money), codec_placeholder(nullable(money)))
+      |> parameter(nullable(tid), get_codec_placeholder(nullable(tid)))
+      |> parameter(nullable(money), get_codec_placeholder(nullable(money)))
       |> parameter(
         nullable(log_sequence_number),
-        codec_placeholder(nullable(log_sequence_number)),
+        get_codec_placeholder(nullable(log_sequence_number)),
       )
       |> parameter(
         nullable(transaction_id),
-        codec_placeholder(nullable(transaction_id)),
+        get_codec_placeholder(nullable(transaction_id)),
       )
-      |> parameter(nullable(xml), codec_placeholder(nullable(xml)))
+      |> parameter(nullable(xml), get_codec_placeholder(nullable(xml)))
       |> parameter(
         nullable(codec.json_path),
-        codec_placeholder(nullable(codec.json_path)),
+        get_codec_placeholder(nullable(codec.json_path)),
       )
-      |> parameter(nullable(text), codec_placeholder(nullable(text)))
+      |> parameter(nullable(text), get_codec_placeholder(nullable(text)))
       |> parameter(
         nullable(label_path),
-        codec_placeholder(nullable(label_path)),
+        get_codec_placeholder(nullable(label_path)),
       )
       |> parameter(
         nullable(label_path_query),
-        codec_placeholder(nullable(label_path_query)),
+        get_codec_placeholder(nullable(label_path_query)),
       )
       |> parameter(
         nullable(label_path_text_query),
-        codec_placeholder(nullable(label_path_text_query)),
+        get_codec_placeholder(nullable(label_path_text_query)),
       )
       |> parameter(
         nullable(range(int)),
-        codec_placeholder(nullable(range(int))),
+        get_codec_placeholder(nullable(range(int))),
       )
       |> parameter(
         nullable(range(int)),
-        codec_placeholder(nullable(range(int))),
+        get_codec_placeholder(nullable(range(int))),
       )
       |> parameter(
         nullable(range(numeric)),
-        codec_placeholder(nullable(range(numeric))),
+        get_codec_placeholder(nullable(range(numeric))),
       )
       |> parameter(
         nullable(range(date)),
-        codec_placeholder(nullable(range(date))),
+        get_codec_placeholder(nullable(range(date))),
       )
       |> parameter(
         nullable(range(timestamp)),
-        codec_placeholder(nullable(range(timestamp))),
+        get_codec_placeholder(nullable(range(timestamp))),
       )
       |> parameter(
         nullable(range(timestamp_with_time_zone)),
-        codec_placeholder(nullable(range(timestamp_with_time_zone))),
+        get_codec_placeholder(nullable(range(timestamp_with_time_zone))),
       )
       |> parameter(
         nullable(range(float)),
-        codec_placeholder(nullable(range(float))),
+        get_codec_placeholder(nullable(range(float))),
       )
       |> parameter(
         nullable(array(nullable(mood_codec()))),
-        codec_placeholder(nullable(array(nullable(mood_codec())))),
+        get_codec_placeholder(nullable(array(nullable(mood_codec())))),
       )
       |> parameter(
         nullable(invite_role_codec()),
-        codec_placeholder(nullable(invite_role_codec())),
+        get_codec_placeholder(nullable(invite_role_codec())),
       )
       |> parameter(
         nullable(membership_role_codec()),
-        codec_placeholder(nullable(membership_role_codec())),
+        get_codec_placeholder(nullable(membership_role_codec())),
       )
       |> parameter(
         nullable(array(range(int))),
-        codec_placeholder(nullable(array(range(int)))),
+        get_codec_placeholder(nullable(array(range(int)))),
       )
       |> parameter(
         nullable(address_codec()),
-        codec_placeholder(nullable(address_codec())),
+        get_codec_placeholder(nullable(address_codec())),
       )
       |> parameter(
         nullable(place_codec()),
-        codec_placeholder(nullable(place_codec())),
+        get_codec_placeholder(nullable(place_codec())),
       )
       |> command_check,
     query("select tags from samples where id = $1")
       |> named("sample.tags")
-      |> parameter(int, codec_placeholder(int))
+      |> parameter(int, get_codec_placeholder(int))
       |> query_check(single(nullable(array(text)))),
     query(
       "select
@@ -768,7 +775,7 @@ where id = $1",
 from samples where id = $1",
     )
       |> named("sample.typed")
-      |> parameter(int, codec_placeholder(int))
+      |> parameter(int, get_codec_placeholder(int))
       |> query_check(typed_sample_row()),
   ]
 }

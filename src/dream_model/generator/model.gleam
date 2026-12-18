@@ -791,7 +791,7 @@ pub type "
 pub fn violated(
   error: dream_errors.Error(error.PostgresError),
 ) -> Option(" <> constraint_type <> ") {
-  case error.constraint_name(error) {
+  case error.get_constraint_name(error) {
 " <> join(branches, "\n") <> "
     Some(_) | None -> None
   }
@@ -1138,7 +1138,7 @@ fn render_queries(unit: Unit, readers: List(#(String, String))) -> String {
           <> codec
           <> ", "
           <> codec_alias
-          <> ".codec_placeholder("
+          <> ".get_codec_placeholder("
           <> codec
           <> "))"
         })

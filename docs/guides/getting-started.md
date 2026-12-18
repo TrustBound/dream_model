@@ -44,7 +44,7 @@ dream_model = ">= 1.0.0 and < 2.0.0"
 ### The dependencies of the generated modules <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/gleam.toml#L14-L19"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```toml
-dream_postgres = { git = "https://github.com/TrustBound/dream_postgres.git", ref = "55399ed7b94d44862ffc1b6539d93010f2e52be4" }
+dream_postgres = { git = "https://github.com/TrustBound/dream_postgres.git", ref = "b7154bd73cfce3bdc3f489192c0be296bc2275b5" }
 # The generated models name the types of these two packages: the times and
 # dates of gleam_time, and the Uuid of dream_uuid.
 dream_uuid = ">= 1.0.0 and < 2.0.0"

@@ -8,7 +8,7 @@ import dream_model/postgres/tree.{
   UnreadableTree, VersionNotTested, VersionTooOld, WrongQueryCount, capture,
   check_version, error_to_string, tree_options,
 }
-import dream_postgres/error.{sql_state}
+import dream_postgres/error.{get_sql_state}
 import dream_postgres/sql_state.{sql_state_to_string}
 import dream_test/matchers.{
   be_equal, be_error, contain_string, or_fail_with, should,
@@ -85,7 +85,7 @@ fn error_label(error: TreeError) -> String {
   case error {
     QueryFailed(failure) ->
       "QueryFailed "
-      <> option.map(sql_state(failure), sql_state_to_string)
+      <> option.map(get_sql_state(failure), sql_state_to_string)
       |> option.unwrap("")
     other -> inspect(other)
   }

@@ -18,9 +18,9 @@ import app/models/user.{
 }
 import app/startup.{check_models}
 import dream/http/response.{type Response}
-import dream_errors.{type Error, kind_name}
+import dream_errors.{type Error, get_kind_name, get_message}
 import dream_postgres/codec.{text}
-import dream_postgres/error.{type PostgresError, constraint_name}
+import dream_postgres/error.{type PostgresError, get_constraint_name}
 import dream_postgres/geometry.{
   Box, Circle, Line, LineSegment, Path, Point, Polygon,
 }
@@ -45,9 +45,7 @@ import gleam/list.{each, first}
 import gleam/option.{None, Some}
 import gleam/result.{map, map_error, unwrap}
 import gleam/string.{inspect, split}
-import gleam/time/calendar.{
-  Date, February, March, TimeOfDay, utc_offset,
-}
+import gleam/time/calendar.{Date, February, March, TimeOfDay, utc_offset}
 import gleam/time/timestamp.{compare, from_calendar, from_unix_seconds}
 
 @external(erlang, "model_app_ffi", "get_env")
@@ -112,11 +110,11 @@ fn show_error(
   let text = case value {
     Ok(found) -> "Ok " <> inspect(found)
     Error(error) ->
-      kind_name(error)
+      get_kind_name(error)
       <> " "
-      <> dream_errors.message(error)
+      <> get_message(error)
       <> " (constraint: "
-      <> inspect(constraint_name(error))
+      <> inspect(get_constraint_name(error))
       <> ", violated: "
       <> describe(error)
       <> ")"
@@ -199,7 +197,11 @@ fn check_infinity(db: Connection) -> Nil {
     db,
     "update samples set happened_at = null, happened_at_zone = '-infinity' where id = 1",
   )
-  show_error("sample.get of an infinite timestamptz", get(db, 1), sample_violated)
+  show_error(
+    "sample.get of an infinite timestamptz",
+    get(db, 1),
+    sample_violated,
+  )
   run(
     db,
     "update samples set happened_at_zone = null, day = 'infinity' where id = 1",
@@ -532,11 +534,7 @@ fn check_oddities(db: Connection) -> Nil {
   )
   show("oddity.composites", oddity.composites(db))
   show_error("oddity.infinite_days", oddity.infinite_days(db), no_hints)
-  show_error(
-    "oddity.infinite_periods",
-    oddity.infinite_periods(db),
-    no_hints,
-  )
+  show_error("oddity.infinite_periods", oddity.infinite_periods(db), no_hints)
   let assert Ok(edges) = oddity.edges(db)
   show("oddity.edges", edges)
   show(

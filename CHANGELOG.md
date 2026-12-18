@@ -185,6 +185,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   connection: a notice keeps its fields as bytes.
 
 ### Testing
+- On the Dream Postgres 3.0 driver, with Dream Errors 2.0.0, on PostgreSQL
+  16, 17, 18 and 19: 3157 tests, 0 failed, 100.0% line coverage (2511 of
+  2511 lines). The four versions ran at the same time, and the longest
+  took 6 minutes 48 seconds. The 37 code blocks of the docs match their
+  files. Apple M1 Max, 10 cores, 64 GB, macOS 27.2.1, OTP 29, Gleam
+  1.19.2.
 - The constraint types, on PostgreSQL 16, 17, 18 and 19: 3415 tests, 0
   failed, 100.0% line coverage (2765 of 2765 lines). `make check` took
   100 seconds of wall time, with the format check, the build, one

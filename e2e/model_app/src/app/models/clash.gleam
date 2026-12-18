@@ -4,7 +4,7 @@ import dream_errors.{type Error}
 import dream_postgres/boot_check.{
   type QueryCheck, SchemaFingerprint, query_check,
 }
-import dream_postgres/codec.{codec_placeholder, nullable, text}
+import dream_postgres/codec.{get_codec_placeholder, nullable, text}
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/pool
 import dream_postgres/query.{named, one, query}
@@ -63,7 +63,7 @@ pub fn queries() -> List(QueryCheck) {
   [
     query("select $1::int as total")
       |> named("clash.parameter")
-      |> query.parameter(codec.int, codec_placeholder(codec.int))
+      |> query.parameter(codec.int, get_codec_placeholder(codec.int))
       |> query_check(single(nullable(codec.int))),
     query("select 1::int as field, 'x'::text as success")
       |> named("clash.returning")

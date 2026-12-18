@@ -11,7 +11,7 @@ import dream_model/nullability.{
   check_row,
 }
 import dream_model/nullability/reason.{NotNullHint}
-import dream_postgres/error.{type PostgresError, describe_error, sql_state}
+import dream_postgres/error.{type PostgresError, describe_error, get_sql_state}
 import dream_postgres/pool.{type Connection}
 import dream_postgres/query.{run_sql}
 import dream_postgres/sql_state.{sql_state_to_string}
@@ -299,7 +299,7 @@ fn null_flag_value(is_null: Bool) -> Option(String) {
 }
 
 fn code(error: Error(PostgresError)) -> String {
-  sql_state(error)
+  get_sql_state(error)
   |> option.map(sql_state_to_string)
   |> option.unwrap("")
 }

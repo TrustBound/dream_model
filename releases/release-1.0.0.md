@@ -116,7 +116,7 @@ fn check_queries(connection: Connection) -> Result(Nil, List(String)) {
 
 ## Testing
 
-- The full test run on PostgreSQL 16, 17, 18 and 19: 3388 tests, 0 failed, 100.0% line coverage (2511 of 2511 lines). The four versions run at the same time, and the longest took 5 minutes 45 seconds (Apple M1 Max, 10 cores, 64 GB, macOS 27.2.1, OTP 29, Gleam 1.19.2)
+- The full test run on PostgreSQL 16, 17, 18 and 19: 3157 tests, 0 failed, 100.0% line coverage (2511 of 2511 lines). The four versions run at the same time, and the longest took 6 minutes 48 seconds (Apple M1 Max, 10 cores, 64 GB, macOS 27.2.1, OTP 29, Gleam 1.19.2)
 - The long fuzz runs analyzed 20,809 random queries on PostgreSQL 16 to 19 with 0 failures, and the mutation test killed each of its 76 mutants
 - The attack tests analyze each statement and then run it on several data sets: a column typed never NULL must never return NULL, and each `Option` parameter must accept NULL
 - The end-to-end tests generate the models of `e2e/model_app` on each version, compare them with the checked-in modules, run them against the database, and compare the output

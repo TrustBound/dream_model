@@ -37,9 +37,9 @@ dream_postgres makes each error. Its [Queries](https://hexdocs.pm/dream_postgres
 
 Each message starts with `<model>.<function>`: the last part of the module name and the name of the function, for example `user.find`. A message is for developers and logs. It can name tables, constraints and the values of a PostgreSQL error, so never send it to a client.
 
-The functions of `dream_postgres/error` read the cause of an error: `constraint_name`, `table_name`, `column_name`, `sql_state` and `server_error`. Each one gives `None` when the error does not come from the PostgreSQL server.
+The functions of `dream_postgres/error` read the cause of an error: `get_constraint_name`, `get_table_name`, `get_column_name`, `get_sql_state` and `get_server_error`. Each one gives `None` when the error does not come from the PostgreSQL server.
 
-The outputs in this guide come from the end-to-end app of dream_model. It prints the kind of an error (`dream_errors.kind_name`) and its message. Then it prints the result of `constraint_name` and the result of the `violated` function of the model.
+The outputs in this guide come from the end-to-end app of dream_model. It prints the kind of an error (`dream_errors.get_kind_name`) and its message (`dream_errors.get_message`). Then it prints the result of `get_constraint_name` and the result of the `violated` function of the model.
 
 A module whose files hint a unique constraint has a constraint type, with one constructor for each constraint that a `-- unique:` hint of any file of the model names. The constructor is the name of the constraint in PascalCase. The function `violated` gives the constructor of the constraint that an error names:
 
@@ -56,7 +56,7 @@ pub type UserConstraint {
 /// `dream_errors.Conflict`. Each other error gives `None`, and so does a
 /// constraint with no `-- unique:` hint.
 pub fn violated(error: Error(PostgresError)) -> Option(UserConstraint) {
-  case constraint_name(error) {
+  case get_constraint_name(error) {
     Some("users_email_key") -> Some(UsersEmailKey)
     Some(_) | None -> None
   }

@@ -21,7 +21,7 @@ import dream_model/nullability/reason.{NotNullHint}
 import dream_model/postgres/tree.{QueryFailed}
 import dream_postgres/codec.{array}
 import dream_postgres/error.{
-  type PostgresError, type ServerError, describe_error, server_error,
+  type PostgresError, type ServerError, describe_error, get_server_error,
 }
 import dream_postgres/query.{all, named, parameter, query}
 import dream_postgres/row.{type Row, column, row, single}
@@ -388,7 +388,7 @@ fn refused_statement_problems(
   error: AnalysisError,
 ) -> List(Problem) {
   [
-    server_error(failure)
+    get_server_error(failure)
     |> option.map(refused_statement_problem(context, _))
     |> lazy_unwrap(fn() { database_problem(context, error) }),
   ]

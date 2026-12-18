@@ -317,7 +317,7 @@ fn render_tests(version: Int) {
       found
       |> should
       |> be_equal(#(
-        Ok(["import dream_postgres/codec.{codec_placeholder}"]),
+        Ok(["import dream_postgres/codec.{get_codec_placeholder}"]),
         Ok(["import dream_postgres/codec.{int}"]),
       ))
       |> or_fail_with(
@@ -576,7 +576,7 @@ fn render_tests(version: Int) {
       text
       |> should
       |> be_equal(Ok(
-        "pub fn queries() -> List(QueryCheck) {\n  [\n    query(\"delete from posts where id = $1\")\n    |> named(\"post.delete\")\n    |> parameter(int, codec_placeholder(int))\n    |> command_check,\n    query(\"select id, title from posts where id = $1\")\n    |> named(\"post.find\")\n    |> parameter(int, codec_placeholder(int))\n    |> query_check(post_row())\n  ]\n}",
+        "pub fn queries() -> List(QueryCheck) {\n  [\n    query(\"delete from posts where id = $1\")\n    |> named(\"post.delete\")\n    |> parameter(int, get_codec_placeholder(int))\n    |> command_check,\n    query(\"select id, title from posts where id = $1\")\n    |> named(\"post.find\")\n    |> parameter(int, get_codec_placeholder(int))\n    |> query_check(post_row())\n  ]\n}",
       ))
       |> or_fail_with("Expected a command check and a query check")
     }),
@@ -817,7 +817,7 @@ fn render_tests(version: Int) {
       text
       |> should
       |> be_equal(Ok(
-        "pub fn violated(\n  error: Error(PostgresError),\n) -> Option(UserConstraint) {\n  case constraint_name(error) {\n    Some(\"users_email_key\") -> Some(UsersEmailKey)\n    Some(\"users_pkey\") -> Some(UsersPkey)\n    Some(_) | None -> None\n  }\n}",
+        "pub fn violated(\n  error: Error(PostgresError),\n) -> Option(UserConstraint) {\n  case get_constraint_name(error) {\n    Some(\"users_email_key\") -> Some(UsersEmailKey)\n    Some(\"users_pkey\") -> Some(UsersPkey)\n    Some(_) | None -> None\n  }\n}",
       ))
       |> or_fail_with("Expected a branch for each hinted constraint")
     }),
