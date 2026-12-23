@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.0.0] - Unreleased
 
+### Changed
+
+- Run the release checks on main in a separate verification job. The publishing job checks the tag and commit again and records the checksum returned by Hex.
+
 ### Added
 - `gleam run -m dream_model` writes one typed Gleam module for each folder
   of `.sql` files under `src`. Each `.sql` file gives one function, and
