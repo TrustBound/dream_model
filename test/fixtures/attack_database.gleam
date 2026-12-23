@@ -6,7 +6,7 @@
 //// `create` drops and creates the database on a server, so each test run
 //// starts from the same state.
 
-import dream_postgres/error.{describe_error}
+import dream_postgres/error.{format_error}
 import dream_postgres/query.{run_sql}
 import fixtures/servers.{close, connect, database_name, default_database}
 import gleam/list.{append}
@@ -193,7 +193,7 @@ pub fn create(version: Int) -> Result(Nil, String) {
     run_sql("create database " <> database, admin)
   }
   close(admin)
-  use _ <- try(created |> map_error(describe_error))
+  use _ <- try(created |> map_error(format_error))
   let connection = connect(version, database)
   let filled = {
     use _ <- try(run_sql(schema, connection))
@@ -206,5 +206,5 @@ pub fn create(version: Int) -> Result(Nil, String) {
   }
   close(connection)
   filled
-  |> map_error(describe_error)
+  |> map_error(format_error)
 }

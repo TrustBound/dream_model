@@ -42,8 +42,9 @@ The enums and composite types that the models of a folder use go into one more m
 | --- | --- |
 | (none) | Write the modules |
 | `--check` | Write nothing. Exit with status 1 when a module is missing, differs or is stale |
+| `--explain` | Print the inferred types and NULL decisions for each file. Leave generated modules untouched |
 
-The command takes no other option.
+Use one mode per invocation. See [Why is this column Option?](why-option.md) for a worked example. The explanation uses the same SQL validation as generation and needs no formatted modules on disk.
 
 A model folder is a folder under `src` that holds at least one `.sql` file. Its path under `src` is the module path: `src/app/models/user` gives the module `app/models/user` in the file `src/app/models/user.gleam`. Each part of the path must be in snake case. The name of the folder, in Pascal case, is the default type name: `User`. The name of each `.sql` file is the name of its function.
 
@@ -89,7 +90,7 @@ The [Connecting](https://hexdocs.pm/dream_postgres/guides/connecting.html) guide
 
 | Exit status | When |
 | --- | --- |
-| 0 | The command wrote the modules, every module matches with `--check`, or there is nothing to generate |
+| 0 | The command wrote the modules, every module matches with `--check`, `--explain` reported the decisions, or there is nothing to generate |
 | 1 | Any message of the tables below, a problem in a SQL file, or a module that is missing or differs with `--check` |
 
 The command prints one line for each module:
@@ -111,7 +112,7 @@ With `--check`, a run with no missing, different or stale module prints `every m
 | Message | Cause |
 | --- | --- |
 | `dream_model found no folder with .sql files under src; there is nothing to generate.` | No model folder. The exit status is 0 |
-| `dream_model does not know the arguments '<arguments>'. Run ...` | An option other than `--check` |
+| `dream_model does not know the arguments '<arguments>'. Run ...` | An unknown option, or more than one option |
 | `dream_model needs the URL of the database in the environment variable <name>, for example postgresql://user:password@localhost:5432/app` | The variable is not set |
 | `dream_model cannot use the database: <reason>` | The connection failed. See [Messages of the database connection](#messages-of-the-database-connection) |
 | `dream_model cannot read gleam.toml: <reason>` | No `gleam.toml` in the folder |
@@ -237,4 +238,4 @@ These messages come after `dream_model cannot use the database: `.
 | `PostgreSQL <version> is not supported: dream_model needs PostgreSQL 16 or newer, because older versions do not record which columns an outer join can make NULL` | PostgreSQL 15 or older |
 | `PostgreSQL <version> is not supported yet: dream_model is tested on PostgreSQL 16 to 19, and it reads PostgreSQL's analyzed query, whose form can change in each major version` | PostgreSQL 20 or newer |
 
-Each other message is the text of an error of dream_postgres, from `describe_error`: a URL that it refuses, a server that does not answer, a failed login or a failed TLS handshake. The message names the cause, and it never holds the password.
+Each other message is the text of an error of dream_postgres, from `format_error`: a URL that it refuses, a server that does not answer, a failed login or a failed TLS handshake. The message names the cause, and it never holds the password.

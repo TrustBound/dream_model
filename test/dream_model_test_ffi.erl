@@ -2,7 +2,7 @@
 %% JSON decoding, the clock, and a fake PostgreSQL server that follows a
 %% script, for the protocol cases that a real server never sends.
 -module(dream_model_test_ffi).
--export([read_environment_variable/1, get_arguments/0, decode_json/1, monotonic_milliseconds/0,
+-export([set_environment/1, read_environment_variable/1, get_arguments/0, decode_json/1, monotonic_milliseconds/0,
          start_fake_server/1, run/4]).
 
 %% Runs a program found on the PATH in a folder, with more environment
@@ -63,14 +63,23 @@ start_fake_server(Scripts) ->
     {ok, Listen} = gen_tcp:listen(0, [binary, {active, false}, {packet, raw},
                                       {ip, {127, 0, 0, 1}}, {reuseaddr, true}]),
     {ok, Port} = inet:port(Listen),
-    Pid = spawn(fun() ->
-        receive go -> ok end,
-        accept_all(Listen, Scripts),
-        gen_tcp:close(Listen)
-    end),
+    Pid = spawn(fun await_listener/0),
     ok = gen_tcp:controlling_process(Listen, Pid),
-    Pid ! go,
+    Pid ! {serve, Listen, Scripts},
     Port.
+
+%% The parent transfers ownership before sending the socket.
+await_listener() ->
+    receive
+        {serve, Listen, Scripts} ->
+            accept_all(Listen, Scripts),
+            gen_tcp:close(Listen)
+    end.
+
+await_socket() ->
+    receive
+        {run, Socket, Steps} -> run({plain, Socket}, Steps)
+    end.
 
 %% The server waits for each connection as long as the test runs: a test
 %% connects only when its turn comes, which takes longer on a busy machine.
@@ -78,9 +87,9 @@ accept_all(_Listen, []) -> ok;
 accept_all(Listen, [Steps | Rest]) ->
     case gen_tcp:accept(Listen, infinity) of
         {ok, Socket} ->
-            Runner = spawn(fun() -> receive go -> run({plain, Socket}, Steps) end end),
+            Runner = spawn(fun await_socket/0),
             ok = gen_tcp:controlling_process(Socket, Runner),
-            Runner ! go,
+            Runner ! {run, Socket, Steps},
             accept_all(Listen, Rest);
         {error, _} -> ok
     end.
@@ -157,3 +166,12 @@ recv({tls, Socket}, Length, Timeout) -> ssl:recv(Socket, Length, Timeout).
 
 close({plain, Socket}) -> gen_tcp:close(Socket);
 close({tls, Socket}) -> ssl:close(Socket).
+
+%% Called by the new BEAM only, before starting the public CLI.
+set_environment(Variables) ->
+    lists:foreach(fun os:unsetenv/1, ["DATABASE_URL", "APP_DB", "MODEL_APP_DATABASE_URL"]),
+    lists:foreach(fun set_variable/1, Variables),
+    nil.
+
+set_variable({Name, Value}) ->
+    true = os:putenv(binary_to_list(Name), unicode:characters_to_list(Value)).

@@ -1,125 +1,159 @@
-//// Tests for `dream_model/nullability/hint`.
+//// Exercise NULL hints through the command with a real schema. Each
+//// report shows the resulting types as well as the reason for each one.
 
-import dream_model/nullability/hint.{Hints, is_optional_parameter, parse_hints}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
-import gleam/option.{None, Some}
+import fixtures/generator.{Outcome}
+import fixtures/model_database.{url}
+import fixtures/project.{Project, run_explanation}
 
-pub fn tests() -> TestSuite {
-  describe("dream_model/nullability/hint", [
-    group("parse_hints", [
-      it("returns no hints for SQL without hint lines", fn() {
+pub fn tests(version: Int) -> TestSuite {
+  describe("model NULL hints", [
+    group("leading comments", [
+      it("uses the schema without hints", fn() {
         // Arrange
-        let sql = "-- just a comment\nselect 1"
-
+        let sql = "-- just a comment\nselect id from users"
+        let input = Project(version, "app/models/sample", [#("find.sql", sql)])
+        let expected =
+          Outcome(
+            0,
+            "src/app/models/sample/find.sql\n\n  id         Int\n             public.users.id is declared NOT NULL.\n\nNo files written.\n",
+          )
         // Act
-        let hints = parse_hints(sql)
-
+        let report = run_explanation(input, url(version))
         // Assert
-        hints
+        report
         |> should
-        |> be_equal(Hints(not_null: [], nullable: [], parameters: None))
-        |> or_fail_with("Expected no hints")
+        |> be_equal(expected)
+        |> or_fail_with("Expected the NULL decisions for " <> sql)
       }),
-      it("reads every hint kind, in any case, without duplicates", fn() {
+      it("reads every hint in any case without duplicates", fn() {
         // Arrange
         let sql =
-          "  --NOT NULL: a, b\n-- not null : b,,c\n-- Nullable: d\n-- params: x, y?\n-- other: z\nselect 1"
-
+          "  --NOT NULL: a, b\n-- not null : b,,c\n-- Nullable: d\n-- params: x, y?\n-- other: z\nselect lower(email) as a, upper(email) as b, lower(nickname) as c, id as d from users where id = $1 or nickname = $2"
+        let input = Project(version, "app/models/sample", [#("find.sql", sql)])
+        let expected =
+          Outcome(
+            0,
+            "src/app/models/sample/find.sql\n\n  a          String\n             not null hint, checked on every row.\n  b          String\n             not null hint, checked on every row.\n  c          String\n             not null hint, checked on every row.\n  d          Option(Int)\n             nullable hint.\n  $1 x       Int\n             required.\n  $2 y       Option(String)\n             params hint.\n\nNo files written.\n",
+          )
         // Act
-        let hints = parse_hints(sql)
-
+        let report = run_explanation(input, url(version))
         // Assert
-        hints
+        report
         |> should
-        |> be_equal(Hints(
-          not_null: ["a", "b", "c"],
-          nullable: ["d"],
-          parameters: Some(["x", "y?"]),
-        ))
-        |> or_fail_with("Expected every hint")
+        |> be_equal(expected)
+        |> or_fail_with("Expected the NULL decisions for " <> sql)
       }),
-      it("reads only the comment block at the top of the file", fn() {
+      it("ignores hints after the first SQL token", fn() {
         // Arrange
         let sql =
-          "-- not null: a\n\n-- nullable: b\nselect a, b\n-- params: id?\n-- nullable: email\nfrom t"
-
+          "-- not null: a\n\n-- nullable: b\nselect lower(email) as a, id as b\n-- params: id?\n-- nullable: email\nfrom users"
+        let input = Project(version, "app/models/sample", [#("find.sql", sql)])
+        let expected =
+          Outcome(
+            0,
+            "src/app/models/sample/find.sql\n\n  a          String\n             not null hint, checked on every row.\n  b          Option(Int)\n             nullable hint.\n\nNo files written.\n",
+          )
         // Act
-        let hints = parse_hints(sql)
-
+        let report = run_explanation(input, url(version))
         // Assert
-        hints
+        report
         |> should
-        |> be_equal(Hints(not_null: ["a"], nullable: ["b"], parameters: None))
-        |> or_fail_with("Expected only the hints before the statement")
+        |> be_equal(expected)
+        |> or_fail_with("Expected the NULL decisions for " <> sql)
       }),
       it("takes the last params line", fn() {
         // Arrange
-        let sql = "-- params: a?\n-- params: b"
-
+        let sql =
+          "-- params: a?\n-- params: b\nselect id from users where id = $1"
+        let input = Project(version, "app/models/sample", [#("find.sql", sql)])
+        let expected =
+          Outcome(
+            0,
+            "src/app/models/sample/find.sql\n\n  id         Int\n             public.users.id is declared NOT NULL.\n  $1 b       Int\n             required.\n\nNo files written.\n",
+          )
         // Act
-        let hints = parse_hints(sql)
-
+        let report = run_explanation(input, url(version))
         // Assert
-        hints.parameters
+        report
         |> should
-        |> be_equal(Some(["b"]))
-        |> or_fail_with("Expected the last params line")
+        |> be_equal(expected)
+        |> or_fail_with("Expected the NULL decisions for " <> sql)
       }),
     ]),
-    group("is_optional_parameter", [
-      it("is True for a name with ?", fn() {
+    group("parameter names", [
+      it("makes the marked parameter optional", fn() {
         // Arrange
-        let hints = parse_hints("-- params: a, b?")
-
+        let sql =
+          "-- params: a, b?\nselect id from users where id = $1 and nickname = $2"
+        let input = Project(version, "app/models/sample", [#("find.sql", sql)])
+        let expected =
+          Outcome(
+            0,
+            "src/app/models/sample/find.sql\n\n  id         Int\n             public.users.id is declared NOT NULL.\n  $1 a       Int\n             required.\n  $2 b       Option(String)\n             params hint.\n\nNo files written.\n",
+          )
         // Act
-        let optional = is_optional_parameter(hints, 2)
-
+        let report = run_explanation(input, url(version))
         // Assert
-        optional
+        report
         |> should
-        |> be_equal(True)
-        |> or_fail_with("Expected b? to be optional")
+        |> be_equal(expected)
+        |> or_fail_with("Expected the NULL decisions for " <> sql)
       }),
-      it("is False for a name without ?", fn() {
+      it("keeps an unmarked parameter required", fn() {
         // Arrange
-        let hints = parse_hints("-- params: a, b?")
-
+        let sql =
+          "-- params: a?, b\nselect id from users where id = $1 and nickname = $2"
+        let input = Project(version, "app/models/sample", [#("find.sql", sql)])
+        let expected =
+          Outcome(
+            0,
+            "src/app/models/sample/find.sql\n\n  id         Int\n             public.users.id is declared NOT NULL.\n  $1 a       Option(Int)\n             params hint.\n  $2 b       String\n             required.\n\nNo files written.\n",
+          )
         // Act
-        let optional = is_optional_parameter(hints, 1)
-
+        let report = run_explanation(input, url(version))
         // Assert
-        optional
+        report
         |> should
-        |> be_equal(False)
-        |> or_fail_with("Expected a to be required")
+        |> be_equal(expected)
+        |> or_fail_with("Expected the NULL decisions for " <> sql)
       }),
-      it("is False for a position after the last name", fn() {
+      it("refuses a parameter after the final name", fn() {
         // Arrange
-        let hints = parse_hints("-- params: a?")
-
+        let sql =
+          "-- params: a?\nselect id from users where id = $1 and nickname = $2"
+        let input = Project(version, "app/models/sample", [#("find.sql", sql)])
+        let expected =
+          Outcome(
+            1,
+            "src/app/models/sample/find.sql:1: the 'params' hint names 1 parameters, and the statement has 2; name every parameter, in order\ndream_model wrote nothing: 1 problem(s).\n",
+          )
         // Act
-        let optional = is_optional_parameter(hints, 2)
-
+        let report = run_explanation(input, url(version))
         // Assert
-        optional
+        report
         |> should
-        |> be_equal(False)
-        |> or_fail_with("Expected no hint for $2")
+        |> be_equal(expected)
+        |> or_fail_with("Expected the NULL decisions for " <> sql)
       }),
-      it("is False without a params line", fn() {
+      it("infers a required parameter without a params line", fn() {
         // Arrange
-        let hints = parse_hints("select $1")
-
+        let sql = "select id from users where id = $1"
+        let input = Project(version, "app/models/sample", [#("find.sql", sql)])
+        let expected =
+          Outcome(
+            0,
+            "src/app/models/sample/find.sql\n\n  id         Int\n             public.users.id is declared NOT NULL.\n  $1 id      Int\n             required.\n\nNo files written.\n",
+          )
         // Act
-        let optional = is_optional_parameter(hints, 1)
-
+        let report = run_explanation(input, url(version))
         // Assert
-        optional
+        report
         |> should
-        |> be_equal(False)
-        |> or_fail_with("Expected no hint")
+        |> be_equal(expected)
+        |> or_fail_with("Expected the NULL decisions for " <> sql)
       }),
     ]),
   ])

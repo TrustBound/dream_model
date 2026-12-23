@@ -1,181 +1,102 @@
-//// The Gleam types of a few PostgreSQL base types, as the generator
-//// resolves them: each holds the mapping of its standard codec of
-//// dream_postgres.
+//// Independent expected SQL names, generated field types and codecs.
+//// The generator must write these expressions in the model file.
 
-import dream_model/generator/gleam_type.{type GleamType, StandardType}
-import dream_postgres/codec.{CodecMapping}
+pub const base_cases = [
+  #("smallint", "Int", "int"),
+  #("integer", "Int", "int"),
+  #("bigint", "Int", "int"),
+  #("oid", "Int", "int"),
+  #("money", "Int", "money"),
+  #("pg_lsn", "Int", "log_sequence_number"),
+  #("xid8", "Int", "transaction_id"),
+  #("real", "Float", "float"),
+  #("double precision", "Float", "float"),
+  #("numeric", "String", "numeric"),
+  #("text", "String", "text"),
+  #("varchar", "String", "text"),
+  #("char", "String", "text"),
+  #("\"char\"", "String", "text"),
+  #("name", "String", "text"),
+  #("citext", "String", "text"),
+  #("xml", "String", "xml"),
+  #("jsonpath", "String", "json_path"),
+  #("ltree", "String", "label_path"),
+  #("lquery", "String", "label_path_query"),
+  #("ltxtquery", "String", "label_path_text_query"),
+  #("json", "Json", "json"),
+  #("jsonb", "Json", "jsonb"),
+  #("uuid", "Uuid", "uuid"),
+  #("inet", "IpNetwork", "ip_network"),
+  #("cidr", "IpNetwork", "ip_network"),
+  #("macaddr", "MacAddress", "mac_address"),
+  #("macaddr8", "MacAddress", "mac_address"),
+  #("point", "Point", "point"),
+  #("line", "Line", "line"),
+  #("lseg", "LineSegment", "line_segment"),
+  #("box", "Box", "box"),
+  #("path", "Path", "path"),
+  #("polygon", "Polygon", "polygon"),
+  #("circle", "Circle", "circle"),
+  #("tsvector", "TsVector", "text_search_vector"),
+  #("tsquery", "TsQuery", "text_search_query"),
+  #("timetz", "TimeWithOffset", "time_with_offset"),
+  #("bit", "BitArray", "bit_string"),
+  #("varbit", "BitArray", "bit_string"),
+  #("tid", "Tid", "tid"),
+  #("boolean", "Bool", "bool"),
+  #("bytea", "BitArray", "bytea"),
+  #("timestamp", "Timestamp", "timestamp"),
+  #("timestamptz", "Timestamp", "timestamp_with_time_zone"),
+  #("date", "Date", "date"),
+  #("time", "TimeOfDay", "time"),
+  #("interval", "Interval", "interval"),
+  #("hstore", "Dict(String, Option(String))", "hstore()"),
+  #("vector", "Vector", "vector"),
+  #("halfvec", "HalfVector", "half_vector"),
+  #("sparsevec", "SparseVector", "sparse_vector"),
+  #("positive_int", "Int", "int"),
+  #("money_amount", "String", "numeric"),
+]
 
-/// The type of `int2`, `int4`, `int8` and `oid`.
-pub const int_type: GleamType =
-  StandardType(
-    CodecMapping(
-      ["int2", "int4", "int8", "oid"],
-      "Int",
-      "int",
-      [
-        "dream_postgres/codec.{int}",
-      ],
-    ),
-  )
-
-/// The type of `float4` and `float8`.
-pub const float_type: GleamType =
-  StandardType(
-    CodecMapping(
-      ["float4", "float8"],
-      "Float",
-      "float",
-      [
-        "dream_postgres/codec.{float}",
-      ],
-    ),
-  )
-
-/// The type of `bool`.
-pub const bool_type: GleamType =
-  StandardType(
-    CodecMapping(["bool"], "Bool", "bool", ["dream_postgres/codec.{bool}"]),
-  )
-
-/// The type of `text` and the other text types.
-pub const text_type: GleamType =
-  StandardType(
-    CodecMapping(
-      ["text", "varchar", "bpchar", "char", "name", "citext"],
-      "String",
-      "text",
-      ["dream_postgres/codec.{text}"],
-    ),
-  )
-
-/// The type of `bytea`.
-pub const bytea_type: GleamType =
-  StandardType(
-    CodecMapping(
-      ["bytea"],
-      "BitArray",
-      "bytea",
-      ["dream_postgres/codec.{bytea}"],
-    ),
-  )
-
-/// The type of `numeric`.
-pub const numeric_type: GleamType =
-  StandardType(
-    CodecMapping(
-      ["numeric"],
-      "String",
-      "numeric",
-      [
-        "dream_postgres/codec.{numeric}",
-      ],
-    ),
-  )
-
-/// The type of `uuid`.
-pub const uuid_type: GleamType =
-  StandardType(
-    CodecMapping(
-      ["uuid"],
-      "Uuid",
-      "uuid",
-      ["dream_postgres/codec.{uuid}", "dream_uuid.{type Uuid}"],
-    ),
-  )
-
-/// The type of `date`.
-pub const date_type: GleamType =
-  StandardType(
-    CodecMapping(
-      ["date"],
-      "Date",
-      "date",
-      ["dream_postgres/codec.{date}", "gleam/time/calendar.{type Date}"],
-    ),
-  )
-
-/// The type of `time`.
-pub const time_type: GleamType =
-  StandardType(
-    CodecMapping(
-      ["time"],
-      "TimeOfDay",
-      "time",
-      ["dream_postgres/codec.{time}", "gleam/time/calendar.{type TimeOfDay}"],
-    ),
-  )
-
-/// The type of `timestamp`.
-pub const timestamp_type: GleamType =
-  StandardType(
-    CodecMapping(
-      ["timestamp"],
-      "Timestamp",
-      "timestamp",
-      [
-        "dream_postgres/codec.{timestamp}",
-        "gleam/time/timestamp.{type Timestamp}",
-      ],
-    ),
-  )
-
-/// The type of `timestamptz`.
-pub const timestamp_with_time_zone_type: GleamType =
-  StandardType(
-    CodecMapping(
-      ["timestamptz"],
-      "Timestamp",
-      "timestamp_with_time_zone",
-      [
-        "dream_postgres/codec.{timestamp_with_time_zone}",
-        "gleam/time/timestamp.{type Timestamp}",
-      ],
-    ),
-  )
-
-/// The type of `interval`.
-pub const interval_type: GleamType =
-  StandardType(
-    CodecMapping(
-      ["interval"],
-      "Interval",
-      "interval",
-      ["dream_postgres/codec.{interval}", "dream_postgres/time.{type Interval}"],
-    ),
-  )
-
-/// The type of `point`.
-pub const point_type: GleamType =
-  StandardType(
-    CodecMapping(
-      ["point"],
-      "Point",
-      "point",
-      ["dream_postgres/codec.{point}", "dream_postgres/geometry.{type Point}"],
-    ),
-  )
-
-/// The type of `hstore`.
-pub const hstore_type: GleamType =
-  StandardType(
-    CodecMapping(
-      ["hstore"],
-      "Dict(String, Option(String))",
-      "hstore()",
-      [
-        "dream_postgres/codec.{hstore}", "gleam/dict.{type Dict}",
-        "gleam/option.{type Option}",
-      ],
-    ),
-  )
-
-/// The type of `vector`.
-pub const vector_type: GleamType =
-  StandardType(
-    CodecMapping(
-      ["vector"],
-      "Vector",
-      "vector",
-      ["dream_postgres/codec.{vector}", "dream_postgres/vector.{type Vector}"],
-    ),
-  )
+pub const structured_cases = [
+  #("interval[]", "List(Option(Interval))", "array(nullable(interval))"),
+  #("numeric[]", "List(Option(String))", "array(nullable(numeric))"),
+  #("integer[]", "List(Option(Int))", "array(nullable(int))"),
+  #("text[][]", "List(Option(String))", "array(nullable(text))"),
+  #(
+    "hstore[]",
+    "List(Option(Dict(String, Option(String))))",
+    "array(nullable(hstore()))",
+  ),
+  #("mood[]", "List(Option(Mood))", "array(nullable(mood_codec()))"),
+  #("int4range[]", "List(Option(Range(Int)))", "array(nullable(range(int)))"),
+  #(
+    "int4multirange[]",
+    "List(Option(List(Range(Int))))",
+    "array(nullable(multirange(int)))",
+  ),
+  #("mood", "Mood", "mood_codec()"),
+  #("mood_domain", "Mood", "mood_codec()"),
+  #("invite_role", "InviteRole", "invite_role_codec()"),
+  #("address", "Address", "address_codec()"),
+  #("place", "Place", "place_codec()"),
+  #("nested_place", "NestedPlace", "nested_place_codec()"),
+  #("users", "Users", "users_codec()"),
+  #("decode_field", "DecodeField", "decode_field_codec()"),
+  #("vector_field", "VectorField", "vector_field_codec()"),
+  #("int4range", "Range(Int)", "range(int)"),
+  #("int4multirange", "List(Range(Int))", "multirange(int)"),
+  #("int8range", "Range(Int)", "range(int)"),
+  #("numrange", "Range(String)", "range(numeric)"),
+  #("nummultirange", "List(Range(String))", "multirange(numeric)"),
+  #("daterange", "Range(Date)", "range(date)"),
+  #("tsrange", "Range(Timestamp)", "range(timestamp)"),
+  #("tstzrange", "Range(Timestamp)", "range(timestamp_with_time_zone)"),
+  #(
+    "tstzmultirange",
+    "List(Range(Timestamp))",
+    "multirange(timestamp_with_time_zone)",
+  ),
+  #("float_range", "Range(Float)", "range(float)"),
+  #("float_multirange", "List(Range(Float))", "multirange(float)"),
+]

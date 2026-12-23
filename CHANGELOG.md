@@ -7,11 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.0.0] - Unreleased
 
+### Testing
+
+- On a Mac13,1 with Gleam 1.19.2, the full suite took 15 minutes 47 seconds of wall time. All 3,641 tests passed on PostgreSQL 16 through 19 and all 2,782 executable source lines were covered.
+
 ### Changed
 
+- Pin Dream Postgres 3 and the development checker to full commits on the release branch. CI checks both sources against the lock and uses the pull request destination to enforce Hex on main.
 - Run the release checks on main in a separate verification job. The publishing job checks the tag and commit again and records the checksum returned by Hex.
+- Rename the test server for query tree responses to distinguish it from the retired PostgreSQL driver.
+- Distinguish old, new and unreadable PostgreSQL versions in SQL explanations. Preserve missing or malformed notices, rejected tokens and query counts as [typed causes](docs/guides/errors.md#sql-explanation-errors). Update pre-release matches on `InvalidResponse` and `UnsupportedVersion`.
+
+- Require `gleam_erlang` from 1.1.0, `simplifile` from 2.7.0 and `tom` from 2.1.0. [Rangefinder](COMPATIBILITY.md) compiled the ten Hex minimums together with the existing Postgres revision.
+
+- Run the mutation suite against the codec generator and current NULL rules. Nightly checks include PostgreSQL 19 and reject missing or ambiguous mutation targets.
+
+- Generated queries now take the connection after the SQL parameters. Regenerate models and update positional callers. See the [pre-release migration guide](releases/release-1.0.0.md#migration-guide).
 
 ### Added
+- Use `dream_model/explanation` to analyze SQL from an editor or Gleam app. The `dream_model/decision` types explain column nullability and optional inputs. The existing generator still runs with the same command.
+- Run `gleam run -m dream_model -- --explain` to see how the schema and query determine each field and parameter type. Generated files stay untouched.
 - `gleam run -m dream_model` writes one typed Gleam module for each folder
   of `.sql` files under `src`. Each `.sql` file gives one function, and
   each function returns its error as data,
@@ -43,7 +58,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   uses a type of one of them. The controllers of the app pick the status
   and the text of each error.
 - `queries()` in each model: one check for each function. Give the checks
-  to `verify_queries` of `dream_postgres/boot_check` at start-up. It runs
+  to `validate_queries` of `dream_postgres/boot_check` at start-up. It runs
   no query, and its error names the query and the parameter or column
   that no longer fits.
 - The generated code imports each type, constructor and function that it
@@ -128,7 +143,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A parameter inside a built-in length coercion, such as the one of a
   `varchar(10)` column, is stored straight: it is `Option` when the column
   accepts NULL.
-- `schema_fingerprint` in each module, for `check_schema` of
+- `schema_fingerprint` in each module, for `validate_schema` of
   `dream_postgres/boot_check` at start-up. It lists the tables and the types of the
   module: each enum, composite type, range and multirange that its
   queries use, also a type that a query names only in a cast, such as
@@ -189,12 +204,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   connection: a notice keeps its fields as bytes.
 
 ### Testing
-- On the Dream Postgres 3.0 driver, with Dream Errors 2.0.0, on PostgreSQL
-  16, 17, 18 and 19: 3157 tests, 0 failed, 100.0% line coverage (2511 of
-  2511 lines). The four versions ran at the same time, and the longest
-  took 6 minutes 48 seconds. The 37 code blocks of the docs match their
-  files. Apple M1 Max, 10 cores, 64 GB, macOS 27.2.1, OTP 29, Gleam
-  1.19.2.
+- All 3,633 tests passed across PostgreSQL 16, 17, 18 and 19, including the check that rejects PostgreSQL 15. The suite covered all 2,775 executable lines in `src`. The documentation checker verified 48 snippets in 34 files. The tests also check the SQL, command and output of the `--explain` guide and the Gleam API for editors.
+
+#### Earlier validation runs
+
 - The constraint types, on PostgreSQL 16, 17, 18 and 19: 3415 tests, 0
   failed, 100.0% line coverage (2765 of 2765 lines). `make check` took
   100 seconds of wall time, with the format check, the build, one

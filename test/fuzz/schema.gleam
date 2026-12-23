@@ -162,12 +162,8 @@ pub fn generate(random: Random, version: Int) -> #(Schema, Random) {
     random.numbers(0, count - 1)
     |> fold(#([], random), fn(state, index) {
       let #(tables, random) = state
-      let shape = case index {
-        _ if index == child_table -> WithChild
-        _ if index == partitioned_table -> Partitioned
-        _ if index == legacy_table -> Legacy
-        _ -> Simple
-      }
+      let shape =
+        select_table_plan(index, child_table, partitioned_table, legacy_table)
       let #(table, random) = generate_table(random, index, shape, version)
       #([table, ..tables], random)
     })
@@ -185,6 +181,39 @@ pub fn generate(random: Random, version: Int) -> #(Schema, Random) {
       conflict_targets: flat_map(tables, fn(table) { table.conflict_targets }),
     )
   #(schema, random)
+}
+
+/// Returns the SQL name of a kind.
+pub fn kind_sql(kind: Kind) -> String {
+  case kind {
+    IntKind -> "int"
+    TextKind -> "text"
+    BoolKind -> "boolean"
+    TimestampKind -> "timestamp"
+    IntArrayKind -> "int[]"
+  }
+}
+
+// --- Data sets -------------------------------------------------------------
+
+/// Returns the data sets of a schema. The first one fills every table with
+/// five rows, so the parameter checks, which run on the first data set,
+/// have rows to change. Then an empty one, and five with random rows.
+pub fn data_sets(random: Random, schema: Schema) -> #(List(DataSet), Random) {
+  let #(full, random) =
+    fill(random, schema.targets, fn(random) { #([1, 2, 3, 4, 5], random) })
+  let #(sets, random) =
+    random.numbers(1, 5)
+    |> fold(#([], random), fn(state, number) {
+      let #(sets, random) = state
+      let #(set, random) =
+        fill(random, schema.targets, fn(random) {
+          let #(count, random) = random.choose(random, [0, 0, 1, 2, 3, 4], 0)
+          random.sample(random, [1, 2, 3, 4, 5], count)
+        })
+      #([#("random" <> to_string(number), set), ..sets], random)
+    })
+  #([#("full", full), #("empty", ""), ..reverse(sets)], random)
 }
 
 fn pick_table(
@@ -223,19 +252,8 @@ fn generate_table(
     ])
   let #(trigger_column, random) = pick_trigger_column(random, plans)
   let base = base_columns(plans, trigger_column)
-  let #(statements, targets, random) = case shape {
-    Simple -> #(
-      [create_table(name, plans, "")],
-      [Target(name, 0, base)],
-      random,
-    )
-    WithChild -> {
-      let #(statements, targets) = with_child(name, plans, base)
-      #(statements, targets, random)
-    }
-    Partitioned -> partitioned(random, name, plans, base)
-    Legacy -> legacy(random, name, plans)
-  }
+  let #(statements, targets, random) =
+    generate_shape(shape, name, plans, base, random)
   let trigger = case trigger_column {
     "" -> []
     column -> [reject_null_trigger(name, column)]
@@ -256,16 +274,7 @@ fn generate_table(
   let column_types =
     map(plans, fn(plan) { #(name <> "." <> plan.name, column_type(plan)) })
   let conflict_targets =
-    flat_map(plans, fn(plan) {
-      case plan.uniqueness {
-        NotUnique -> []
-        UniqueIndex -> [#(name, "(" <> plan.name <> ")")]
-        UniqueConstraint -> [
-          #(name, "(" <> plan.name <> ")"),
-          #(name, "on constraint " <> name <> "_" <> plan.name <> "_key"),
-        ]
-      }
-    })
+    flat_map(plans, fn(plan) { get_unique_index(plan, name) })
   let parts =
     TableParts(
       relation:,
@@ -297,10 +306,7 @@ fn generate_column(
   let #(sql_type, random) = random.choose(random, sql_types(kind), "int")
   // A unique constraint of a partitioned table must hold the partition
   // key, and the rows of a legacy table repeat their values.
-  let unique_weight = case shape == Simple || shape == WithChild {
-    True -> 0.1
-    False -> 0.0
-  }
+  let unique_weight = get_column_rule(shape)
   let #(uniqueness, random) =
     random.weighted(
       random,
@@ -311,7 +317,7 @@ fn generate_column(
       ],
       NotUnique,
     )
-  let no_inherit = case shape == WithChild && version >= 18 {
+  let no_inherit = case has_non_inherited_rule(shape, version) {
     True -> 0.3
     False -> 0.0
   }
@@ -429,14 +435,7 @@ fn domain_suffix(kind: Kind) -> String {
 
 fn column_definition(plan: ColumnPlan) -> String {
   let start = plan.name <> " " <> column_type(plan)
-  let rule = case plan.rule {
-    Plain | DomainNotNull | DomainCheck -> ""
-    NotNull -> " not null"
-    NotNullNoInherit -> " not null no inherit"
-    CheckNotNull -> " check (" <> plan.name <> " is not null)"
-    CheckValue ->
-      " check (" <> plan.name <> " <> " <> excluded_value(plan.kind) <> ")"
-  }
+  let rule = get_column_constraint(plan)
   start <> rule
 }
 
@@ -453,17 +452,6 @@ fn unique_constraint(table: String, plan: ColumnPlan) -> List(String) {
       <> ")",
     ]
     NotUnique | UniqueIndex -> []
-  }
-}
-
-/// Returns the SQL name of a kind.
-pub fn kind_sql(kind: Kind) -> String {
-  case kind {
-    IntKind -> "int"
-    TextKind -> "text"
-    BoolKind -> "boolean"
-    TimestampKind -> "timestamp"
-    IntArrayKind -> "int[]"
   }
 }
 
@@ -514,10 +502,7 @@ fn with_child(
   let child_columns =
     map(base, fn(column) {
       let plan = find(plans, fn(plan) { plan.name == column.name })
-      let rule = case plan {
-        Ok(plan) -> plan.rule
-        Error(Nil) -> NotNull
-      }
+      let rule = get_child_rule(plan)
       TargetColumn(
         ..column,
         accepts_null: rule == NotNullNoInherit || accepts_null(rule),
@@ -547,26 +532,12 @@ fn partitioned(
   let #(not_null, random) = random.chance(random, 0.5)
   let low = name <> "_low"
   let plan = find(plans, fn(plan) { plan.name == column })
-  let #(constraint, low_rejects_null) = case plan, not_null {
-    Error(Nil), _ -> #("", False)
-    Ok(plan), True -> #(" (" <> plan.name <> " not null)", True)
-    Ok(plan), False -> #(
-      " (constraint "
-        <> low
-        <> "_check check ("
-        <> plan.name
-        <> " <> "
-        <> excluded_value(plan.kind)
-        <> "))",
-      False,
-    )
-  }
+  let #(constraint, low_rejects_null) = get_partition(plan, not_null, low)
   let low_columns =
     map(base, fn(target) {
       TargetColumn(
         ..target,
-        accepts_null: target.accepts_null
-          && !{ low_rejects_null && target.name == column },
+        accepts_null: is_nullable_target(target, low_rejects_null, column),
       )
     })
   let statements = [
@@ -602,13 +573,7 @@ fn legacy(
       ColumnPlan("", IntKind, Plain, "int", NotUnique),
     )
   let values = fn(id: Int, null_column: String) {
-    let others =
-      map(plans, fn(plan) {
-        case plan.name == null_column {
-          True -> "null"
-          False -> safe_value(plan.kind)
-        }
-      })
+    let others = map(plans, fn(plan) { get_legacy_rule(plan, null_column) })
     "(" <> join([to_string(id), ..others], ", ") <> ")"
   }
   let statements = case chosen.name {
@@ -641,28 +606,6 @@ fn safe_value(kind: Kind) -> String {
     TimestampKind -> "'2024-01-01 10:00:00'"
     IntArrayKind -> "'{1,NULL}'"
   }
-}
-
-// --- Data sets -------------------------------------------------------------
-
-/// Returns the data sets of a schema. The first one fills every table with
-/// five rows, so the parameter checks, which run on the first data set,
-/// have rows to change. Then an empty one, and five with random rows.
-pub fn data_sets(random: Random, schema: Schema) -> #(List(DataSet), Random) {
-  let #(full, random) =
-    fill(random, schema.targets, fn(random) { #([1, 2, 3, 4, 5], random) })
-  let #(sets, random) =
-    random.numbers(1, 5)
-    |> fold(#([], random), fn(state, number) {
-      let #(sets, random) = state
-      let #(set, random) =
-        fill(random, schema.targets, fn(random) {
-          let #(count, random) = random.choose(random, [0, 0, 1, 2, 3, 4], 0)
-          random.sample(random, [1, 2, 3, 4, 5], count)
-        })
-      #([#("random" <> to_string(number), set), ..sets], random)
-    })
-  #([#("full", full), #("empty", ""), ..reverse(sets)], random)
 }
 
 fn fill(
@@ -709,11 +652,110 @@ fn column_value(
   column: TargetColumn,
   id: Int,
 ) -> #(String, Random) {
-  let #(value, random) = case column.kind {
-    IntKind -> {
-      let #(number, random) = random.between(random, 1, 3)
-      #(to_string(number), random)
-    }
+  let #(value, random) = generate_column_value(column, random)
+  let #(null, random) = random.chance(random, 0.4)
+  get_insert_value(column, null, id, random, value)
+}
+
+/// A value that no other row and no parameter of a query has: the base
+/// parameters of the checks are 1, '2024-01-01 10:00:00' and '{1,NULL}'.
+fn unique_value(kind: Kind, id: Int) -> String {
+  let number = to_string(id)
+  format_unique_value(kind, id, number)
+}
+
+fn select_table_plan(
+  index: Int,
+  child_table: Int,
+  partitioned_table: Int,
+  legacy_table: Int,
+) -> TableShape {
+  case index {
+    _ if index == child_table -> WithChild
+    _ if index == partitioned_table -> Partitioned
+    _ if index == legacy_table -> Legacy
+    _ -> Simple
+  }
+}
+
+fn generate_shape(
+  shape: TableShape,
+  name: String,
+  plans: List(ColumnPlan),
+  base: List(TargetColumn),
+  random: Random,
+) -> #(List(String), List(Target), Random) {
+  case shape {
+    Simple -> #(
+      [create_table(name, plans, "")],
+      [Target(name, 0, base)],
+      random,
+    )
+    WithChild -> generate_child_shape(name, plans, base, random)
+    Partitioned -> partitioned(random, name, plans, base)
+    Legacy -> legacy(random, name, plans)
+  }
+}
+
+fn get_column_rule(shape: TableShape) -> Float {
+  case is_simple_table(shape) {
+    True -> 0.1
+    False -> 0.0
+  }
+}
+
+fn get_column_constraint(plan: ColumnPlan) -> String {
+  case plan.rule {
+    Plain | DomainNotNull | DomainCheck -> ""
+    NotNull -> " not null"
+    NotNullNoInherit -> " not null no inherit"
+    CheckNotNull -> " check (" <> plan.name <> " is not null)"
+    CheckValue ->
+      " check (" <> plan.name <> " <> " <> excluded_value(plan.kind) <> ")"
+  }
+}
+
+fn get_child_rule(plan: Result(ColumnPlan, Nil)) -> Rule {
+  case plan {
+    Ok(plan) -> plan.rule
+    Error(Nil) -> NotNull
+  }
+}
+
+fn get_partition(
+  plan: Result(ColumnPlan, Nil),
+  not_null: Bool,
+  low: String,
+) -> #(String, Bool) {
+  case plan, not_null {
+    Error(Nil), _ -> #("", False)
+    Ok(plan), True -> #(" (" <> plan.name <> " not null)", True)
+    Ok(plan), False -> #(
+      " (constraint "
+        <> low
+        <> "_check check ("
+        <> plan.name
+        <> " <> "
+        <> excluded_value(plan.kind)
+        <> "))",
+      False,
+    )
+  }
+}
+
+fn get_legacy_rule(plan: ColumnPlan, null_column: String) -> String {
+  case plan.name == null_column {
+    True -> "null"
+    False -> safe_value(plan.kind)
+  }
+}
+
+fn generate_column_value(
+  column: TargetColumn,
+  random: Random,
+) -> #(String, Random) {
+  case column.kind {
+    IntKind -> generate_integer(random)
     TextKind -> random.choose(random, ["'a'", "'b'"], "'a'")
     BoolKind -> random.choose(random, ["true", "false"], "true")
     TimestampKind ->
@@ -725,19 +767,9 @@ fn column_value(
     IntArrayKind ->
       random.choose(random, ["'{1,2}'", "'{1,NULL}'", "'{NULL}'"], "'{1,2}'")
   }
-  let #(null, random) = random.chance(random, 0.4)
-  case column.name, column.accepts_null && null, column.unique {
-    "id", _, _ -> #(to_string(id), random)
-    _, True, _ -> #("null", random)
-    _, False, True -> #(unique_value(column.kind, id), random)
-    _, False, False -> #(value, random)
-  }
 }
 
-/// A value that no other row and no parameter of a query has: the base
-/// parameters of the checks are 1, '2024-01-01 10:00:00' and '{1,NULL}'.
-fn unique_value(kind: Kind, id: Int) -> String {
-  let number = to_string(id)
+fn format_unique_value(kind: Kind, id: Int, number: String) -> String {
   case kind {
     IntKind -> to_string(id * 10 + 7)
     TextKind -> "'u" <> number <> "'"
@@ -746,4 +778,73 @@ fn unique_value(kind: Kind, id: Int) -> String {
       "'2024-03-01 00:00:00'::timestamp + interval '" <> number <> " days'"
     IntArrayKind -> "'{" <> to_string(id + 100) <> ",NULL}'"
   }
+}
+
+fn get_unique_index(plan: ColumnPlan, name: String) -> List(#(String, String)) {
+  case plan.uniqueness {
+    NotUnique -> []
+    UniqueIndex -> [#(name, "(" <> plan.name <> ")")]
+    UniqueConstraint -> [
+      #(name, "(" <> plan.name <> ")"),
+      #(name, "on constraint " <> name <> "_" <> plan.name <> "_key"),
+    ]
+  }
+}
+
+fn has_non_inherited_rule(shape: TableShape, version: Int) -> Bool {
+  shape == WithChild && version >= 18
+}
+
+fn is_nullable_target(
+  target: TargetColumn,
+  low_rejects_null: Bool,
+  column: String,
+) -> Bool {
+  target.accepts_null && !is_rejected_column(low_rejects_null, target, column)
+}
+
+fn is_null_value(column: TargetColumn, null: Bool) -> Bool {
+  column.accepts_null && null
+}
+
+fn generate_child_shape(
+  name: String,
+  plans: List(ColumnPlan),
+  base: List(TargetColumn),
+  random: Random,
+) -> #(List(String), List(Target), Random) {
+  let #(statements, targets) = with_child(name, plans, base)
+  #(statements, targets, random)
+}
+
+fn is_simple_table(shape: TableShape) -> Bool {
+  shape == Simple || shape == WithChild
+}
+
+fn generate_integer(random: Random) -> #(String, Random) {
+  let #(number, random) = random.between(random, 1, 3)
+  #(to_string(number), random)
+}
+
+fn get_insert_value(
+  column: TargetColumn,
+  null: Bool,
+  id: Int,
+  random: Random,
+  value: String,
+) {
+  case column.name, is_null_value(column, null), column.unique {
+    "id", _, _ -> #(to_string(id), random)
+    _, True, _ -> #("null", random)
+    _, False, True -> #(unique_value(column.kind, id), random)
+    _, False, False -> #(value, random)
+  }
+}
+
+fn is_rejected_column(
+  rejects_null: Bool,
+  target: TargetColumn,
+  column: String,
+) -> Bool {
+  rejects_null && target.name == column
 }

@@ -11,7 +11,7 @@ import gleam/option.{type Option, None}
 /// The tables and composite types that the types of this module come
 /// from, the types that their queries use, and the fingerprint of their
 /// schema when dream_model generated the module. Give it to
-/// `boot_check.check_schema` when the application starts, next to the
+/// `boot_check.validate_schema` when the application starts, next to the
 /// fingerprints of the model modules.
 pub const schema_fingerprint =
   SchemaFingerprint(
@@ -33,15 +33,283 @@ pub const schema_fingerprint =
       "public.odd_label",
       "public.place",
     ],
-    hash: "3dcfc33a1f7de1c7632a1754ff3dda0e362d85167cec40d6ee4dd3a26c94f8e9",
+    hash: "f6c91907c1a6bee9b9110c8da4e6b656f0d4add9e9ff5df0e56e53793b04fe59",
   )
 
 /// The composite type address of the database. Each field is an `Option`, because PostgreSQL cannot forbid NULL in a field of a composite type.
 pub type Address {
+  /// One value of the PostgreSQL composite type address.
   Address(street: Option(String), city: Option(String), zip: Option(String))
 }
 
+/// The enum invite_role of the database.
+pub type InviteRole {
+  /// The PostgreSQL label "owner".
+  InviteRoleOwner
+  /// The PostgreSQL label "guest".
+  Guest
+}
+
+/// The enum many_labels of the database.
+pub type ManyLabels {
+  /// The PostgreSQL label "label_1".
+  Label1
+  /// The PostgreSQL label "label_2".
+  Label2
+  /// The PostgreSQL label "label_3".
+  Label3
+  /// The PostgreSQL label "label_4".
+  Label4
+  /// The PostgreSQL label "label_5".
+  Label5
+  /// The PostgreSQL label "label_6".
+  Label6
+  /// The PostgreSQL label "label_7".
+  Label7
+  /// The PostgreSQL label "label_8".
+  Label8
+  /// The PostgreSQL label "label_9".
+  Label9
+  /// The PostgreSQL label "label_10".
+  Label10
+  /// The PostgreSQL label "label_11".
+  Label11
+  /// The PostgreSQL label "label_12".
+  Label12
+  /// The PostgreSQL label "label_13".
+  Label13
+  /// The PostgreSQL label "label_14".
+  Label14
+  /// The PostgreSQL label "label_15".
+  Label15
+  /// The PostgreSQL label "label_16".
+  Label16
+  /// The PostgreSQL label "label_17".
+  Label17
+  /// The PostgreSQL label "label_18".
+  Label18
+  /// The PostgreSQL label "label_19".
+  Label19
+  /// The PostgreSQL label "label_20".
+  Label20
+  /// The PostgreSQL label "label_21".
+  Label21
+  /// The PostgreSQL label "label_22".
+  Label22
+  /// The PostgreSQL label "label_23".
+  Label23
+  /// The PostgreSQL label "label_24".
+  Label24
+  /// The PostgreSQL label "label_25".
+  Label25
+  /// The PostgreSQL label "label_26".
+  Label26
+  /// The PostgreSQL label "label_27".
+  Label27
+  /// The PostgreSQL label "label_28".
+  Label28
+  /// The PostgreSQL label "label_29".
+  Label29
+  /// The PostgreSQL label "label_30".
+  Label30
+  /// The PostgreSQL label "label_31".
+  Label31
+  /// The PostgreSQL label "label_32".
+  Label32
+  /// The PostgreSQL label "label_33".
+  Label33
+  /// The PostgreSQL label "label_34".
+  Label34
+  /// The PostgreSQL label "label_35".
+  Label35
+  /// The PostgreSQL label "label_36".
+  Label36
+  /// The PostgreSQL label "label_37".
+  Label37
+  /// The PostgreSQL label "label_38".
+  Label38
+  /// The PostgreSQL label "label_39".
+  Label39
+  /// The PostgreSQL label "label_40".
+  Label40
+  /// The PostgreSQL label "label_41".
+  Label41
+  /// The PostgreSQL label "label_42".
+  Label42
+  /// The PostgreSQL label "label_43".
+  Label43
+  /// The PostgreSQL label "label_44".
+  Label44
+  /// The PostgreSQL label "label_45".
+  Label45
+  /// The PostgreSQL label "label_46".
+  Label46
+  /// The PostgreSQL label "label_47".
+  Label47
+  /// The PostgreSQL label "label_48".
+  Label48
+  /// The PostgreSQL label "label_49".
+  Label49
+  /// The PostgreSQL label "label_50".
+  Label50
+  /// The PostgreSQL label "label_51".
+  Label51
+  /// The PostgreSQL label "label_52".
+  Label52
+  /// The PostgreSQL label "label_53".
+  Label53
+  /// The PostgreSQL label "label_54".
+  Label54
+  /// The PostgreSQL label "label_55".
+  Label55
+  /// The PostgreSQL label "label_56".
+  Label56
+  /// The PostgreSQL label "label_57".
+  Label57
+  /// The PostgreSQL label "label_58".
+  Label58
+  /// The PostgreSQL label "label_59".
+  Label59
+  /// The PostgreSQL label "label_60".
+  Label60
+  /// The PostgreSQL label "label_61".
+  Label61
+  /// The PostgreSQL label "label_62".
+  Label62
+  /// The PostgreSQL label "label_63".
+  Label63
+  /// The PostgreSQL label "label_64".
+  Label64
+  /// The PostgreSQL label "label_65".
+  Label65
+  /// The PostgreSQL label "label_66".
+  Label66
+  /// The PostgreSQL label "label_67".
+  Label67
+  /// The PostgreSQL label "label_68".
+  Label68
+  /// The PostgreSQL label "label_69".
+  Label69
+  /// The PostgreSQL label "label_70".
+  Label70
+  /// The PostgreSQL label "label_71".
+  Label71
+  /// The PostgreSQL label "label_72".
+  Label72
+  /// The PostgreSQL label "label_73".
+  Label73
+  /// The PostgreSQL label "label_74".
+  Label74
+  /// The PostgreSQL label "label_75".
+  Label75
+  /// The PostgreSQL label "label_76".
+  Label76
+  /// The PostgreSQL label "label_77".
+  Label77
+  /// The PostgreSQL label "label_78".
+  Label78
+  /// The PostgreSQL label "label_79".
+  Label79
+  /// The PostgreSQL label "label_80".
+  Label80
+  /// The PostgreSQL label "label_81".
+  Label81
+  /// The PostgreSQL label "label_82".
+  Label82
+  /// The PostgreSQL label "label_83".
+  Label83
+  /// The PostgreSQL label "label_84".
+  Label84
+  /// The PostgreSQL label "label_85".
+  Label85
+  /// The PostgreSQL label "label_86".
+  Label86
+  /// The PostgreSQL label "label_87".
+  Label87
+  /// The PostgreSQL label "label_88".
+  Label88
+  /// The PostgreSQL label "label_89".
+  Label89
+  /// The PostgreSQL label "label_90".
+  Label90
+  /// The PostgreSQL label "label_91".
+  Label91
+  /// The PostgreSQL label "label_92".
+  Label92
+  /// The PostgreSQL label "label_93".
+  Label93
+  /// The PostgreSQL label "label_94".
+  Label94
+  /// The PostgreSQL label "label_95".
+  Label95
+  /// The PostgreSQL label "label_96".
+  Label96
+  /// The PostgreSQL label "label_97".
+  Label97
+  /// The PostgreSQL label "label_98".
+  Label98
+  /// The PostgreSQL label "label_99".
+  Label99
+  /// The PostgreSQL label "label_100".
+  Label100
+}
+
+/// The enum membership_role of the database.
+pub type MembershipRole {
+  /// The PostgreSQL label "owner".
+  MembershipRoleOwner
+  /// The PostgreSQL label "member".
+  Member
+}
+
+/// The enum mood of the database.
+pub type Mood {
+  /// The PostgreSQL label "happy".
+  Happy
+  /// The PostgreSQL label "sad".
+  Sad
+}
+
+/// The enum odd_label of the database.
+pub type OddLabel {
+  /// The PostgreSQL label "with space".
+  WithSpace
+  /// The PostgreSQL label "it's".
+  ItS
+  /// The PostgreSQL label "naïve".
+  NaVe
+  /// The PostgreSQL label "UPPER".
+  Upper
+  /// The PostgreSQL label "kebab-case".
+  KebabCase
+  /// The PostgreSQL label "type".
+  Type
+  /// The PostgreSQL label "Ok".
+  OddLabelOk
+}
+
+/// The composite type place of the database. Each field is an `Option`, because PostgreSQL cannot forbid NULL in a field of a composite type.
+pub type Place {
+  /// One value of the PostgreSQL composite type place.
+  Place(
+    name: Option(String),
+    home: Option(Address),
+    feeling: Option(Mood),
+    tags: Option(List(Option(String))),
+    spot: Option(Point),
+    amount: Option(String),
+  )
+}
+
 /// The codec of the composite type address. It reads and writes the fields in the order of the type.
+///
+/// ```gleam
+/// import app/models/database_types.{address_codec}
+///
+/// pub fn example() {
+///   address_codec()
+/// }
+/// ```
 pub fn address_codec() -> Codec(Address) {
   composite(
     "address",
@@ -51,135 +319,33 @@ pub fn address_codec() -> Codec(Address) {
       use zip <- column(nullable(text))
       row(Address(street:, city:, zip:))
     },
-    write: address_fields,
+    write: get_address_fields,
     placeholder: Address(street: None, city: None, zip: None),
   )
 }
 
-fn address_fields(value: Address) -> List(Field) {
-  [
-    field(nullable(text), value.street),
-    field(nullable(text), value.city),
-    field(nullable(text), value.zip),
-  ]
-}
-
-/// The enum invite_role of the database.
-pub type InviteRole {
-  InviteRoleOwner
-  Guest
-}
-
 /// The codec of the enum invite_role. A query that uses it checks the labels against the database before it runs.
+///
+/// ```gleam
+/// import app/models/database_types.{invite_role_codec}
+///
+/// pub fn example() {
+///   invite_role_codec()
+/// }
+/// ```
 pub fn invite_role_codec() -> Codec(InviteRole) {
   enum("invite_role", #(InviteRoleOwner, "owner"), [#(Guest, "guest")])
 }
 
-/// The enum many_labels of the database.
-pub type ManyLabels {
-  Label1
-  Label2
-  Label3
-  Label4
-  Label5
-  Label6
-  Label7
-  Label8
-  Label9
-  Label10
-  Label11
-  Label12
-  Label13
-  Label14
-  Label15
-  Label16
-  Label17
-  Label18
-  Label19
-  Label20
-  Label21
-  Label22
-  Label23
-  Label24
-  Label25
-  Label26
-  Label27
-  Label28
-  Label29
-  Label30
-  Label31
-  Label32
-  Label33
-  Label34
-  Label35
-  Label36
-  Label37
-  Label38
-  Label39
-  Label40
-  Label41
-  Label42
-  Label43
-  Label44
-  Label45
-  Label46
-  Label47
-  Label48
-  Label49
-  Label50
-  Label51
-  Label52
-  Label53
-  Label54
-  Label55
-  Label56
-  Label57
-  Label58
-  Label59
-  Label60
-  Label61
-  Label62
-  Label63
-  Label64
-  Label65
-  Label66
-  Label67
-  Label68
-  Label69
-  Label70
-  Label71
-  Label72
-  Label73
-  Label74
-  Label75
-  Label76
-  Label77
-  Label78
-  Label79
-  Label80
-  Label81
-  Label82
-  Label83
-  Label84
-  Label85
-  Label86
-  Label87
-  Label88
-  Label89
-  Label90
-  Label91
-  Label92
-  Label93
-  Label94
-  Label95
-  Label96
-  Label97
-  Label98
-  Label99
-  Label100
-}
-
 /// The codec of the enum many_labels. A query that uses it checks the labels against the database before it runs.
+///
+/// ```gleam
+/// import app/models/database_types.{many_labels_codec}
+///
+/// pub fn example() {
+///   many_labels_codec()
+/// }
+/// ```
 pub fn many_labels_codec() -> Codec(ManyLabels) {
   enum("many_labels", #(Label1, "label_1"), [
     #(Label2, "label_2"),
@@ -284,40 +450,41 @@ pub fn many_labels_codec() -> Codec(ManyLabels) {
   ])
 }
 
-/// The enum membership_role of the database.
-pub type MembershipRole {
-  MembershipRoleOwner
-  Member
-}
-
 /// The codec of the enum membership_role. A query that uses it checks the labels against the database before it runs.
+///
+/// ```gleam
+/// import app/models/database_types.{membership_role_codec}
+///
+/// pub fn example() {
+///   membership_role_codec()
+/// }
+/// ```
 pub fn membership_role_codec() -> Codec(MembershipRole) {
   enum("membership_role", #(MembershipRoleOwner, "owner"), [#(Member, "member")])
 }
 
-/// The enum mood of the database.
-pub type Mood {
-  Happy
-  Sad
-}
-
 /// The codec of the enum mood. A query that uses it checks the labels against the database before it runs.
+///
+/// ```gleam
+/// import app/models/database_types.{mood_codec}
+///
+/// pub fn example() {
+///   mood_codec()
+/// }
+/// ```
 pub fn mood_codec() -> Codec(Mood) {
   enum("mood", #(Happy, "happy"), [#(Sad, "sad")])
 }
 
-/// The enum odd_label of the database.
-pub type OddLabel {
-  WithSpace
-  ItS
-  NaVe
-  Upper
-  KebabCase
-  Type
-  OddLabelOk
-}
-
 /// The codec of the enum odd_label. A query that uses it checks the labels against the database before it runs.
+///
+/// ```gleam
+/// import app/models/database_types.{odd_label_codec}
+///
+/// pub fn example() {
+///   odd_label_codec()
+/// }
+/// ```
 pub fn odd_label_codec() -> Codec(OddLabel) {
   enum("odd_label", #(WithSpace, "with space"), [
     #(ItS, "it's"),
@@ -329,19 +496,15 @@ pub fn odd_label_codec() -> Codec(OddLabel) {
   ])
 }
 
-/// The composite type place of the database. Each field is an `Option`, because PostgreSQL cannot forbid NULL in a field of a composite type.
-pub type Place {
-  Place(
-    name: Option(String),
-    home: Option(Address),
-    feeling: Option(Mood),
-    tags: Option(List(Option(String))),
-    spot: Option(Point),
-    amount: Option(String),
-  )
-}
-
 /// The codec of the composite type place. It reads and writes the fields in the order of the type.
+///
+/// ```gleam
+/// import app/models/database_types.{place_codec}
+///
+/// pub fn example() {
+///   place_codec()
+/// }
+/// ```
 pub fn place_codec() -> Codec(Place) {
   composite(
     "place",
@@ -354,7 +517,7 @@ pub fn place_codec() -> Codec(Place) {
       use amount <- column(nullable(numeric))
       row(Place(name:, home:, feeling:, tags:, spot:, amount:))
     },
-    write: place_fields,
+    write: get_place_fields,
     placeholder: Place(
       name: None,
       home: None,
@@ -366,7 +529,15 @@ pub fn place_codec() -> Codec(Place) {
   )
 }
 
-fn place_fields(value: Place) -> List(Field) {
+fn get_address_fields(value: Address) -> List(Field) {
+  [
+    field(nullable(text), value.street),
+    field(nullable(text), value.city),
+    field(nullable(text), value.zip),
+  ]
+}
+
+fn get_place_fields(value: Place) -> List(Field) {
   [
     field(nullable(text), value.name),
     field(nullable(address_codec()), value.home),

@@ -14,8 +14,16 @@ import gleam/option.{None, Some}
 
 /// Answers with the email of the user, or with the status and the text of
 /// the error.
-pub fn show(connection: Connection, id: Int) -> Response {
-  case find(connection, id) {
+///
+/// ```gleam
+/// import app/controllers/user_controller.{show}
+///
+/// pub fn example(id, connection) {
+///   show(id, connection)
+/// }
+/// ```
+pub fn show(id: Int, connection: Connection) -> Response {
+  case find(id, connection) {
     Ok(found) -> text_response(200, found.email)
     Error(error) -> error_response(error)
   }
@@ -23,8 +31,16 @@ pub fn show(connection: Connection, id: Int) -> Response {
 
 /// Creates a user and answers with the email, or with a 409 when the email
 /// is taken.
-pub fn create(connection: Connection, email: String) -> Response {
-  case user.create(connection, email, None) {
+///
+/// ```gleam
+/// import app/controllers/user_controller.{create}
+///
+/// pub fn example(email, connection) {
+///   create(email, connection)
+/// }
+/// ```
+pub fn create(email: String, connection: Connection) -> Response {
+  case user.create(email, None, connection) {
     Ok(created) -> text_response(201, created.email)
     Error(error) -> error_response(error)
   }

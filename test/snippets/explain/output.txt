@@ -1,0 +1,10 @@
+src/app/models/user/posts.sql
+
+  email      String
+             public.users.email is declared NOT NULL.
+  nickname   Option(String)
+             public.users.nickname allows NULL.
+  title      Option(String)
+             public.posts.title is declared NOT NULL, but the LEFT JOIN can leave this side without a matching row.
+
+No files written.

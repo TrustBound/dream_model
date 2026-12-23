@@ -27,9 +27,6 @@ pub type Step {
   Close
 }
 
-@external(erlang, "dream_model_test_ffi", "start_fake_server")
-fn start_fake_server(scripts: List(List(Step))) -> Int
-
 /// Starts a server that accepts one connection and runs the steps on it.
 /// Returns its URL.
 pub fn start(steps: List(Step)) -> String {
@@ -69,3 +66,6 @@ pub fn ready() -> BitArray {
 pub fn trusted_startup() -> List(Step) {
   [ReceiveStartup, Send(authentication_ok()), Send(ready())]
 }
+
+@external(erlang, "dream_model_test_ffi", "start_fake_server")
+fn start_fake_server(scripts: List(List(Step))) -> Int

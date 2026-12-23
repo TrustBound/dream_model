@@ -17,6 +17,9 @@ jobs:
   test:
     name: Build & Test
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       coverage_message: ${{ steps.coverage_badge.outputs.message }}
       coverage_color: ${{ steps.coverage_badge.outputs.color }}
@@ -24,6 +27,19 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Read current review metadata
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          mkdir -p build
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '{title, body, labels}' > build/pull_request.json
 
       # Keep downloaded packages between runs, so gleam does not ask the Hex
       # API to resolve versions on every run. The key is unique per run; the
@@ -33,10 +49,10 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: build/packages
-          key: gleam-packages-${{ runner.os }}-gleam${{ env.GLEAM_VERSION }}-otp${{ env.OTP_VERSION }}-${{ hashFiles('gleam.toml', 'manifest.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: gleam-packages-locked-${{ runner.os }}-gleam${{ env.GLEAM_VERSION }}-otp${{ env.OTP_VERSION }}-${{ hashFiles('gleam.toml', 'manifest.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            gleam-packages-${{ runner.os }}-gleam${{ env.GLEAM_VERSION }}-otp${{ env.OTP_VERSION }}-${{ hashFiles('gleam.toml', 'manifest.toml') }}-
-            gleam-packages-${{ runner.os }}-gleam${{ env.GLEAM_VERSION }}-otp${{ env.OTP_VERSION }}-
+            gleam-packages-locked-${{ runner.os }}-gleam${{ env.GLEAM_VERSION }}-otp${{ env.OTP_VERSION }}-${{ hashFiles('gleam.toml', 'manifest.toml') }}-
+          # Partial downloads from another lock can shadow the requested sources.
 
       - name: Install Erlang and Gleam
         uses: erlef/setup-beam@v1
@@ -44,6 +60,9 @@ jobs:
           otp-version: ${{ env.OTP_VERSION }}
           gleam-version: ${{ env.GLEAM_VERSION }}
           rebar3-version: ${{ env.REBAR3_VERSION }}
+
+      - name: Verify Git sources against the lock
+        run: python3 .github/scripts/check-git-lock.py
 
       - name: Download dependencies
         run: gleam deps download
@@ -58,10 +77,10 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: build/e2e/model_app/build/packages
-          key: e2e-packages-${{ runner.os }}-gleam${{ env.GLEAM_VERSION }}-otp${{ env.OTP_VERSION }}-${{ hashFiles('e2e/model_app/gleam.toml', 'e2e/model_app/manifest.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: e2e-packages-locked-${{ runner.os }}-gleam${{ env.GLEAM_VERSION }}-otp${{ env.OTP_VERSION }}-${{ hashFiles('e2e/model_app/gleam.toml', 'e2e/model_app/manifest.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            e2e-packages-${{ runner.os }}-gleam${{ env.GLEAM_VERSION }}-otp${{ env.OTP_VERSION }}-${{ hashFiles('e2e/model_app/gleam.toml', 'e2e/model_app/manifest.toml') }}-
-            e2e-packages-${{ runner.os }}-gleam${{ env.GLEAM_VERSION }}-otp${{ env.OTP_VERSION }}-
+            e2e-packages-locked-${{ runner.os }}-gleam${{ env.GLEAM_VERSION }}-otp${{ env.OTP_VERSION }}-${{ hashFiles('e2e/model_app/gleam.toml', 'e2e/model_app/manifest.toml') }}-
+          # Partial downloads from another lock can shadow the requested sources.
 
       - name: Download the packages of the end-to-end app
         # scripts/e2e-packages.sh puts the dream_model of this checkout into
@@ -81,10 +100,10 @@ jobs:
           end.'
 
       - name: Check code format
-        run: gleam format --check src test
+        run: gleam format --check src test dev e2e/model_app/src e2e/model_app/test
 
       - name: Build project
-        run: gleam build
+        run: gleam build --warnings-as-errors
 
       - name: Start the PostgreSQL servers
         # One server for each supported major version, 16 to 19, because
@@ -112,6 +131,26 @@ jobs:
 
       - name: Check docs code blocks against tested snippets
         run: gleam run -m dream_snippets
+
+      - name: Check the complete Dream Standards package
+        env:
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -- check --all --exceptions --numbers --branch="$BRANCH"
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            # The destination determines whether a full commit pin is allowed.
+            # Verify it still names the exact commit GitHub asked us to review.
+            test "$(git rev-parse --verify "refs/remotes/origin/$GITHUB_BASE_REF")" = "$BASE"
+            set -- "$@" --pull-request=build/pull_request.json --base="origin/$GITHUB_BASE_REF"
+          elif [ -n "$BASE" ] && [ "$BASE" != 0000000000000000000000000000000000000000 ]; then
+            set -- "$@" --base="$BASE"
+          elif [ "$BRANCH" != main ]; then
+            set -- "$@" --base=origin/main
+          fi
+          gleam run -m our_standards -- "$@" --save-result=build/standards.sarif
+          # A problem already present on the base must not pass as a clean run.
+          jq -e 'all(.runs[]; .results == [] and .properties.oldProblems == [] and .properties.recorded == [])' build/standards.sarif
 
       - name: Read coverage for the badge
         # Runs on every event, so a pull request also shows that the JSON
@@ -145,14 +184,14 @@ jobs:
           echo "color=$color" >> "$GITHUB_OUTPUT"
 
       - name: Save Gleam packages
-        if: always() && steps.gleam-packages.outputs.cache-primary-key != ''
+        if: success() && steps.gleam-packages.outputs.cache-primary-key != ''
         uses: actions/cache/save@v4
         with:
           path: build/packages
           key: ${{ steps.gleam-packages.outputs.cache-primary-key }}
 
       - name: Save the packages of the end-to-end app
-        if: always() && steps.e2e-packages.outputs.cache-primary-key != ''
+        if: success() && steps.e2e-packages.outputs.cache-primary-key != ''
         uses: actions/cache/save@v4
         with:
           path: build/e2e/model_app/build/packages

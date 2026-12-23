@@ -4,19 +4,32 @@
 //// expected_output.txt.
 
 import app/controllers/user_controller.{create}
+import app/controllers/user_controller_test.{validate_user_controller}
+import app/models/clash_test.{validate_clash}
 import app/models/database_types.{
   type Mood, Address, Happy, InviteRoleOwner, Label1, Label100, Member, Place,
-  Sad,
+  Sad, Type, WithSpace,
 }
-import app/models/oddity
-import app/models/post.{authors, by_user, publish, titles, total}
+import app/models/database_types_test.{validate_database_types}
+import app/models/oddity.{
+  composites, get_edges, get_infinite_days, get_infinite_periods,
+  get_null_value_pairs, get_odd, load_labels,
+}
+import app/models/oddity_test.{validate_oddity}
+import app/models/post.{authors, find_by_user, publish, titles, total}
+import app/models/post_test.{validate_post}
 import app/models/sample.{
-  amounts, echo_amount, echo_amounts, get, insert, set_typed, tags, typed,
+  SamplesLabelIndex, amounts, get, get_amount, get_amounts, insert, set_typed,
+  tags, typed,
 }
+import app/models/sample_test.{validate_sample}
 import app/models/user.{
-  count, created_at, delete, find, find_by_email, rename, search,
+  UsersEmailKey, count, delete, find, find_by_email, get_created_at, rename,
+  search,
 }
-import app/startup.{check_models}
+import app/models/user_test.{validate_user}
+import app/startup.{validate_models}
+import app/startup_test.{validate_startup}
 import dream/http/response.{type Response}
 import dream_errors.{type Error, get_kind_name, get_message}
 import dream_postgres/codec.{text}
@@ -37,46 +50,58 @@ import dream_postgres/text_search.{And, Lexeme, Term, WeightA, WeightB, WeightD}
 import dream_postgres/tid.{Tid}
 import dream_postgres/time.{Interval, TimeWithOffset}
 import dream_postgres/url.{parse_database_url}
-import dream_uuid
-import gleam/dict
+import dream_uuid.{from_string}
+import gleam/dict.{from_list}
 import gleam/int.{to_string}
 import gleam/io.{println}
-import gleam/list.{each, first}
-import gleam/option.{None, Some}
+import gleam/list.{each, first, last, length}
+import gleam/option.{None, Some, from_result}
 import gleam/result.{map, map_error, unwrap}
 import gleam/string.{inspect, split}
 import gleam/time/calendar.{Date, February, March, TimeOfDay, utc_offset}
 import gleam/time/timestamp.{compare, from_calendar, from_unix_seconds}
 
-@external(erlang, "model_app_ffi", "get_env")
-fn get_env(name: String) -> Result(String, Nil)
-
 pub fn main() -> Nil {
   let assert Ok(url) = get_env("MODEL_APP_DATABASE_URL")
   let assert Ok(config) = parse_database_url(url)
-  let assert Ok(db) = start_pool(config)
-  show("startup.check_models", check_models(db))
-  check_users(db)
-  show_response("user_controller.show", user_controller.show(db, 1))
+  let assert Ok(connection) = start_pool(config)
+  validate_user_controller(connection)
+  validate_clash(connection)
+  validate_post(connection)
+  validate_sample(connection)
+  validate_user(connection)
+  validate_oddity(connection)
+  validate_database_types(connection)
+  validate_startup(connection)
+  show("startup.validate_models", validate_models(connection))
+  check_users(connection)
+  show_response("user_controller.show", user_controller.show(1, connection))
   show_response(
     "user_controller.show of a missing user",
-    user_controller.show(db, 99),
+    user_controller.show(99, connection),
   )
   show_response(
     "user_controller.create of a taken email",
-    create(db, "ann@example.com"),
+    create("ann@example.com", connection),
   )
-  check_posts(db)
-  check_samples(db)
-  check_typed(db)
-  check_oddities(db)
-  show_error("user.delete of a user with posts", delete(db, 1), user_violated)
-  run(db, "alter table users add column age int")
+  check_posts(connection)
+  check_samples(connection)
+  check_typed(connection)
+  check_oddities(connection)
+  show_error(
+    "user.delete of a user with posts",
+    delete(1, connection),
+    user_violated,
+  )
+  run("alter table users add column age int", connection)
   show(
-    "startup.check_models after a new column",
-    check_models(db) |> map_error(list.map(_, first_line)),
+    "startup.validate_models after a new column",
+    validate_models(connection) |> map_error(list.map(_, first_line)),
   )
 }
+
+@external(erlang, "model_app_ffi", "get_env")
+fn get_env(name: String) -> Result(String, Nil)
 
 /// The first line of a message. The other lines hold fingerprints, which
 /// are different on each PostgreSQL version.
@@ -127,14 +152,14 @@ fn show_error(
 /// until the app handles it.
 fn user_violated(error: Error(PostgresError)) -> String {
   case user.violated(error) {
-    Some(user.UsersEmailKey) -> "UsersEmailKey"
+    Some(UsersEmailKey) -> "UsersEmailKey"
     None -> "no hinted constraint"
   }
 }
 
 fn sample_violated(error: Error(PostgresError)) -> String {
   case sample.violated(error) {
-    Some(sample.SamplesLabelIndex) -> "SamplesLabelIndex"
+    Some(SamplesLabelIndex) -> "SamplesLabelIndex"
     None -> "no hinted constraint"
   }
 }
@@ -145,74 +170,86 @@ fn no_hints(_error: Error(PostgresError)) -> String {
   "the model has no hints"
 }
 
-fn check_users(db: Connection) -> Nil {
-  show("user.create", user.create(db, "ann@example.com", Some("Ann")))
+fn check_users(connection: Connection) -> Nil {
+  show("user.create", user.create("ann@example.com", Some("Ann"), connection))
   show_error(
     "user.create of a taken email",
-    user.create(db, "ANN@example.com", None),
+    user.create("ANN@example.com", None, connection),
     user_violated,
   )
   show(
     "user.create without a nickname",
-    user.create(db, "bob@example.com", None),
+    user.create("bob@example.com", None, connection),
   )
-  show("user.find", find(db, 1))
-  show_error("user.find of a missing user", find(db, 99), user_violated)
-  show("user.count", count(db))
-  show("user.find_by_email", find_by_email(db, "BOB@example.com"))
-  show("user.find_by_email of no user", find_by_email(db, "nobody"))
-  show("user.list", user.list(db))
-  show("user.search", search(db, "%example.com", None))
-  show("user.search with a nickname", search(db, "%", Some("Ann")))
-  show("user.rename", rename(db, 3, Some("Bobby")))
-  show("user.find after rename", find(db, 3))
-  show("user.rename to NULL", rename(db, 3, None))
-  show("user.find after rename to NULL", find(db, 3))
+  show("user.find", find(1, connection))
+  show_error("user.find of a missing user", find(99, connection), user_violated)
+  show("user.count", count(connection))
+  show("user.find_by_email", find_by_email("BOB@example.com", connection))
+  show("user.find_by_email of no user", find_by_email("nobody", connection))
+  show("user.list", user.list(connection))
+  show("user.search", search("%example.com", None, connection))
+  show("user.search with a nickname", search("%", Some("Ann"), connection))
+  show("user.rename", rename(3, Some("Bobby"), connection))
+  show("user.find after rename", find(3, connection))
+  show("user.rename to NULL", rename(3, None, connection))
+  show("user.find after rename to NULL", find(3, connection))
   show(
-    "user.created_at is a time after 2020",
-    created_at(db, 1)
+    "user.get_created_at is a time after 2020",
+    get_created_at(1, connection)
       |> map(fn(created) { compare(created, from_unix_seconds(1_577_836_800)) }),
   )
-  show("user.delete", delete(db, 3))
-  show_error("user.find after delete", find(db, 3), user_violated)
+  show("user.delete", delete(3, connection))
+  show_error("user.find after delete", find(3, connection), user_violated)
 }
 
-fn check_posts(db: Connection) -> Nil {
-  show("post.create", post.create(db, 1, "Hello", None))
-  show("post.publish", publish(db, 1))
-  show("post.publish of a missing post", publish(db, 99))
-  show("post.authors", authors(db, True))
-  show("post.by_user", by_user(db, 1))
-  show("post.titles", titles(db))
-  show("post.total", total(db, 1))
-  show_error("post.total of a user with no posts", total(db, 2), no_hints)
+fn check_posts(connection: Connection) -> Nil {
+  show("post.create", post.create(1, "Hello", None, connection))
+  show("post.publish", publish(1, connection))
+  show("post.publish of a missing post", publish(99, connection))
+  show("post.authors", authors(True, connection))
+  show("post.find_by_user", find_by_user(1, connection))
+  show("post.titles", titles(connection))
+  show("post.total", total(1, connection))
+  show_error(
+    "post.total of a user with no posts",
+    total(2, connection),
+    no_hints,
+  )
 }
 
 /// Stores infinity in a row, and shows the error of sample.get for each
 /// time column that holds it.
-fn check_infinity(db: Connection) -> Nil {
-  run(db, "update samples set happened_at = 'infinity' where id = 1")
-  show_error("sample.get of an infinite timestamp", get(db, 1), sample_violated)
-  run(
-    db,
-    "update samples set happened_at = null, happened_at_zone = '-infinity' where id = 1",
-  )
+fn check_infinity(connection: Connection) -> Nil {
+  run("update samples set happened_at = 'infinity' where id = 1", connection)
   show_error(
-    "sample.get of an infinite timestamptz",
-    get(db, 1),
+    "sample.get of an infinite timestamp",
+    get(1, connection),
     sample_violated,
   )
   run(
-    db,
-    "update samples set happened_at_zone = null, day = 'infinity' where id = 1",
+    "update samples set happened_at = null, happened_at_zone = '-infinity' where id = 1",
+    connection,
   )
-  show_error("sample.get of an infinite date", get(db, 1), sample_violated)
-  run(db, "update samples set day = null where id = 1")
+  show_error(
+    "sample.get of an infinite timestamptz",
+    get(1, connection),
+    sample_violated,
+  )
+  run(
+    "update samples set happened_at_zone = null, day = 'infinity' where id = 1",
+    connection,
+  )
+  show_error(
+    "sample.get of an infinite date",
+    get(1, connection),
+    sample_violated,
+  )
+  run("update samples set day = null where id = 1", connection)
 }
 
 /// Sends each numeric text to PostgreSQL and reads it back: the text must
 /// come back exactly, with its scale and its trailing zeros.
-fn check_numeric(db: Connection) -> Nil {
+fn check_numeric(connection: Connection) -> Nil {
   [
     "1.50", "123456789012345678901234567890.123456789012345678901234567890",
     "0.000000000000000000000000000000000000000000000000001", "-42.10", "NaN",
@@ -220,44 +257,57 @@ fn check_numeric(db: Connection) -> Nil {
   ]
   |> each(fn(text) {
     show(
-      "sample.echo_amount of " <> text,
-      echo_amount(db, text)
+      "sample.get_amount of " <> text,
+      get_amount(text, connection)
         |> map(fn(exact) { #(exact, exact == text) }),
     )
   })
   show_error(
-    "sample.echo_amount of text that is not a number",
-    echo_amount(db, "12,50"),
+    "sample.get_amount of text that is not a number",
+    get_amount("12,50", connection),
     sample_violated,
   )
-  show("sample.amounts of a text array", amounts(db, ["1.50", "-0.001"]))
   show(
-    "sample.echo_amounts of a numeric array",
-    echo_amounts(db, ["1.50", "123456789012345678901234567890.000001", "NaN"]),
+    "sample.amounts of a text array",
+    amounts(["1.50", "-0.001"], connection),
   )
-  run(db, "update samples set amount = 99999999999999999999.99 where id = 1")
+  show(
+    "sample.get_amounts of a numeric array",
+    get_amounts(
+      ["1.50", "123456789012345678901234567890.000001", "NaN"],
+      connection,
+    ),
+  )
+  run(
+    "update samples set amount = 99999999999999999999.99 where id = 1",
+    connection,
+  )
   show(
     "sample.get of a large amount",
-    get(db, 1) |> map(fn(found) { found.amount }),
+    get(1, connection) |> map(fn(found) { found.amount }),
   )
 }
 
 /// Reads the tags of row 1 with the promise that no element is NULL: first
 /// with a NULL element, then with none, then with no array.
-fn check_element_promise(db: Connection) -> Nil {
-  show_error("sample.tags with a NULL element", tags(db, 1), sample_violated)
-  run(db, "update samples set tags = '{a,b}' where id = 1")
-  show("sample.tags with no NULL element", tags(db, 1))
-  run(db, "update samples set tags = null where id = 1")
-  show("sample.tags of a NULL array", tags(db, 1))
+fn check_element_promise(connection: Connection) -> Nil {
+  show_error(
+    "sample.tags with a NULL element",
+    tags(1, connection),
+    sample_violated,
+  )
+  run("update samples set tags = '{a,b}' where id = 1", connection)
+  show("sample.tags with no NULL element", tags(1, connection))
+  run("update samples set tags = null where id = 1", connection)
+  show("sample.tags of a NULL array", tags(1, connection))
 }
 
-fn run(db: Connection, sql: String) -> Nil {
-  let assert Ok(Nil) = run_sql(sql, db)
+fn run(sql: String, connection: Connection) -> Nil {
+  let assert Ok(Nil) = run_sql(sql, connection)
   Nil
 }
 
-fn check_samples(db: Connection) -> Nil {
+fn check_samples(connection: Connection) -> Nil {
   let happened_at =
     from_calendar(
       Date(2024, February, 29),
@@ -266,7 +316,6 @@ fn check_samples(db: Connection) -> Nil {
     )
   let inserted =
     insert(
-      db,
       Some(7),
       Some(9_000_000_000),
       Some(42),
@@ -277,13 +326,13 @@ fn check_samples(db: Connection) -> Nil {
       Some("abc"),
       Some("short"),
       Some("Mixed"),
-      parse_json("{\"a\": 1}") |> option.from_result,
-      parse_json("{\"b\": [1, 2]}") |> option.from_result,
+      parse_json("{\"a\": 1}") |> from_result,
+      parse_json("{\"b\": [1, 2]}") |> from_result,
       Some(Happy),
       Some(True),
       Some(<<1, 2, 3>>),
-      dream_uuid.from_string("018f2c4e-7b3a-7c2d-9e4f-0123456789ab")
-        |> option.from_result,
+      from_string("018f2c4e-7b3a-7c2d-9e4f-0123456789ab")
+        |> from_result,
       Some(happened_at),
       Some(happened_at),
       Some(Date(2024, February, 29)),
@@ -291,17 +340,18 @@ fn check_samples(db: Connection) -> Nil {
       Some([Some("a"), None]),
       Some([1, 2]),
       5,
+      connection,
     )
   show("sample.insert", inserted)
-  show("sample.get", get(db, 1))
+  show("sample.get", get(1, connection))
   show(
     "timestamp round trip",
-    get(db, 1)
+    get(1, connection)
       |> map(fn(found) { found.happened_at == Some(happened_at) }),
   )
   show(
     "json and uuid round trip",
-    get(db, 1)
+    get(1, connection)
       |> map(fn(found) {
         #(
           option.map(found.binary_document, json_to_string),
@@ -311,16 +361,15 @@ fn check_samples(db: Connection) -> Nil {
   )
   show(
     "array with a NULL element round trip",
-    get(db, 1)
+    get(1, connection)
       |> map(fn(found) { found.tags == Some([Some("a"), None]) }),
   )
-  check_infinity(db)
-  check_numeric(db)
-  check_element_promise(db)
+  check_infinity(connection)
+  check_numeric(connection)
+  check_element_promise(connection)
   show_error(
     "sample.insert of a taken label",
     insert(
-      db,
       None,
       None,
       None,
@@ -344,6 +393,7 @@ fn check_samples(db: Connection) -> Nil {
       None,
       None,
       1,
+      connection,
     ),
     sample_violated,
   )
@@ -351,7 +401,7 @@ fn check_samples(db: Connection) -> Nil {
 
 /// Writes a value of each type of the typed columns into row 1 and reads
 /// them back.
-fn check_typed(db: Connection) -> Nil {
+fn check_typed(connection: Connection) -> Nil {
   let happened_at =
     from_calendar(
       Date(2024, February, 29),
@@ -363,7 +413,6 @@ fn check_typed(db: Connection) -> Nil {
   show(
     "sample.set_typed",
     set_typed(
-      db,
       1,
       Some(Interval(months: 14, days: 3, microseconds: 4_000_005)),
       Some(IpNetwork(Ipv4(203, 0, 113, 9), 32)),
@@ -418,19 +467,20 @@ fn check_typed(db: Connection) -> Nil {
         Some(Point(1.0, 2.0)),
         Some("1.50"),
       )),
+      connection,
     ),
   )
-  show("sample.typed", typed(db, 1))
+  show("sample.typed", typed(1, connection))
   show(
     "the server text of the typed columns",
     text_of(
-      db,
       "select concat_ws(' ', address, network, mac, mac8, search, question, during, big_during, amount_range, days, home, place, ranges) from samples where id = 1",
+      connection,
     ),
   )
   show(
     "inet, cidr and mac texts",
-    typed(db, 1)
+    typed(1, connection)
       |> map(fn(found) {
         #(
           option.map(found.address, ip_network_to_string),
@@ -443,7 +493,6 @@ fn check_typed(db: Connection) -> Nil {
   show_error(
     "sample.set_typed of a cidr with host bits",
     set_typed(
-      db,
       1,
       None,
       None,
@@ -485,20 +534,25 @@ fn check_typed(db: Connection) -> Nil {
       None,
       None,
       None,
+      connection,
     ),
     sample_violated,
   )
-  run(db, "update samples set location = point('NaN', 1) where id = 1")
-  show_error("sample.typed of a point with NaN", typed(db, 1), sample_violated)
-  run(db, "update samples set location = null where id = 1")
-  run(db, "alter type mood add value 'angry'")
-  run(db, "update samples set feeling = 'angry' where id = 1")
+  run("update samples set location = point('NaN', 1) where id = 1", connection)
   show_error(
-    "sample.get of a label that the type does not know",
-    get(db, 1),
+    "sample.typed of a point with NaN",
+    typed(1, connection),
     sample_violated,
   )
-  run(db, "update samples set feeling = 'sad' where id = 1")
+  run("update samples set location = null where id = 1", connection)
+  run("alter type mood add value 'angry'", connection)
+  run("update samples set feeling = 'angry' where id = 1", connection)
+  show_error(
+    "sample.get of a label that the type does not know",
+    get(1, connection),
+    sample_violated,
+  )
+  run("update samples set feeling = 'sad' where id = 1", connection)
 }
 
 /// The constructors of a generated enum.
@@ -508,39 +562,48 @@ fn check_enums() -> Nil {
 }
 
 fn text_of(
-  db: Connection,
   sql: String,
+  connection: Connection,
 ) -> Result(String, Error(PostgresError)) {
   query(sql)
-  |> one(single(text), db)
+  |> one(single(text), connection)
 }
 
 /// Odd values of each new type on real data: odd labels, an enum with 100
 /// labels, domains, NULL fields, edges of each range of values, and a round
 /// trip of each edge value through a parameter.
-fn check_oddities(db: Connection) -> Nil {
-  let assert Ok(labels) = oddity.many_labels(db)
-  show("oddity.many_labels count", list.length(labels))
-  show("oddity.many_labels first and last", #(first(labels), list.last(labels)))
+fn check_oddities(connection: Connection) -> Nil {
+  let assert Ok(labels) = load_labels(connection)
+  show("oddity.load_labels count", length(labels))
+  show("oddity.load_labels first and last", #(first(labels), last(labels)))
   show("the first and the last of the 100 labels", #(
     first(labels) == Ok(Label1),
-    list.last(labels) == Ok(Label100),
+    last(labels) == Ok(Label100),
   ))
-  let assert Ok(odd_labels) = oddity.odd_labels(db)
-  show("oddity.odd_labels", odd_labels)
+  let assert Ok(load_odd_labels) = oddity.load_odd_labels(connection)
+  show("oddity.load_odd_labels", load_odd_labels)
   show(
     "each odd label through a parameter",
-    list.map(odd_labels, fn(label) { oddity.echo_odd(db, label) == Ok(label) }),
+    list.map(load_odd_labels, fn(label) {
+      get_odd(label, connection) == Ok(label)
+    }),
   )
-  show("oddity.composites", oddity.composites(db))
-  show_error("oddity.infinite_days", oddity.infinite_days(db), no_hints)
-  show_error("oddity.infinite_periods", oddity.infinite_periods(db), no_hints)
-  let assert Ok(edges) = oddity.edges(db)
+  show("oddity.composites", composites(connection))
+  show_error(
+    "oddity.get_infinite_days",
+    get_infinite_days(connection),
+    no_hints,
+  )
+  show_error(
+    "oddity.get_infinite_periods",
+    get_infinite_periods(connection),
+    no_hints,
+  )
+  let assert Ok(edges) = oddity.edges(connection)
   show("oddity.edges", edges)
   show(
     "each edge through a parameter",
-    oddity.echo_edges(
-      db,
+    get_edges(
       edges.nil_uuid,
       edges.max_uuid,
       edges.document,
@@ -580,21 +643,21 @@ fn check_oddities(db: Connection) -> Nil {
       edges.odds,
       edges.name_text,
       edges.tree,
+      connection,
     )
       == Ok(edges),
   )
   show(
     "oddity.insert",
     oddity.insert(
-      db,
-      Some(database_types.WithSpace),
-      Some([Some(database_types.Type), None]),
+      Some(WithSpace),
+      Some([Some(Type), None]),
       Some(Label100),
       Some(Sad),
       Interval(months: 0, days: 1, microseconds: -1),
       Range(Inclusive(1), Exclusive(999)),
       Some(IpNetwork(Ipv4(192, 168, 0, 0), 16)),
-      Some(dict.from_list([#("k", Some("v")), #("", Some(""))])),
+      Some(from_list([#("k", Some("v")), #("", Some(""))])),
       Some([Range(Inclusive(1), Exclusive(3)), Range(Inclusive(7), Unbounded)]),
       Some([Range(Exclusive("0.10"), Inclusive("0.20"))]),
       Some([EmptyRange]),
@@ -611,14 +674,14 @@ fn check_oddities(db: Connection) -> Nil {
         ),
         Place(None, None, Some(Sad), None, None, None),
       ]),
+      connection,
     ),
   )
-  show("oddity.get", oddity.get(db, 1))
-  show("oddity.null_value_pairs", oddity.null_value_pairs(db))
+  show("oddity.get", oddity.get(1, connection))
+  show("oddity.get_null_value_pairs", get_null_value_pairs(connection))
   show_error(
     "oddity.insert of an hstore value that is NULL",
     oddity.insert(
-      db,
       None,
       None,
       None,
@@ -626,20 +689,20 @@ fn check_oddities(db: Connection) -> Nil {
       Interval(months: 0, days: 0, microseconds: 0),
       Range(Inclusive(1), Exclusive(2)),
       None,
-      Some(dict.from_list([#("none", None)])),
+      Some(from_list([#("none", None)])),
       None,
       None,
       None,
       None,
       None,
       None,
+      connection,
     ),
     no_hints,
   )
   show_error(
     "oddity.insert of a span that its domain refuses",
     oddity.insert(
-      db,
       None,
       None,
       None,
@@ -654,6 +717,7 @@ fn check_oddities(db: Connection) -> Nil {
       None,
       None,
       None,
+      connection,
     ),
     no_hints,
   )

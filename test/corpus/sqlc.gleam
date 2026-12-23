@@ -35,8 +35,9 @@ type Package {
   Package(engine: String, schema: List(String), queries: List(String))
 }
 
-@external(erlang, "dream_model_test_ffi", "decode_json")
-fn decode_json(text: String) -> Result(Dynamic, Nil)
+type Rewriting {
+  Rewriting(output: List(String), numbers: Dict(String, Int), highest: Int)
+}
 
 /// Reads every case, without the cases whose schema and queries are the
 /// same as an earlier case's. Fails when the corpus is not there.
@@ -66,6 +67,56 @@ pub fn load_cases() -> Result(List(Case), String) {
   Ok(reverse(cases))
 }
 
+// --- Queries ---------------------------------------------------------------
+
+/// Splits a query file at its `-- name: Name :kind` lines. Returns each
+/// name and query, without the last semicolon.
+pub fn split_queries(text: String) -> List(#(String, String)) {
+  let #(named, current) =
+    split(text, "\n")
+    |> fold(#([], Error(Nil)), fn(state, line) {
+      let #(named, current) = state
+      parse_query_line(line, current, named)
+    })
+  let named = get_finished_queries(current, named)
+  named
+  |> reverse
+  |> filter_map(fn(pair) {
+    let #(name, lines) = pair
+    let body =
+      reverse(lines)
+      |> string.join("\n")
+      |> trim
+      |> trim_semicolons
+    case body {
+      "" -> Error(Nil)
+      _ -> Ok(#(name, body))
+    }
+  })
+}
+
+/// Rewrites sqlc's named parameters (`sqlc.arg(name)`, `sqlc.narg(name)`
+/// and `@name`) to numbered ones, after the highest `$n` that the query
+/// already has. Returns an error for the queries that use `sqlc.slice`,
+/// `sqlc.embed` or `/*SLICE`, which have no SQL form.
+pub fn rewrite_parameters(sql: String) -> Result(String, Nil) {
+  let unsupported =
+    any(["sqlc.slice", "sqlc.embed", "/*SLICE"], string.contains(sql, _))
+  case unsupported {
+    True -> Error(Nil)
+    False -> {
+      let characters = to_graphemes(sql)
+      let highest = highest_parameter(characters, 0)
+      let #(rewritten, _) =
+        rewrite(characters, "", Rewriting([], dict.new(), highest))
+      Ok(rewritten)
+    }
+  }
+}
+
+@external(erlang, "dream_model_test_ffi", "decode_json")
+fn decode_json(text: String) -> Result(Dynamic, Nil)
+
 fn add_case(
   state: #(List(Case), Set(String)),
   case_directory: String,
@@ -79,13 +130,17 @@ fn add_case(
     |> string.join("\n")
   let queries = list.map(query_files, read) |> string.join("\n")
   let key = schema <> queries
-  case schema_files == [] || query_files == [] || set.contains(seen, key) {
-    True -> state
-    False -> #(
-      [Case(case_directory, schema, queries), ..cases],
-      set.insert(seen, key),
-    )
-  }
+  add_unique_case(
+    schema_files,
+    query_files,
+    seen,
+    key,
+    state,
+    case_directory,
+    schema,
+    queries,
+    cases,
+  )
 }
 
 fn read(path: String) -> String {
@@ -171,10 +226,7 @@ fn yaml_value_or_list(value: String, rest: List(String)) -> List(String) {
 
 fn yaml_key_value(line: String, key: String) -> Result(String, Nil) {
   let trimmed = trim(line)
-  let trimmed = case starts_with(trimmed, "- ") {
-    True -> trim(drop_start(trimmed, 2))
-    False -> trimmed
-  }
+  let trimmed = parse_key(trimmed)
   case starts_with(trimmed, key <> ":") {
     True -> Ok(unquote(drop_start(trimmed, string.length(key) + 1)))
     False -> Error(Nil)
@@ -193,16 +245,7 @@ fn unquote(value: String) -> String {
 fn read_paths(case_directory: String, paths: List(String)) -> List(String) {
   flat_map(paths, fn(path) {
     let full = filepath.join(case_directory, path)
-    case is_directory(full), is_file(full) {
-      Ok(True), _ ->
-        read_directory(full)
-        |> unwrap([])
-        |> filter(fn(name) { ends_with(name, ".sql") })
-        |> sort(compare)
-        |> list.map(filepath.join(full, _))
-      _, Ok(True) -> [full]
-      _, _ -> []
-    }
+    load_paths(full)
   })
 }
 
@@ -212,42 +255,6 @@ fn strip_down(sql: String) -> String {
     Ok(#(up, _)) -> up
     Error(Nil) -> sql
   }
-}
-
-// --- Queries ---------------------------------------------------------------
-
-/// Splits a query file at its `-- name: Name :kind` lines. Returns each
-/// name and query, without the last semicolon.
-pub fn split_queries(text: String) -> List(#(String, String)) {
-  let #(named, current) =
-    split(text, "\n")
-    |> fold(#([], Error(Nil)), fn(state, line) {
-      let #(named, current) = state
-      case query_name(line), current {
-        Ok(name), Ok(open) -> #([open, ..named], Ok(#(name, [])))
-        Ok(name), Error(Nil) -> #(named, Ok(#(name, [])))
-        Error(Nil), Ok(#(name, lines)) -> #(named, Ok(#(name, [line, ..lines])))
-        Error(Nil), Error(Nil) -> #(named, current)
-      }
-    })
-  let named = case current {
-    Ok(open) -> [open, ..named]
-    Error(Nil) -> named
-  }
-  named
-  |> reverse
-  |> filter_map(fn(pair) {
-    let #(name, lines) = pair
-    let body =
-      reverse(lines)
-      |> string.join("\n")
-      |> trim
-      |> trim_semicolons
-    case body {
-      "" -> Error(Nil)
-      _ -> Ok(#(name, body))
-    }
-  })
 }
 
 fn trim_semicolons(text: String) -> String {
@@ -262,10 +269,7 @@ fn query_name(line: String) -> Result(String, Nil) {
   use rest <- try(drop_prefix(line, "--"))
   use rest <- try(drop_prefix(trim_start(rest), "name:"))
   use #(name, kind) <- try(split_once(trim_start(rest), " "))
-  case starts_with(trim_start(kind), ":") && name != "" {
-    True -> Ok(name)
-    False -> Error(Nil)
-  }
+  get_query_label(kind, name)
 }
 
 fn drop_prefix(text: String, prefix: String) -> Result(String, Nil) {
@@ -275,39 +279,8 @@ fn drop_prefix(text: String, prefix: String) -> Result(String, Nil) {
   }
 }
 
-/// Rewrites sqlc's named parameters (`sqlc.arg(name)`, `sqlc.narg(name)`
-/// and `@name`) to numbered ones, after the highest `$n` that the query
-/// already has. Returns an error for the queries that use `sqlc.slice`,
-/// `sqlc.embed` or `/*SLICE`, which have no SQL form.
-pub fn rewrite_parameters(sql: String) -> Result(String, Nil) {
-  let unsupported =
-    any(["sqlc.slice", "sqlc.embed", "/*SLICE"], string.contains(sql, _))
-  case unsupported {
-    True -> Error(Nil)
-    False -> {
-      let characters = to_graphemes(sql)
-      let highest = highest_parameter(characters, 0)
-      let #(rewritten, _) =
-        rewrite(characters, "", Rewriting([], dict.new(), highest))
-      Ok(rewritten)
-    }
-  }
-}
-
-type Rewriting {
-  Rewriting(output: List(String), numbers: Dict(String, Int), highest: Int)
-}
-
 fn highest_parameter(characters: List(String), highest: Int) -> Int {
-  case characters {
-    [] -> highest
-    ["$", ..rest] -> {
-      let digits = take_while(rest, is_digit)
-      let number = parse(concat(digits)) |> unwrap(0)
-      highest_parameter(rest, max(highest, number))
-    }
-    [_, ..rest] -> highest_parameter(rest, highest)
-  }
+  find_highest_parameter(characters, highest)
 }
 
 fn rewrite(
@@ -399,11 +372,7 @@ fn number_for(state: Rewriting, name: String) -> #(String, Rewriting) {
 fn sqlc_argument(
   characters: List(String),
 ) -> Result(#(String, List(String)), Nil) {
-  use rest <- try(case characters {
-    ["a", "r", "g", "(", ..rest] -> Ok(rest)
-    ["n", "a", "r", "g", "(", ..rest] -> Ok(rest)
-    _ -> Error(Nil)
-  })
+  use rest <- try(parse_sql_argument(characters))
   let rest = drop_while(rest, is_space)
   let rest = drop_one(rest, "'")
   let rest = drop_one(rest, "\"")
@@ -439,4 +408,116 @@ fn is_word(character: String) -> Bool {
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_",
     character,
   )
+}
+
+fn parse_query_line(
+  line: String,
+  current: Result(#(String, List(String)), Nil),
+  named: List(#(String, List(String))),
+) -> #(List(#(String, List(String))), Result(#(String, List(String)), Nil)) {
+  case query_name(line), current {
+    Ok(name), Ok(open) -> #([open, ..named], Ok(#(name, [])))
+    Ok(name), Error(Nil) -> #(named, Ok(#(name, [])))
+    Error(Nil), Ok(#(name, lines)) -> #(named, Ok(#(name, [line, ..lines])))
+    Error(Nil), Error(Nil) -> #(named, current)
+  }
+}
+
+fn add_unique_case(
+  schema_files: List(String),
+  query_files: List(String),
+  seen: Set(String),
+  key: String,
+  state: #(List(Case), Set(String)),
+  case_directory: String,
+  schema: String,
+  queries: String,
+  cases: List(Case),
+) -> #(List(Case), Set(String)) {
+  case is_incomplete_or_seen(schema_files, query_files, seen, key) {
+    True -> state
+    False -> #(
+      [Case(case_directory, schema, queries), ..cases],
+      set.insert(seen, key),
+    )
+  }
+}
+
+fn parse_key(trimmed: String) -> String {
+  case starts_with(trimmed, "- ") {
+    True -> trim(drop_start(trimmed, 2))
+    False -> trimmed
+  }
+}
+
+fn load_paths(full: String) -> List(String) {
+  case is_directory(full), is_file(full) {
+    Ok(True), _ ->
+      read_directory(full)
+      |> unwrap([])
+      |> filter(fn(name) { ends_with(name, ".sql") })
+      |> sort(compare)
+      |> list.map(filepath.join(full, _))
+    _, Ok(True) -> [full]
+    _, _ -> []
+  }
+}
+
+fn get_query_label(kind: String, name: String) -> Result(String, Nil) {
+  case is_named_query(kind, name) {
+    True -> Ok(name)
+    False -> Error(Nil)
+  }
+}
+
+fn find_highest_parameter(characters: List(String), highest: Int) -> Int {
+  case characters {
+    [] -> highest
+    ["$", ..rest] -> get_placeholder_index(rest, highest)
+    [_, ..rest] -> highest_parameter(rest, highest)
+  }
+}
+
+fn parse_sql_argument(characters: List(String)) -> Result(List(String), Nil) {
+  case characters {
+    ["a", "r", "g", "(", ..rest] -> Ok(rest)
+    ["n", "a", "r", "g", "(", ..rest] -> Ok(rest)
+    _ -> Error(Nil)
+  }
+}
+
+fn get_finished_queries(
+  current: Result(#(String, List(String)), Nil),
+  named: List(#(String, List(String))),
+) -> List(#(String, List(String))) {
+  case current {
+    Ok(open) -> [open, ..named]
+    Error(Nil) -> named
+  }
+}
+
+fn has_missing_files(
+  schema_files: List(String),
+  query_files: List(String),
+) -> Bool {
+  schema_files == [] || query_files == []
+}
+
+fn is_named_query(kind: String, name: String) -> Bool {
+  starts_with(trim_start(kind), ":") && name != ""
+}
+
+fn get_placeholder_index(rest: List(String), highest: Int) -> Int {
+  let digits = take_while(rest, is_digit)
+  let number = parse(concat(digits)) |> unwrap(0)
+  highest_parameter(rest, max(highest, number))
+}
+
+fn is_incomplete_or_seen(
+  schema_files: List(String),
+  query_files: List(String),
+  seen: Set(String),
+  key: String,
+) -> Bool {
+  has_missing_files(schema_files, query_files) || set.contains(seen, key)
 }

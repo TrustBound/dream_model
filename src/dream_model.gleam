@@ -35,6 +35,10 @@
 //// gleam run -m dream_model -- --check
 //// ```
 ////
+//// Use `gleam run -m dream_model -- --explain` to see each field and
+//// parameter type and why it can or cannot be NULL. This reads the
+//// database schema without running the SQL or writing model files.
+////
 //// The settings are in the `[tools.dream_model]` table of the `gleam.toml`
 //// of the app. `database_url_variable` names another environment variable,
 //// and `models` lists the model folders:
@@ -49,13 +53,12 @@
 //// The generated function of `find.sql` reads one `User`, or gives
 //// `dream_errors.NotFound`:
 ////
-//// ### The generated function <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L98-L107"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+//// ### The generated function <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L130-L138"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ////
 //// ```gleam
-//// /// Generated from find.sql.
 //// pub fn find(
-////   connection: Connection,
 ////   id: Int,
+////   connection: Connection,
 //// ) -> Result(User, Error(PostgresError)) {
 ////   query("select id, email, nickname from users where id = $1")
 ////   |> named("user.find")
@@ -67,29 +70,40 @@
 //// The guides are on HexDocs: Getting started, Hints, Why is this column
 //// Option?, Types, Errors, CI and schema drift, and Command reference.
 
-import dream_model/command
-
-@external(erlang, "dream_model_ffi", "arguments")
-fn arguments() -> List(String)
-
-@external(erlang, "dream_model_ffi", "read_environment_variable")
-fn read_environment_variable(name: String) -> Result(String, Nil)
-
-@external(erlang, "erlang", "halt")
-fn halt(status: Int) -> Nil
+import dream_model/internal/cli/command
 
 /// Runs the command with the arguments after `--`, in the current folder.
 ///
 /// With no argument, it writes the module of each model folder. With
 /// `--check`, it writes nothing, and it exits with status 1 when a module
-/// is missing or differs. It prints one line for each module, and it exits
-/// with status 1 on any problem.
+/// is missing or differs. With `--explain`, it prints each SQL file's types
+/// and NULL decisions without changing generated files. All three modes
+/// exit with status 1 on a problem.
 ///
 /// ### Run the command in the app folder <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/scripts/generate-models.sh#L6"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 ///
 /// ```sh
 /// gleam run -m dream_model
 /// ```
+///
+/// ### Use the generator as an entry point <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/test/snippets/command.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+///
+/// ```gleam
+/// import dream_model.{main as generate_models}
+///
+/// pub fn run_generator() -> Nil {
+///   generate_models()
+/// }
+/// ```
 pub fn main() -> Nil {
-  command.main(arguments(), ".", read_environment_variable, halt)
+  command.main(arguments(), ".", load_environment_variable, halt)
 }
+
+@external(erlang, "dream_model_ffi", "arguments")
+fn arguments() -> List(String)
+
+@external(erlang, "dream_model_ffi", "read_environment_variable")
+fn load_environment_variable(name: String) -> Result(String, Nil)
+
+@external(erlang, "erlang", "halt")
+fn halt(status: Int) -> Nil

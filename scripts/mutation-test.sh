@@ -1,8 +1,7 @@
 #!/bin/sh
-# Proves that the tests have teeth: for each NULL rule, and for the
-# generator rules on unique hints and array elements, it switches that one
-# rule off (or widens it) in a copy of the repository and requires the
-# tests to fail.
+# Change one NULL or generator rule at a time in an isolated worker.
+# The unchanged tests must detect the difference in the public results,
+# generated code or reported errors.
 #
 # Each mutant is an exact text replacement in one source file, the
 # PostgreSQL versions that it runs on, and the test files that kill it.
@@ -21,6 +20,10 @@
 #    to the mutant.
 # 4. The worker puts the original file back before its next mutant.
 #
+# A complete --all run measures the clean suite once, before any mutation.
+# Its ordinary coverage threshold applies. The report and the clean test
+# log are in build/mutation-baseline. Mutants run without coverage.
+#
 # --jobs N runs N workers at the same time (default 3). Each worker has its
 # own copy, made once, and its own databases on the shared servers: the
 # prefix "<MUTATION_DATABASE_PREFIX>w<N>_" goes before the name of each
@@ -37,7 +40,7 @@
 #
 # The results are in scripts/mutation-results.tsv, with the commit that a
 # mutant ran on and a SHA-256 hash of what it depends on: the text of the
-# function (or constant or type) that the change is in, and the test files
+# function (or constant or type), the change itself and the test files
 # of the mutant. A change elsewhere in the source file does not change the
 # hash. A later run skips a mutant whose recorded result is "killed" and
 # whose hash still matches. --all runs every mutant. The nightly workflow
@@ -98,21 +101,19 @@ if [ -n "$(git status --porcelain -- src test)" ]; then
 fi
 touch "$results"
 all_versions="16 17 18 19"
-rules="src/dream_model/nullability/rules.gleam"
-generator_query="src/dream_model/generator/query.gleam"
-gleam_type="src/dream_model/generator/gleam_type.gleam"
-catalog="src/dream_model/postgres/catalog.gleam"
-hint="src/dream_model/nullability/hint.gleam"
-query_hint="src/dream_model/generator/query_hint.gleam"
-model="src/dream_model/generator/model.gleam"
-command="src/dream_model/command.gleam"
-wire="src/dream_model/postgres/wire.gleam"
-scram="src/dream_model/postgres/scram.gleam"
-node_dump="src/dream_model/postgres/node_dump.gleam"
-tree="src/dream_model/postgres/tree.gleam"
+rules="src/dream_model/internal/nullability/rules.gleam"
+generator_query="src/dream_model/internal/generator/query.gleam"
+gleam_type="src/dream_model/internal/generator/gleam_type.gleam"
+catalog="src/dream_model/internal/postgres/catalog.gleam"
+hint="src/dream_model/internal/nullability/hint.gleam"
+query_hint="src/dream_model/internal/generator/query_hint.gleam"
+model="src/dream_model/internal/generator/model.gleam"
+command="src/dream_model/internal/cli/command.gleam"
+node_dump="src/dream_model/internal/postgres/node_dump.gleam"
+tree="src/dream_model/internal/postgres/tree.gleam"
 # The test files that kill the mutants of the line breaks.
 rejoin_tests="test/dream_model/postgres/node_dump_test.gleam test/fixtures/pretty_format.gleam test/dream_model/postgres/hostile_names_test.gleam test/dream_model/postgres/rejoin_test.gleam test/dream_model/postgres/tree_test.gleam"
-database_types="src/dream_model/generator/database_types.gleam"
+database_types="src/dream_model/internal/generator/database_types.gleam"
 # The test files that kill the mutants of the NULL rules.
 rule_tests="test/dream_model/nullability/attack_test.gleam test/fixtures/attack_database.gleam test/fixtures/harness.gleam test/dream_model/nullability/rules_test.gleam test/dream_model/command_test.gleam"
 
@@ -246,7 +247,7 @@ dependency_hash() {
   hash_search="$2"
   shift 2
   {
-    printf '%s\n' "$hash_file"
+    printf '%s\n' "$hash_file" "$hash_search" "$replacement_text"
     item_text "$hash_file" "$hash_search" || true
     cat "$@"
   } | shasum -a 256 | cut -c1-16
@@ -310,18 +311,18 @@ mutant() {
 # --- Line breaks of the analyzed query ---------------------------------------
 
 mutant "rejoin: an escaped newline is a byte of a name" "16" "$node_dump" \
-  '    && is_odd(joined.backslashes)' \
-  '    && False' \
+  '&& is_odd(joined.backslashes)' \
+  '&& False' \
   "$rejoin_tests"
 
 mutant "rejoin: a full line ends at the formatter's newline" "16" "$node_dump" \
-  '    column < line_length' \
-  '    True' \
+  'column < line_length' \
+  'True' \
   "$rejoin_tests"
 
 mutant "rejoin: a line loses the indent of its level" "16" "$node_dump" \
-  '    _ -> min(joined.level * indent_step, widest_indent)' \
-  '    _ -> 0' \
+  'min(joined.level * indent_step, widest_indent)' \
+  '0' \
   "$rejoin_tests"
 
 mutant "rejoin: a space comes back after a closing token" "16" "$node_dump" \
@@ -342,13 +343,13 @@ mutant "rejoin: each label after a name is counted" "16" "$node_dump" \
 # --- Result columns ---------------------------------------------------------
 
 mutant "outer-join nulling (varnullingrels)" "16" "$rules" \
-  'node.integers(node.get_field(variable, "varnullingrels")) != []' \
+  'integers(get_field(variable, "varnullingrels")) != []' \
   'False' \
   "$rule_tests"
 
 mutant "computed value assumed not null" "16" "$rules" \
-  'Traced(False, Computed, reason.ComputedValue(string.lowercase(name)))' \
-  'Traced(True, Computed, reason.ComputedValue(string.lowercase(name)))' \
+  'Traced(False, Computed, ComputedValue(lowercase(name)))' \
+  'Traced(True, Computed, ComputedValue(lowercase(name)))' \
   "$rule_tests"
 
 mutant "RETURNING old/new row missing" "18" "$rules" \
@@ -369,19 +370,17 @@ mutant "grouping sets empty a column" "16 17" "$rules" \
 # --- Never-NULL computed values: each construct widened, then off ----------
 
 mutant "never-NULL constant: only non-NULL ones" "16" "$rules" \
-  'node.text(node.get_field(expression, "constisnull")) == "false"' \
+  'text(get_field(expression, "constisnull")) == "false"' \
   'True' \
   "$rule_tests"
 
 mutant "never-NULL constant: off" "16" "$rules" \
-  'node.text(node.get_field(expression, "constisnull")) == "false",
-        reason.NonNullConstant,' \
-  'False,
-        reason.NonNullConstant,' \
+  'text(get_field(expression, "constisnull")) == "false"' \
+  'False' \
   "$rule_tests"
 
 mutant "never-NULL count: only count" "16" "$rules" \
-  'is_function(catalog, node.get_field(expression, "aggfnoid"), "count")' \
+  'is_function(catalog, get_field(expression, "aggfnoid"), "count")' \
   'True' \
   "$rule_tests"
 
@@ -391,42 +390,42 @@ mutant "never-NULL count: only pg_catalog count" "16" "$rules" \
   "$rule_tests"
 
 mutant "never-NULL count: off" "16" "$rules" \
-  'is_function(catalog, node.get_field(expression, "aggfnoid"), "count"),' \
+  'is_function(catalog, get_field(expression, "aggfnoid"), "count"),' \
   'False,' \
   "$rule_tests"
 
 mutant "never-NULL EXISTS: only EXISTS sublinks" "16" "$rules" \
-  'node.text(node.get_field(expression, "subLinkType")) == "0"' \
+  'text(get_field(expression, "subLinkType")) == "0"' \
   'True' \
   "$rule_tests"
 
 mutant "never-NULL EXISTS: off" "16" "$rules" \
-  'node.text(node.get_field(expression, "subLinkType")) == "0",' \
+  'text(get_field(expression, "subLinkType")) == "0",' \
   'False,' \
   "$rule_tests"
 
 mutant "never-NULL IS [NOT] NULL: off" "16" "$rules" \
-  '"NULLTEST" -> Ok(reason.NullTest)' \
+  '"NULLTEST" -> Ok(NullTest)' \
   '"NULLTEST" -> Error(Nil)' \
   "$rule_tests"
 
 mutant "never-NULL IS DISTINCT FROM: built-in only" "16" "$rules" \
-  'is_built_in(catalog, node.get_field(expression, "opfuncid"))' \
+  'is_built_in(catalog, get_field(expression, "opfuncid"))' \
   'True' \
   "$rule_tests"
 
 mutant "never-NULL IS DISTINCT FROM: off" "16" "$rules" \
-  'is_built_in(catalog, node.get_field(expression, "opfuncid")),' \
+  'is_built_in(catalog, get_field(expression, "opfuncid")),' \
   'False,' \
   "$rule_tests"
 
 mutant "never-NULL coalesce: last argument not NULL" "16" "$rules" \
-  'last_argument_not_null(expression, stack, catalog)' \
+  'is_last_argument_not_null(expression, stack, catalog)' \
   'True' \
   "$rule_tests"
 
 mutant "never-NULL coalesce: off" "16" "$rules" \
-  'last_argument_not_null(expression, stack, catalog),' \
+  'is_last_argument_not_null(expression, stack, catalog),' \
   'False,' \
   "$rule_tests"
 
@@ -443,69 +442,65 @@ mutant "inheritance child tables" "18" "$rules" \
   "$rule_tests"
 
 mutant "NOT VALID NOT NULL" "18" "$rules" \
-  'list.contains(relation.not_valid_not_null, name),' \
+  'contains(relation.not_valid_not_null, name),' \
   'False,' \
   "$rule_tests"
 
 # --- Parameters -------------------------------------------------------------
 
 mutant "parameter store: column NOT NULL" "16" "$rules" \
-  'when: attribute.not_null,
-    return: Error(reason.ColumnIsNotNull),' \
-  'when: False,
-    return: Error(reason.ColumnIsNotNull),' \
+  'when: attribute.not_null, return: Error(ColumnIsNotNull)' \
+  'when: False, return: Error(ColumnIsNotNull)' \
   "$rule_tests"
 
 mutant "parameter store: length coercion is pass-through" "16" "$rules" \
-  'is_cast && is_coercion_function && has_constant_modifiers' \
+  'is_coercion_cast(is_cast, is_coercion_function) && has_constant_modifiers' \
   'False' \
   "$rule_tests"
 
 mutant "parameter store: any function is pass-through" "16" "$rules" \
-  'is_cast && is_coercion_function && has_constant_modifiers' \
-  'node.node_name(expression) == "FUNCEXPR"' \
+  'is_coercion_cast(is_cast, is_coercion_function) && has_constant_modifiers' \
+  'get_node_name(expression) == "FUNCEXPR"' \
   "$rule_tests"
 
 mutant "parameter store: used outside the store" "16" "$rules" \
-  '_, False -> ParameterRule(False, reason.AlsoUsedOutsideStore)' \
-  '_, False -> ParameterRule(True, reason.StoredIntoNullableColumn)' \
+  '_, False -> ParameterRule(False, AlsoUsedOutsideStore)' \
+  '_, False -> ParameterRule(True, StoredIntoNullableColumn)' \
   "$rule_tests"
 
 mutant "parameter: BEFORE trigger" "16" "$rules" \
-  'when: list.any(family, fn(member) { member.has_before_trigger }),' \
-  'when: False,' \
+  'any(family, has_before_trigger)' \
+  'False' \
   "$rule_tests"
 
 mutant "parameter: row-level security" "16" "$rules" \
-  'when: list.any(family, fn(member) { member.has_row_security }),' \
-  'when: False,' \
+  'any(family, has_row_security)' \
+  'False' \
   "$rule_tests"
 
 mutant "parameter: CHECK constraint" "16" "$rules" \
-  'when: names_column(relation.check_columns, store.column),' \
+  'when: has_column_name(relation.check_columns, store.column),' \
   'when: False,' \
   "$rule_tests"
 
 mutant "parameter: partition NOT NULL" "16" "$rules" \
-  'when: attribute.not_null,
-    return: Error(reason.PartitionNotNull),' \
-  'when: False,
-    return: Error(reason.PartitionNotNull),' \
+  'when: attribute.not_null, return: Error(PartitionNotNull)' \
+  'when: False, return: Error(PartitionNotNull)' \
   "$rule_tests"
 
 mutant "parameter: partition CHECK" "16" "$rules" \
-  'when: names_column(member.check_columns, attribute.number),' \
+  'when: has_column_name(member.check_columns, attribute.number),' \
   'when: False,' \
   "$rule_tests"
 
 mutant "parameter: domain NOT NULL" "16" "$rules" \
-  'use <- bool.guard(when: domain.not_null, return: Error(reason.DomainNotNull))' \
-  'use <- bool.guard(when: False, return: Error(reason.DomainNotNull))' \
+  'use <- guard(when: domain.not_null, return: Error(DomainNotNull))' \
+  'use <- guard(when: False, return: Error(DomainNotNull))' \
   "$rule_tests"
 
 mutant "parameter: domain CHECK" "16" "$rules" \
-  'refuse_when(domain.has_check, reason.DomainCheck)' \
-  'refuse_when(False, reason.DomainCheck)' \
+  'validate_support(domain.has_check, DomainCheck)' \
+  'validate_support(False, DomainCheck)' \
   "$rule_tests"
 
 # --- The review of 1.0.0 -----------------------------------------------------
@@ -516,43 +511,43 @@ mutant "parameter: a rule adds queries" "16" "$rules" \
   "$rule_tests"
 
 mutant "parameter: casts to a domain" "16" "$rules" \
-  'use Nil <- result.try(check_cast_domains(catalog, store))' \
-  'use Nil <- result.try(Ok(Nil))' \
+  'use Nil <- try(validate_cast_domains(catalog, store))' \
+  'use Nil <- try(Ok(Nil))' \
   "$rule_tests"
 
 mutant "parameter: target is not a table" "16" "$rules" \
-  'use Nil <- result.try(check_table_kind(relation))' \
-  'use Nil <- result.try(Ok(Nil))' \
+  'use Nil <- try(validate_table_kind(relation))' \
+  'use Nil <- try(Ok(Nil))' \
   "$rule_tests"
 
 mutant "parameter: target or partition is not a table" "16" "$rules" \
   '"r" | "p" -> Ok(Nil)
-    kind -> Error(reason.RelationNotTable(kind))' \
+    kind -> Error(RelationNotTable(kind))' \
   '_ -> Ok(Nil)' \
   "$rule_tests"
 
 mutant "parameter: partition is not a table" "16" "$rules" \
-  'use Nil <- result.try(check_table_kind(member))' \
-  'use Nil <- result.try(Ok(Nil))' \
+  'use Nil <- try(validate_table_kind(member))' \
+  'use Nil <- try(Ok(Nil))' \
   "$rule_tests"
 
 mutant "parameter: partition key" "16" "$rules" \
-  'when: names_column(member.partition_key_columns, attribute.number),' \
+  'when: has_column_name(member.partition_key_columns, attribute.number),' \
   'when: False,' \
   "$rule_tests"
 
 mutant "parameter: generated column" "16" "$rules" \
-  'list.contains(member.generated_sources, attribute.number),' \
+  'contains(member.generated_sources, attribute.number),' \
   'False,' \
   "$rule_tests"
 
 mutant "parameter: view WITH CHECK OPTION" "16" "$rules" \
-  'refuse_when(has_check_option, reason.ViewCheckOption)' \
-  'refuse_when(False, reason.ViewCheckOption)' \
+  'validate_support(has_check_option, ViewCheckOption)' \
+  'validate_support(False, ViewCheckOption)' \
   "$rule_tests"
 
 mutant "parameter: whole-row CHECK" "16" "$rules" \
-  '|| list.contains(columns, 0)' \
+  '|| contains(columns, 0)' \
   '|| False' \
   "$rule_tests"
 
@@ -566,9 +561,19 @@ mutant "fingerprint: views that a query reads" "16" "$rules" \
   '"RANGETBLENTRY", "1" if False ->' \
   "$rule_tests"
 
-mutant "trigger: INSTEAD OF row bit" "16" "$catalog" \
-  'or (t.tgtype & 65) = 65' \
-  '' \
+# An INSTEAD OF trigger belongs to a view. The public decision rejects
+# that target as a view before checking its triggers. Deleting just the
+# trigger bit has no observable effect. Check both the public priority
+# and the opposite mistake of treating every row trigger as INSTEAD OF.
+mutant "trigger: INSTEAD OF view mistaken for a table trigger" "16" "$rules" \
+  'kind -> Error(RelationNotTable(kind))' \
+  '"v" if relation.has_before_trigger -> Error(BeforeTrigger)
+    kind -> Error(RelationNotTable(kind))' \
+  "test/dream_model/postgres/catalog_test.gleam test/fixtures/attack_database.gleam"
+
+mutant "trigger: AFTER row mistaken for INSTEAD OF" "16" "$catalog" \
+  '(t.tgtype & 65) = 65' \
+  '(t.tgtype & 1) = 1' \
   "test/dream_model/postgres/catalog_test.gleam test/fixtures/attack_database.gleam"
 
 mutant "trigger: statement-level BEFORE" "16" "$catalog" \
@@ -578,21 +583,21 @@ mutant "trigger: statement-level BEFORE" "16" "$catalog" \
 
 mutant "hints: only the comment block at the top" "16" "$hint" \
   '"--" <> _ -> True
-      _ -> False' \
+    _ -> False' \
   '"--" <> _ -> True
-      _ -> True' \
-  "test/dream_model/nullability/hint_test.gleam $rule_tests"
+    _ -> True' \
+  "test/dream_model/nullability/hint_test.gleam test/dream_model/nullability/attack_test.gleam test/fixtures/attack_database.gleam test/fixtures/harness.gleam test/dream_model/nullability/rules_test.gleam test/dream_model/command_test.gleam"
 
 # --- Generator --------------------------------------------------------------
 
 mutant "names: reserved type names" "16" "$model" \
-  'case record.alias, list.contains(reserved_type_names, record.name) {' \
+  'case record.alias, contains(reserved_type_names, record.name) {' \
   'case record.alias, False {' \
   "test/dream_model/generator/model_test.gleam"
 
-mutant "names: one decoder for two types" "16" "$model" \
-  '|> list.find(fn(earlier) { record_decoder_name(earlier) == decoder })' \
-  '|> list.find(fn(_) { False })' \
+mutant "names: one row reader for two types" "16" "$model" \
+  '|> find(has_reader(_, reader))' \
+  '|> find(fn(_) { False })' \
   "test/dream_model/generator/model_test.gleam"
 
 mutant "names: parameter of a helper" "16" "$generator_query" \
@@ -600,107 +605,45 @@ mutant "names: parameter of a helper" "16" "$generator_query" \
   'list.contains(["db", "client", "decode"], argument_name)' \
   "test/dream_model/generator/query_test.gleam"
 
-mutant "names: parameter of a decoder" "16" "$generator_query" \
-  '|| string.ends_with(argument_name, decoder_suffix)' \
-  '|| False' \
-  "test/dream_model/generator/query_test.gleam"
+mutant "names: parameter shadows a row reader" "16" "$model" \
+  'argument.name == reader' \
+  'False' \
+  "test/dream_model/generator/model_test.gleam"
 
 mutant "--check: stale modules" "16" "$command" \
-  'use stale <- result.try(find_stale_modules(directory))' \
-  'use stale <- result.try(Ok([]))' \
+  'use stale <- try(find_stale_modules(directory))' \
+  'use stale <- try(Ok([]))' \
   "test/dream_model/command_test.gleam"
 
 mutant "write: a file without the header" "16" "$command" \
-  'use Nil <- result.try(refuse_foreign_files(directory, modules))' \
-  'use Nil <- result.try(Ok(Nil))' \
+  'use Nil <- try(validate_file_ownership(directory, modules))' \
+  'use Nil <- try(Ok(Nil))' \
   "test/dream_model/command_test.gleam"
 
-mutant "URL: an @ after the host" "16" "$wire" \
-  'use Nil <- result.try(case string.contains(after_authority, "@") {' \
-  'use Nil <- result.try(case False {' \
-  "test/dream_model/postgres/wire_test.gleam test/fixtures/fake_server.gleam test/dream_model_test_ffi.erl"
-
-mutant "URL: unknown query keys" "16" "$wire" \
-  '|> list.filter(fn(key) { !list.contains(query_keys, key) })' \
-  '|> list.filter(fn(_) { False })' \
-  "test/dream_model/postgres/wire_test.gleam test/fixtures/fake_server.gleam test/dream_model_test_ffi.erl"
-
-mutant "wire: close after a broken response" "16" "$wire" \
-  'result.map_error(exchanged, close_after_failure(connection.socket, _))' \
-  'exchanged' \
-  "test/dream_model/postgres/wire_test.gleam test/fixtures/fake_server.gleam test/dream_model_test_ffi.erl"
-
-mutant "wire: cleartext needs TLS" "16" "$wire" \
-  'NoTls -> Error(CleartextWithoutTls)' \
-  'NoTls -> Ok(Nil)' \
-  "test/dream_model/postgres/wire_test.gleam test/fixtures/fake_server.gleam test/dream_model_test_ffi.erl"
-
-mutant "SCRAM: the iteration cap" "16" "$scram" \
-  'case iterations > 0, iterations > maximum_iterations {' \
-  'case iterations > 0, False {' \
-  "test/dream_model/postgres/scram_test.gleam"
-
 mutant "unique hint: refuse an ambiguous name" "16" "$generator_query" \
-  'case descriptions_of(rows, "other") {' \
-  'case descriptions_of(rows, "none") {' \
+  'get_descriptions(rows, "other")' \
+  'get_descriptions(rows, "none")' \
   "test/dream_model/generator/query_test.gleam"
 
-# --- Model errors as data ------------------------------------------------------
 
-mutant "model error: no row is NotFound" "16" "$model" \
-  '[] -> Error(dream_errors.NotFound(query_name <> \" found no row\"))' \
-  '[] -> Ok(panic)' \
+# --- Generated query checks and constraints ------------------------------------------------------
+
+mutant "violated: lost constraint name" "$all_versions" "$model" \
+  'format_string_literal(constraint.name)
+  <> ") -> Some("' \
+  'format_string_literal("missing")
+  <> ") -> Some("' \
   "test/dream_model/generator/model_test.gleam"
 
-mutant "model error: a hinted unique violation is Conflict" "16" "$model" \
-  'dream_errors.Conflict(described, Violated(constraint:, error: query_error))' \
-  'dream_errors.Failed(described, Violated(constraint:, error: query_error))' \
+mutant "queries: empty boot check list" "$all_versions" "$model" \
+  'let checks = list.map(unit.queries, format_query_check(_, readers, unit))' \
+  'let checks = list.map([], format_query_check(_, readers, unit))' \
   "test/dream_model/generator/model_test.gleam"
 
-mutant "model error: a hinted violation carries its variant" "16" "$model" \
-  'dream_errors.Conflict(described, Violated(constraint:, error: query_error))' \
-  'dream_errors.Conflict(described, Query(query_error))' \
-  "test/dream_model/generator/model_test.gleam"
-
-mutant "model error: Conflict keeps the cause" "16" "$model" \
-  'dream_errors.Conflict(described, Violated(constraint:, error: query_error))' \
-  'dream_errors.Conflict(described, Violated(constraint:, error: client.more_than_one_row(0)))' \
-  "test/dream_model/generator/model_test.gleam"
-
-mutant "model error: the violated constraint gives its own variant" "16" "$model" \
-  'Ok(name), [#(hinted, constraint), ..] if hinted == name -> Ok(constraint)' \
-  'Ok(name), [#(hinted, constraint), ..] if hinted != name -> Ok(constraint)' \
-  "test/dream_model/generator/model_test.gleam"
-
-mutant "model error: every hinted constraint is a variant" "16" "$model" \
-  '|> sort(fn(first, second) { compare(first.name, second.name) })' \
-  '|> take(1)' \
-  "test/dream_model/generator/model_test.gleam"
-
-mutant "model error: a timeout is Timeout" "16" "$model" \
-  'dream_errors.Timeout(described, Query(query_error))' \
-  'dream_errors.Failed(described, Query(query_error))' \
-  "test/dream_model/generator/model_test.gleam"
-
-mutant "model error: no connection is Unavailable" "16" "$model" \
-  'dream_errors.Unavailable(described, Query(query_error))' \
-  'dream_errors.Failed(described, Query(query_error))' \
-  "test/dream_model/generator/model_test.gleam"
-
-mutant "model error: a foreign key or check violation is Invalid" "16" "$model" \
-  'dream_errors.Invalid(described, Query(query_error))' \
-  'dream_errors.Failed(described, Query(query_error))' \
-  "test/dream_model/generator/model_test.gleam test/dream_model/e2e_test.gleam"
-
-mutant "model error: Failed keeps the cause" "16" "$model" \
-  '-> dream_errors.Failed(described, Query(query_error))' \
-  '-> dream_errors.Failed(described, Query(client.more_than_one_row(0)))' \
-  "test/dream_model/generator/model_test.gleam"
-
-mutant "model error: unique hints reach the helper" "16" "$model" \
-  'case contains(found.unique, constraint.name) {' \
-  'case False {' \
-  "test/dream_model/generator/model_test.gleam test/dream_model/e2e_test.gleam e2e/model_app/src/app/models/user.gleam e2e/model_app/src/app/models/sample.gleam"
+mutant "names: queries is no longer reserved" "16" "$model" \
+  '["queries", "schema_fingerprint", "violated"]' \
+  '["schema_fingerprint", "violated"]' \
+  "test/dream_model/generator/model_test.gleam test/dream_model/generator/query_test.gleam"
 
 mutant "model error hints: refuse the old not found hint" "16" "$query_hint" \
   '    "not found" ->' \
@@ -712,38 +655,32 @@ mutant "model error hints: refuse the old unique hint" "16" "$query_hint" \
   '    "unique (off) " <> constraint ->' \
   "test/dream_model/generator/query_hint_test.gleam"
 
-# --- Numeric text and the not null elements hint ----------------------------
+# --- Codecs and the not null elements hint ----------------------------
 
-mutant "numeric: numeric_as_text left off" "16" "$model" \
-  'True -> ["  |> client.numeric_as_text"]' \
-  'True -> []' \
-  "test/dream_model/generator/model_test.gleam test/dream_model/e2e_test.gleam"
+mutant "codecs: nullable result read as required" "16" "$model" \
+  'format_optional_codec_text(codec, field.optional)' \
+  'format_optional_codec_text(codec, False)' \
+  "test/dream_model/generator/model_test.gleam"
 
-mutant "numeric: Float decoder" "16" "$gleam_type" \
-  'NumericType -> "client.numeric_text_decoder()"' \
-  'NumericType -> "client.numeric_decoder()"' \
-  "test/dream_model/generator/gleam_type_test.gleam"
+mutant "codecs: standard type gets the wrong codec" "16" "$gleam_type" \
+  'codec_alias <> "." <> mapping.code' \
+  'codec_alias <> ".bool"' \
+  "test/dream_model/generator/gleam_type_test.gleam test/dream_model/generator/model_test.gleam"
 
-mutant "numeric: Float value function" "16" "$gleam_type" \
-  'NumericType -> "client.numeric_text"' \
-  'NumericType -> "client.float"' \
-  "test/dream_model/generator/gleam_type_test.gleam"
+mutant "codecs: optional parameter written as required" "16" "$model" \
+  '|> format_optional_codec_text(argument.optional)' \
+  '|> format_optional_codec_text(False)' \
+  "test/dream_model/generator/model_test.gleam"
 
 mutant "not null elements: hint ignored" "16" "$query_hint" \
   '"not null elements" -> Ok(add_element_names(hints, line))' \
   '"not null elements" -> Ok(hints)' \
   "test/dream_model/generator/query_hint_test.gleam test/dream_model/generator/query_test.gleam"
 
-mutant "not null elements: no check of each element" "16" "$model" \
-  '      "client.promised_elements_not_null("
-      <> gleam_type.decoder_text(element, column_literal)
-      <> ", "
-      <> string_literal(file)
-      <> ", "
-      <> column_literal
-      <> ")"' \
-  '"decode.list(" <> gleam_type.decoder_text(element, column_literal) <> ")"' \
-  "test/dream_model/generator/model_test.gleam test/dream_model/e2e_test.gleam"
+mutant "not null elements: promise ignored by row reader" "16" "$model" \
+  'True, ListType(element) -> format_promised_codec_text(element)' \
+  'True, ListType(element) -> format_codec_text(ListType(element))' \
+  "test/dream_model/generator/model_test.gleam"
 
 mutant "not null elements: any column type" "16" "$generator_query" \
   'Ok(TypedColumn(gleam_type: gleam_type.ListType(_), ..)) -> Ok(Nil)' \
@@ -752,27 +689,31 @@ mutant "not null elements: any column type" "16" "$generator_query" \
 
 # --- Types: enums, composite types, ranges and array parameters -------------
 
-gt_tests="test/dream_model/generator/gleam_type_test.gleam"
-
 mutant "types: array elements: Option type" "16" "$gleam_type" \
-  'ListType(element) -> "List(Option(" <> type_text_in(element, prefix) <> "))"' \
-  'ListType(element) -> "List(" <> type_text_in(element, prefix) <> ")"' \
-  "$gt_tests"
+  '"List(Option(" <> format_type_in(element, prefix) <> "))"' \
+  '"List(" <> format_type_in(element, prefix) <> ")"' \
+  "test/dream_model/generator/gleam_type_test.gleam test/dream_model/generator/model_test.gleam"
 
-mutant "types: array elements: optional decoder" "16" "$gleam_type" \
-  '"decode.list(decode.optional("' \
-  '"decode.list(("' \
-  "$gt_tests"
+mutant "types: array elements read without nullable" "16" "$gleam_type" \
+  'True -> codec_alias <> ".nullable(" <> inner <> ")"' \
+  'True -> inner' \
+  "test/dream_model/generator/gleam_type_test.gleam test/dream_model/generator/model_test.gleam"
 
 mutant "types: array parameter: nullable elements by default" "16" "$gleam_type" \
-  '    False -> encoder_text_in(element, nullable_elements, prefix)' \
-  '    False -> "client.nullable(" <> encoder_text_in(element, nullable_elements, prefix) <> ", _)"' \
-  "$gt_tests"
+  'case nullable_elements {
+    True -> codec_alias <> ".nullable(" <> inner <> ")"
+    False -> inner
+  }' \
+  'case nullable_elements {
+    True -> codec_alias <> ".nullable(" <> inner <> ")"
+    False -> codec_alias <> ".nullable(" <> inner <> ")"
+  }' \
+  "test/dream_model/generator/gleam_type_test.gleam test/dream_model/generator/model_test.gleam"
 
 mutant "types: array parameter: Option type by default" "16" "$gleam_type" \
-  '"List(" <> parameter_type_text(element, False) <> ")"' \
-  '"List(Option(" <> parameter_type_text(element, False) <> "))"' \
-  "$gt_tests"
+  '"List(" <> format_parameter_type_text(element, False) <> ")"' \
+  '"List(Option(" <> format_parameter_type_text(element, False) <> "))"' \
+  "test/dream_model/generator/gleam_type_test.gleam test/dream_model/generator/model_test.gleam"
 
 mutant "types: nullable elements: hint ignored" "16" "$query_hint" \
   '"nullable elements" -> Ok(add_nullable_element_names(hints, line))' \
@@ -785,92 +726,88 @@ mutant "types: nullable elements: any parameter type" "16" "$generator_query" \
   "test/dream_model/generator/query_test.gleam"
 
 mutant "types: nullable elements: hint not applied" "16" "$generator_query" \
-  'nullable_elements: any(named, fn(hinted) { hinted.name == argument.name }),' \
+  'nullable_elements: any(named, has_argument_name(_, argument)),' \
   'nullable_elements: False,' \
   "test/dream_model/generator/query_test.gleam test/dream_model/generator/model_test.gleam"
 
 mutant "types: enum: String" "16" "$gleam_type" \
-  '"e", _ -> resolve_enum(facts)' \
-  '"e", _ -> Ok(StringType)' \
-  "$gt_tests"
+  '"e", _ -> find_enum(facts)' \
+  '"e", _ -> Error(Unsupported(facts.display_name, facts.extension))' \
+  "test/dream_model/generator/gleam_type_test.gleam test/dream_model/generator/query_test.gleam"
 
 mutant "types: enum: labels in the order of their names" "16" "$gleam_type" \
   'order by 1, 5"' \
   'order by 1, 3"' \
-  "$gt_tests"
+  "test/dream_model/generator/database_types_test.gleam test/fixtures/model_database.gleam"
 
 mutant "types: enum: a label with no Gleam name accepted" "16" "$gleam_type" \
-  '      label_variant(label)
-      |> result.map' \
-  '      Ok(label)
-      |> result.map' \
-  "$gt_tests"
+  'get_label_variant(label)
+  |> result.map' \
+  'Ok(label)
+  |> result.map' \
+  "test/dream_model/generator/gleam_type_test.gleam test/dream_model/generator/query_test.gleam"
 
 mutant "types: enum: a clashing constructor keeps its name" "16" "$database_types" \
-  'True -> #(enum, label, enum_type_name(types, enum) <> base)' \
+  'True -> #(enum, label, get_enum_type_name(types, enum) <> base)' \
   'True -> entry' \
   "test/dream_model/generator/database_types_test.gleam"
 
 mutant "types: composite: fields not Option" "16" "$database_types" \
-  'field.0 <> ": Option(" <> local_type_text(field.1) <> ")"' \
-  'field.0 <> ": " <> local_type_text(field.1)' \
-  "test/dream_model/e2e_test.gleam e2e/model_app/src/app/models/database_types.gleam"
+  'field.0 <> ": Option(" <> format_local_type_text(field.1) <> ")"' \
+  'field.0 <> ": " <> format_local_type_text(field.1)' \
+  "test/dream_model/generator/database_types_test.gleam"
 
-mutant "types: composite: field decoder not optional" "16" "$database_types" \
-  '<> ", decode.optional("' \
-  '<> ", (("' \
-  "test/dream_model/e2e_test.gleam e2e/model_app/src/app/models/database_types.gleam"
+mutant "types: composite fields read without nullable" "16" "$database_types" \
+  'format_optional_codec_text(format_local_codec_text(field_type), True)' \
+  'format_local_codec_text(field_type)' \
+  "test/dream_model/generator/database_types_test.gleam"
 
 mutant "types: range: a list of the subtype" "16" "$gleam_type" \
   '      resolve(types, facts.subtype)
       |> result.map(RangeType)' \
   '      resolve(types, facts.subtype)
       |> result.map(ListType)' \
-  "$gt_tests"
+  "test/dream_model/generator/gleam_type_test.gleam"
 
-mutant "types: range: the decoder of a multirange" "16" "$gleam_type" \
-  '"client.range_decoder("' \
-  '"client.multirange_decoder("' \
-  "$gt_tests"
+mutant "types: range uses the multirange codec" "16" "$gleam_type" \
+  '<> ".range("' \
+  '<> ".multirange("' \
+  "test/dream_model/generator/gleam_type_test.gleam test/dream_model/generator/model_test.gleam"
 
 mutant "types: multirange: one range" "16" "$gleam_type" \
   '|> result.map(MultirangeType)' \
   '|> result.map(RangeType)' \
-  "$gt_tests"
+  "test/dream_model/generator/gleam_type_test.gleam"
 
-mutant "types: numeric: not found in a composite type" "16" "$gleam_type" \
-  'CompositeType(definition) ->
-      any(definition.fields, fn(field) { has_numeric(field.1) })' \
-  'CompositeType(_) -> False' \
-  "$gt_tests"
+mutant "types: composite reader omits a field" "16" "$database_types" \
+  'list.map(definition.fields, format_field_reader)' \
+  'list.map(list.drop(definition.fields, 1), format_field_reader)' \
+  "test/dream_model/generator/database_types_test.gleam"
 
-mutant "types: numeric: not found in a range" "16" "$gleam_type" \
-  'ListType(element) | RangeType(element) | MultirangeType(element) ->
-      has_numeric(element)' \
-  'ListType(element) -> has_numeric(element)' \
-  "$gt_tests"
+mutant "types: multirange uses the range codec" "16" "$gleam_type" \
+  '<> ".multirange("' \
+  '<> ".range("' \
+  "test/dream_model/generator/gleam_type_test.gleam test/dream_model/generator/model_test.gleam"
 
-mutant "types: extension: matched by the type name only" "16" "$gleam_type" \
-  'facts.extension == extension && name == type_name && facts.send == send' \
-  'name == type_name' \
-  "$gt_tests"
+mutant "types: user type shadows a standard codec" "$all_versions" "$gleam_type" \
+  'facts.schema == "pg_catalog" || facts.extension != ""' \
+  'True' \
+  "test/dream_model/generator/gleam_type_test.gleam test/dream_model/generator/query_test.gleam"
 
 mutant "types: composite value: fields in reverse order" "16" "$database_types" \
-  '      let values =
-        list.map(definition.fields, fn(field) {' \
-  '      let values =
-        list.map(list.reverse(definition.fields), fn(field) {' \
+  'list.map(definition.fields, format_encoded_field)' \
+  'list.map(list.reverse(definition.fields), format_encoded_field)' \
   "test/dream_model/generator/database_types_test.gleam"
 
 mutant "types: composite value: own functions with the module" "16" "$gleam_type" \
-  'encoder_text_in(gleam_type, True, "")' \
-  'encoder_text_in(gleam_type, True, types_alias <> ".")' \
-  "$gt_tests test/dream_model/generator/database_types_test.gleam"
+  'format_codec_in(gleam_type, True, "")' \
+  'format_codec_in(gleam_type, True, types_alias <> ".")' \
+  "test/dream_model/generator/database_types_test.gleam test/dream_model/generator/query_test.gleam"
 
 mutant "types: composite value: array elements not nullable" "16" "$gleam_type" \
-  'encoder_text_in(gleam_type, True, "")' \
-  'encoder_text_in(gleam_type, False, "")' \
-  "$gt_tests test/dream_model/generator/database_types_test.gleam"
+  'format_codec_in(gleam_type, True, "")' \
+  'format_codec_in(gleam_type, False, "")' \
+  "test/dream_model/generator/database_types_test.gleam test/dream_model/generator/query_test.gleam"
 
 mutant "types: domain over a composite type refused" "16" "$gleam_type" \
   '    "d", _ -> resolve(types, facts.base)' \
@@ -882,31 +819,34 @@ mutant "types: domain over a composite type refused" "16" "$gleam_type" \
       }' \
   "test/dream_model/generator/query_test.gleam"
 
-mutant "types: range: no finite_range" "16" "$gleam_type" \
-  '        Ok(bound) ->
-          finite("client.finite_range", range_of(bound), column_literal)' \
-  '        Ok(bound) -> range_of(bound)' \
-  "$gt_tests"
+mutant "types: extension codec refused" "$all_versions" "$gleam_type" \
+  'facts.schema == "pg_catalog" || facts.extension != ""' \
+  'facts.schema == "pg_catalog"' \
+  "test/dream_model/generator/gleam_type_test.gleam test/dream_model/generator/query_test.gleam"
 
-mutant "types: multirange: no finite_range" "16" "$gleam_type" \
-  '          <> finite("client.finite_range", range_of(bound), column_literal)' \
-  '          <> range_of(bound)' \
-  "$gt_tests"
+mutant "types: pg_catalog codec refused" "16" "$gleam_type" \
+  'facts.schema == "pg_catalog" || facts.extension != ""' \
+  'facts.extension != ""' \
+  "test/dream_model/generator/gleam_type_test.gleam test/dream_model/generator/query_test.gleam"
 
-mutant "types: range: timestamp without finite_range" "16" "$gleam_type" \
-  'TimestampType -> Ok("client.timestamp_decoder()")' \
-  'TimestampType -> Error(Nil)' \
-  "$gt_tests"
+mutant "types: wrong standard codec match" "16" "$gleam_type" \
+  'is_known && contains(mapping.postgres_types, facts.name)' \
+  'is_known' \
+  "test/dream_model/generator/gleam_type_test.gleam test/dream_model/generator/query_test.gleam"
 
-mutant "types: range: timestamptz without finite_range" "16" "$gleam_type" \
-  'TimestampWithTimeZoneType -> Ok("client.timestamp_with_time_zone_decoder()")' \
-  'TimestampWithTimeZoneType -> Error(Nil)' \
-  "$gt_tests"
+mutant "types: range bound loses its codec" "16" "$gleam_type" \
+  '<> ".range("
+      <> format_codec_in(element, nullable_elements, prefix)' \
+  '<> ".range("
+      <> codec_alias <> ".int"' \
+  "test/dream_model/generator/gleam_type_test.gleam test/dream_model/generator/model_test.gleam"
 
-mutant "types: range: date without finite_range" "16" "$gleam_type" \
-  'DateType -> Ok("client.calendar_date_decoder()")' \
-  'DateType -> Error(Nil)' \
-  "$gt_tests"
+mutant "types: multirange bound loses its codec" "16" "$gleam_type" \
+  '<> ".multirange("
+      <> format_codec_in(element, nullable_elements, prefix)' \
+  '<> ".multirange("
+      <> codec_alias <> ".int"' \
+  "test/dream_model/generator/gleam_type_test.gleam test/dream_model/generator/model_test.gleam"
 
 mutant "fingerprint types: no types of the tree" "16" "$rules" \
   'let own = list.map(type_fields, get_integer(value, _))' \
@@ -922,26 +862,26 @@ mutant "fingerprint types: no cast types in the query" "16" "$generator_query" \
 mutant "fingerprint types: only enums and composites" "16" "$gleam_type" \
   'const fingerprint_kinds = ["e", "c", "r", "m"]' \
   'const fingerprint_kinds = ["e", "c"]' \
-  "$gt_tests"
+  "test/dream_model/generator/gleam_type_test.gleam"
 
 mutant "fingerprint types: pg_catalog types listed" "16" "$gleam_type" \
   'contains(fingerprint_kinds, facts.kind) && facts.schema != "pg_catalog"' \
   'contains(fingerprint_kinds, facts.kind)' \
-  "$gt_tests"
+  "test/dream_model/generator/gleam_type_test.gleam"
 
 mutant "fingerprint types: no inner types" "16" "$gleam_type" \
-  '|> flat_map(fingerprint_type(types, _))' \
+  '|> flat_map(get_fingerprint_type(types, _))' \
   '|> flat_map(fn(_) { [] })' \
-  "$gt_tests"
+  "test/dream_model/generator/gleam_type_test.gleam"
 
 mutant "fingerprint types: model hash without types" "16" "$command" \
-  '        model.fingerprint_types(unit),' \
-  '        [],' \
+  'model.get_fingerprint_types(unit)' \
+  '[]' \
   "test/dream_model/e2e_test.gleam"
 
 mutant "fingerprint types: database_types hash without types" "16" "$command" \
-  '          database_types.fingerprint_types(own),' \
-  '          [],' \
+  'database_types.get_fingerprint_types(own)' \
+  '[]' \
   "test/dream_model/e2e_test.gleam"
 
 # --- Running ----------------------------------------------------------------
@@ -956,6 +896,19 @@ for definition in "$work"/mutants/*; do
   name=$(cat "$definition/name")
   file=$(cat "$definition/file")
   search=$(cat "$definition/search")
+  replacement_text=$(cat "$definition/replacement")
+  for test_file in $(cat "$definition/tests"); do
+    if [ ! -f "$test_file" ]; then echo "Missing test for $name: $test_file"; exit 1; fi
+  done
+  # A stale or ambiguous target must fail before a worker changes its copy.
+  if ! SEARCH="$search" perl -0777 -e '
+    my $s = <>;
+    my $q = $ENV{SEARCH};
+    exit 1 if !length($q) or index($s, $q) < 0 or index($s, $q, index($s, $q) + 1) >= 0;
+  ' "$file"; then
+    echo "Expected one target for $name in $file"
+    exit 1
+  fi
   # shellcheck disable=SC2046
   hash=$(dependency_hash "$file" "$search" $(cat "$definition/tests"))
   printf '%s' "$hash" > "$definition/hash"
@@ -1000,24 +953,35 @@ make_copy() {
 }
 
 # Runs `gleam test` in a copy and prints the counts of the run: "failed
-# fuzz corpus modules...", or "none" when no group finished (the run
-# failed). Arguments: copy, database prefix, versions, log, and the test
-# modules ("" for every test).
+# fuzz corpus modules...", or "none" when the run was incomplete or timed out.
+# Arguments: copy, database prefix, versions, log, and the test
+# modules ("" for every test). The sixth argument enables clean coverage.
 run_tests() {
   set +e
   (
     cd "$1" \
       && env DREAM_MODEL_TEST_DATABASE_PREFIX="$2" DREAM_MODEL_TEST_VERSIONS="$3" \
-        DREAM_MODEL_TEST_COVERAGE=off ${5:+"DREAM_MODEL_TEST_MODULES=$5"} \
+        DREAM_MODEL_TEST_COVERAGE="${6:-off}" ${5:+"DREAM_MODEL_TEST_MODULES=$5"} \
         gleam test
   ) > "$4" 2>&1
+  test_status=$?
   set -e
-  finished=$(grep -E '^Finished: ' "$4" || true)
-  if [ -z "$finished" ]; then
+  # A compiler error, interrupted group or timeout must not count as a kill.
+  started_groups=$(sed -n 's/^Started: //p' "$4" | LC_ALL=C sort)
+  finished=$(grep -E '^Finished: .+, [1-9][0-9]* tests, [0-9]+ failed, failed modules: ' "$4" || true)
+  finished_groups=$(printf '%s\n' "$finished" | sed -E 's/^Finished: ([^,]+), .*/\1/' | LC_ALL=C sort)
+  if [ -z "$finished" ] || [ "$started_groups" != "$finished_groups" ] \
+    || grep -q 'Message: test timed out' "$4"; then
     echo "none"
     return
   fi
   failed=$(echo "$finished" | sed -E 's/.* ([0-9]+) failed, .*/\1/' | awk '{ total += $1 } END { print total }')
+  case "$test_status:$failed" in
+    0:0) ;;
+    1:0) echo "none"; return ;;
+    1:*) ;;
+    *) echo "none"; return ;;
+  esac
   modules=$(echo "$finished" | sed -E 's/.*failed modules: \[(.*)\]$/\1/' | tr ' ' '\n' | sort -u | tr '\n' ' ')
   fuzz=$(grep -c '✗ seed ' "$4" || true)
   corpus=$(grep -c '✗ finds no wrong never-NULL' "$4" || true)
@@ -1040,8 +1004,8 @@ test_modules() {
 fresh_source() {
   touch "$1/$2"
   module=$(echo "${2#src/}" | sed -e 's/\.gleam$//' -e 's#/#@#g')
-  rm -f "$1/build/dev/erlang/dream_model/_gleam_artefacts/dream_model@$module.cache" \
-    "$1/build/dev/erlang/dream_model/_gleam_artefacts/dream_model@$module.cache_meta"
+  rm -f "$1/build/dev/erlang/dream_model/_gleam_artefacts/$module.cache" \
+    "$1/build/dev/erlang/dream_model/_gleam_artefacts/$module.cache_meta"
 }
 
 # Puts the original of a source file back into a copy.
@@ -1068,6 +1032,7 @@ run_mutant() {
   echo "Mutant: $name on PostgreSQL$(cat "$definition/run")"
   # One build for every version of the mutant.
   if ! (cd "$copy" && gleam build) > "$definition/build.log" 2>&1; then
+    cat "$definition/build.log" >&2
     for version in $(cat "$definition/run"); do
       record "$name" "$version" "$hash" "run failed" "-" "-" "-" "-" "the mutant does not compile"
     done
@@ -1123,12 +1088,12 @@ run_mutant() {
 check_worker() {
   copy="$work/worker$1"
   prefix="${prefix_base}w$1_"
-  check_search='case iterations > 0, iterations > maximum_iterations {'
-  replace_text "$copy/$scram" "$check_search" 'case iterations > 0, False {'
-  fresh_source "$copy" "$scram"
-  mutated=$(run_tests "$copy" "$prefix" 16 "$work/check$1.log" scram_test)
-  restore_source "$copy" "$scram"
-  restored=$(run_tests "$copy" "$prefix" 16 "$work/check$1.log" scram_test)
+  check_search='let checks = list.map(unit.queries, format_query_check(_, readers, unit))'
+  replace_text "$copy/$model" "$check_search" 'let checks = list.map([], format_query_check(_, readers, unit))'
+  fresh_source "$copy" "$model"
+  mutated=$(run_tests "$copy" "$prefix" 16 "$work/check$1.log" model_test)
+  restore_source "$copy" "$model"
+  restored=$(run_tests "$copy" "$prefix" 16 "$work/check$1.log" model_test)
   case "$mutated" in
     none | "0 "*)
       echo "Worker $1: the check mutant was not killed ($mutated)"
@@ -1161,6 +1126,12 @@ run_worker() {
 
 printf '%-44s %-8s %-8s %-6s %-7s %-8s %s\n' "rule" "version" "failing" "fuzz" "corpus" "seconds" "result" > "$table.head"
 if [ -n "$job_versions" ]; then
+  clean_coverage=off
+  # The coverage gate recognizes the complete set in supported version order.
+  if [ "$run_all" = true ] && [ -z "$filter" ] && [ "$own_only" = false ]; then
+    job_versions=" $all_versions"
+    clean_coverage=on
+  fi
   echo "Making the copies of $jobs workers"
   worker=1
   while [ "$worker" -le "$jobs" ]; do
@@ -1180,7 +1151,7 @@ if [ -n "$job_versions" ]; then
     baseline_modules=$(echo "$baseline_modules" | tr ' ' '\n' | sort -u | tr '\n' ' ')
     echo "Baseline modules:$baseline_modules"
   fi
-  baseline=$(run_tests "$work/worker1" "${prefix_base}w1_" "${job_versions# }" "$work/baseline.log" "$baseline_modules")
+  baseline=$(run_tests "$work/worker1" "${prefix_base}w1_" "${job_versions# }" "$work/baseline.log" "$baseline_modules" "$clean_coverage")
   drop_databases "${prefix_base}w1_"
   case "$baseline" in
     "0 0 0"*) ;;
@@ -1190,6 +1161,11 @@ if [ -n "$job_versions" ]; then
       exit 1
       ;;
   esac
+  if [ "$clean_coverage" = on ]; then
+    mkdir -p "$root/build/mutation-baseline"
+    cp "$work/baseline.log" "$work/worker1/build/coverage/coverage.json" \
+      "$work/worker1/build/coverage/lcov.info" "$root/build/mutation-baseline/"
+  fi
   worker=1
   while [ "$worker" -le "$jobs" ]; do
     run_worker "$worker" &
@@ -1197,7 +1173,7 @@ if [ -n "$job_versions" ]; then
     worker=$((worker + 1))
   done
   for pid in $worker_pids; do
-    wait "$pid" || echo "A worker stopped with an error"
+    wait "$pid" || { echo "A worker stopped with an error"; broken=$((broken + 1)); }
   done
   worker_pids=""
 fi
@@ -1245,5 +1221,17 @@ fi
 if [ "$survivors" -gt 0 ] || [ "$broken" -gt 0 ] || [ "$errors" -gt 0 ]; then
   echo "$survivors mutants survived, $broken mutants did not apply, build or run, $errors runs had no disk space"
   exit 1
+fi
+# Keep only current definitions after a complete successful run.
+if [ "$run_all" = true ] && [ -z "$filter" ]; then
+  for definition in "$work"/mutants/*; do
+    name=$(cat "$definition/name")
+    for version in $(cat "$definition/versions"); do
+      row=$(recorded "$name" "$version")
+      [ "$(printf '%s' "$row" | cut -f5)" = killed ] || exit 1
+      printf '%s\n' "$row"
+    done
+  done > "$work/current.tsv"
+  LC_ALL=C sort "$work/current.tsv" > "$results"
 fi
 echo "Every mutant was killed"

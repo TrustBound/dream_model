@@ -21,18 +21,6 @@ import gleam/list.{each, flat_map, fold, length, map}
 import gleam/result.{replace_error, try}
 import gleam/string.{join}
 
-@external(erlang, "dream_model_test_ffi", "get_arguments")
-fn get_arguments() -> List(String)
-
-@external(erlang, "dream_model_test_ffi", "monotonic_milliseconds")
-fn monotonic_milliseconds() -> Int
-
-@external(erlang, "erlang", "halt")
-fn halt(status: Int) -> Nil
-
-@external(erlang, "os", "system_time")
-fn system_time() -> Int
-
 type Options {
   Options(seed: Int, schemas: Int, queries: Int)
 }
@@ -50,6 +38,18 @@ pub fn main() -> Nil {
   }
 }
 
+@external(erlang, "dream_model_test_ffi", "get_arguments")
+fn get_arguments() -> List(String)
+
+@external(erlang, "dream_model_test_ffi", "monotonic_milliseconds")
+fn monotonic_milliseconds() -> Int
+
+@external(erlang, "erlang", "halt")
+fn halt(status: Int) -> Nil
+
+@external(erlang, "os", "system_time")
+fn system_time() -> Int
+
 fn default_options() -> Options {
   Options(seed: system_time() % 1_000_000_000, schemas: 100, queries: 60)
 }
@@ -58,18 +58,7 @@ fn parse_options(
   arguments: List(String),
   options: Options,
 ) -> Result(Options, String) {
-  case arguments {
-    [] -> Ok(options)
-    [name, value, ..rest] -> {
-      use number <- try(
-        parse(value)
-        |> replace_error("The value of " <> name <> " is not a number"),
-      )
-      use options <- try(set_option(options, name, number))
-      parse_options(rest, options)
-    }
-    [name] -> Error("The option " <> name <> " has no value")
-  }
+  parse_next_option(arguments, options)
 }
 
 fn set_option(
@@ -148,4 +137,29 @@ fn print_report(report: Report, milliseconds: Int) -> Nil {
     ),
   )
   each(report.failures, println)
+}
+
+fn parse_next_option(
+  arguments: List(String),
+  options: Options,
+) -> Result(Options, String) {
+  case arguments {
+    [] -> Ok(options)
+    [name, value, ..rest] -> parse_option_value(value, name, options, rest)
+    [name] -> Error("The option " <> name <> " has no value")
+  }
+}
+
+fn parse_option_value(
+  value: String,
+  name: String,
+  options: Options,
+  rest: List(String),
+) -> Result(Options, String) {
+  use number <- try(
+    parse(value)
+    |> replace_error("The value of " <> name <> " is not a number"),
+  )
+  use options <- try(set_option(options, name, number))
+  parse_options(rest, options)
 }

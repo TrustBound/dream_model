@@ -39,7 +39,7 @@ import gleam/time/timestamp.{type Timestamp}
 
 /// The tables that the functions of this module read and write, the
 /// types that they use, and the fingerprint of their schema when dream_model
-/// generated the module. Give it to `boot_check.check_schema` when the
+/// generated the module. Give it to `boot_check.validate_schema` when the
 /// application starts, to stop with a clear message when the schema changed
 /// after the generation.
 pub const schema_fingerprint =
@@ -54,11 +54,12 @@ pub const schema_fingerprint =
       "public.mood",
       "public.place",
     ],
-    hash: "028372d8d386f3db95a2260014847f718e5ee883e095c3e9e3b33af48c261cf5",
+    hash: "f44d235d9525f01804f3ee211dd9d08444880149b632bfccd6f4bc0dc5922452",
   )
 
 /// A row of get.sql.
 pub type Sample {
+  /// One row returned by get.sql.
   Sample(
     id: Int,
     small: Option(Int),
@@ -89,6 +90,7 @@ pub type Sample {
 
 /// A row of typed.sql.
 pub type TypedSample {
+  /// One row returned by typed.sql.
   TypedSample(
     id: Int,
     span: Option(Interval),
@@ -136,6 +138,7 @@ pub type TypedSample {
 
 /// The unique constraints that the `-- unique:` hints of this model name.
 pub type SampleConstraint {
+  /// PostgreSQL reported a violation of "samples_label_index".
   SamplesLabelIndex
 }
 
@@ -143,6 +146,14 @@ pub type SampleConstraint {
 /// this module names. A violation of each unique constraint gives
 /// `dream_errors.Conflict`. Each other error gives `None`, and so does a
 /// constraint with no `-- unique:` hint.
+///
+/// ```gleam
+/// import app/models/sample.{violated}
+///
+/// pub fn example(error) {
+///   violated(error)
+/// }
+/// ```
 pub fn violated(error: Error(PostgresError)) -> Option(SampleConstraint) {
   case get_constraint_name(error) {
     Some("samples_label_index") -> Some(SamplesLabelIndex)
@@ -151,9 +162,17 @@ pub fn violated(error: Error(PostgresError)) -> Option(SampleConstraint) {
 }
 
 /// Generated from amounts.sql.
+///
+/// ```gleam
+/// import app/models/sample.{amounts}
+///
+/// pub fn example(amounts, connection) {
+///   amounts(amounts, connection)
+/// }
+/// ```
 pub fn amounts(
-  connection: Connection,
   amounts: List(String),
+  connection: Connection,
 ) -> Result(Option(List(Option(String))), Error(PostgresError)) {
   query("select $1::text[]::numeric[] as amounts")
   |> named("sample.amounts")
@@ -161,32 +180,18 @@ pub fn amounts(
   |> one(single(nullable(array(nullable(numeric)))), connection)
 }
 
-/// Generated from echo_amount.sql.
-pub fn echo_amount(
-  connection: Connection,
-  amount: String,
-) -> Result(String, Error(PostgresError)) {
-  query("select $1::numeric as exact")
-  |> named("sample.echo_amount")
-  |> parameter(numeric, amount)
-  |> one(single(numeric), connection)
-}
-
-/// Generated from echo_amounts.sql.
-pub fn echo_amounts(
-  connection: Connection,
-  amounts: List(String),
-) -> Result(Option(List(Option(String))), Error(PostgresError)) {
-  query("select $1::numeric[] as amounts")
-  |> named("sample.echo_amounts")
-  |> parameter(array(numeric), amounts)
-  |> one(single(nullable(array(nullable(numeric)))), connection)
-}
-
 /// Generated from get.sql.
+///
+/// ```gleam
+/// import app/models/sample.{get}
+///
+/// pub fn example(id, connection) {
+///   get(id, connection)
+/// }
+/// ```
 pub fn get(
-  connection: Connection,
   id: Int,
+  connection: Connection,
 ) -> Result(Sample, Error(PostgresError)) {
   query(
     "select
@@ -200,9 +205,54 @@ from samples where id = $1",
   |> one(sample_row(), connection)
 }
 
-/// Generated from insert.sql.
-pub fn insert(
+/// Generated from get_amount.sql.
+///
+/// ```gleam
+/// import app/models/sample.{get_amount}
+///
+/// pub fn example(amount, connection) {
+///   get_amount(amount, connection)
+/// }
+/// ```
+pub fn get_amount(
+  amount: String,
   connection: Connection,
+) -> Result(String, Error(PostgresError)) {
+  query("select $1::numeric as exact")
+  |> named("sample.get_amount")
+  |> parameter(numeric, amount)
+  |> one(single(numeric), connection)
+}
+
+/// Generated from get_amounts.sql.
+///
+/// ```gleam
+/// import app/models/sample.{get_amounts}
+///
+/// pub fn example(amounts, connection) {
+///   get_amounts(amounts, connection)
+/// }
+/// ```
+pub fn get_amounts(
+  amounts: List(String),
+  connection: Connection,
+) -> Result(Option(List(Option(String))), Error(PostgresError)) {
+  query("select $1::numeric[] as amounts")
+  |> named("sample.get_amounts")
+  |> parameter(array(numeric), amounts)
+  |> one(single(nullable(array(nullable(numeric)))), connection)
+}
+
+/// Generated from insert.sql.
+///
+/// ```gleam
+/// import app/models/sample.{insert}
+///
+/// pub fn example(small, big, object, real_number, double_number, amount, label, code, short_name, nickname, document, binary_document, feeling, flag, data, identifier, happened_at, happened_at_zone, day, clock, tags, scores, rating, connection) {
+///   insert(small, big, object, real_number, double_number, amount, label, code, short_name, nickname, document, binary_document, feeling, flag, data, identifier, happened_at, happened_at_zone, day, clock, tags, scores, rating, connection)
+/// }
+/// ```
+pub fn insert(
   small: Option(Int),
   big: Option(Int),
   object: Option(Int),
@@ -226,6 +276,7 @@ pub fn insert(
   tags: Option(List(Option(String))),
   scores: Option(List(Int)),
   rating: Int,
+  connection: Connection,
 ) -> Result(Int, Error(PostgresError)) {
   query(
     "insert into samples (
@@ -266,8 +317,15 @@ returning id",
 }
 
 /// Generated from set_typed.sql.
+///
+/// ```gleam
+/// import app/models/sample.{set_typed}
+///
+/// pub fn example(id, span, address, network, mac, mac8, location, boundary, segment, area, route, shape, ring, search, question, clock_zone, bits, flags, row_place, cash, lsn, xid, markup, json_path, letter, tree, tree_query, tree_text, during, big_during, amount_range, days, period, period_zone, floats, moods, invite, membership, ranges, home, place, connection) {
+///   set_typed(id, span, address, network, mac, mac8, location, boundary, segment, area, route, shape, ring, search, question, clock_zone, bits, flags, row_place, cash, lsn, xid, markup, json_path, letter, tree, tree_query, tree_text, during, big_during, amount_range, days, period, period_zone, floats, moods, invite, membership, ranges, home, place, connection)
+/// }
+/// ```
 pub fn set_typed(
-  connection: Connection,
   id: Int,
   span: Option(Interval),
   address: Option(IpNetwork),
@@ -309,6 +367,7 @@ pub fn set_typed(
   ranges: Option(List(Range(Int))),
   home: Option(Address),
   place: Option(Place),
+  connection: Connection,
 ) -> Result(Int, Error(PostgresError)) {
   query(
     "update samples set
@@ -368,9 +427,17 @@ where id = $1",
 }
 
 /// Generated from tags.sql.
+///
+/// ```gleam
+/// import app/models/sample.{tags}
+///
+/// pub fn example(id, connection) {
+///   tags(id, connection)
+/// }
+/// ```
 pub fn tags(
-  connection: Connection,
   id: Int,
+  connection: Connection,
 ) -> Result(Option(List(String)), Error(PostgresError)) {
   query("select tags from samples where id = $1")
   |> named("sample.tags")
@@ -379,9 +446,17 @@ pub fn tags(
 }
 
 /// Generated from typed.sql.
+///
+/// ```gleam
+/// import app/models/sample.{typed}
+///
+/// pub fn example(id, connection) {
+///   typed(id, connection)
+/// }
+/// ```
 pub fn typed(
-  connection: Connection,
   id: Int,
+  connection: Connection,
 ) -> Result(TypedSample, Error(PostgresError)) {
   query(
     "select
@@ -397,163 +472,23 @@ from samples where id = $1",
   |> one(typed_sample_row(), connection)
 }
 
-fn sample_row() -> Row(Sample) {
-  use id <- column(int)
-  use small <- column(nullable(int))
-  use big <- column(nullable(int))
-  use object <- column(nullable(int))
-  use real_number <- column(nullable(float))
-  use double_number <- column(nullable(float))
-  use amount <- column(nullable(numeric))
-  use label <- column(nullable(text))
-  use code <- column(nullable(text))
-  use short_name <- column(nullable(text))
-  use nickname <- column(nullable(text))
-  use document <- column(nullable(json))
-  use binary_document <- column(nullable(jsonb))
-  use feeling <- column(nullable(mood_codec()))
-  use flag <- column(nullable(bool))
-  use data <- column(nullable(bytea))
-  use identifier <- column(nullable(uuid))
-  use happened_at <- column(nullable(timestamp))
-  use happened_at_zone <- column(nullable(timestamp_with_time_zone))
-  use day <- column(nullable(date))
-  use clock <- column(nullable(time))
-  use tags <- column(nullable(array(nullable(text))))
-  use scores <- column(nullable(array(nullable(int))))
-  use rating <- column(nullable(int))
-  row(Sample(
-    id:,
-    small:,
-    big:,
-    object:,
-    real_number:,
-    double_number:,
-    amount:,
-    label:,
-    code:,
-    short_name:,
-    nickname:,
-    document:,
-    binary_document:,
-    feeling:,
-    flag:,
-    data:,
-    identifier:,
-    happened_at:,
-    happened_at_zone:,
-    day:,
-    clock:,
-    tags:,
-    scores:,
-    rating:,
-  ))
-}
-
-fn typed_sample_row() -> Row(TypedSample) {
-  use id <- column(int)
-  use span <- column(nullable(interval))
-  use address <- column(nullable(ip_network))
-  use network <- column(nullable(ip_network))
-  use mac <- column(nullable(mac_address))
-  use mac8 <- column(nullable(mac_address))
-  use location <- column(nullable(point))
-  use boundary <- column(nullable(line))
-  use segment <- column(nullable(line_segment))
-  use area <- column(nullable(box))
-  use route <- column(nullable(path))
-  use shape <- column(nullable(polygon))
-  use ring <- column(nullable(circle))
-  use search <- column(nullable(text_search_vector))
-  use question <- column(nullable(text_search_query))
-  use clock_zone <- column(nullable(time_with_offset))
-  use bits <- column(nullable(bit_string))
-  use flags <- column(nullable(bit_string))
-  use row_place <- column(nullable(tid))
-  use cash <- column(nullable(money))
-  use lsn <- column(nullable(log_sequence_number))
-  use xid <- column(nullable(transaction_id))
-  use markup <- column(nullable(xml))
-  use json_path <- column(nullable(codec.json_path))
-  use letter <- column(nullable(text))
-  use tree <- column(nullable(label_path))
-  use tree_query <- column(nullable(label_path_query))
-  use tree_text <- column(nullable(label_path_text_query))
-  use during <- column(nullable(range(int)))
-  use big_during <- column(nullable(range(int)))
-  use amount_range <- column(nullable(range(numeric)))
-  use days <- column(nullable(range(date)))
-  use period <- column(nullable(range(timestamp)))
-  use period_zone <- column(nullable(range(timestamp_with_time_zone)))
-  use floats <- column(nullable(range(float)))
-  use home <- column(nullable(address_codec()))
-  use place <- column(nullable(place_codec()))
-  use moods <- column(nullable(array(nullable(mood_codec()))))
-  use invite <- column(nullable(invite_role_codec()))
-  use membership <- column(nullable(membership_role_codec()))
-  use ranges <- column(nullable(array(nullable(range(int)))))
-  row(TypedSample(
-    id:,
-    span:,
-    address:,
-    network:,
-    mac:,
-    mac8:,
-    location:,
-    boundary:,
-    segment:,
-    area:,
-    route:,
-    shape:,
-    ring:,
-    search:,
-    question:,
-    clock_zone:,
-    bits:,
-    flags:,
-    row_place:,
-    cash:,
-    lsn:,
-    xid:,
-    markup:,
-    json_path:,
-    letter:,
-    tree:,
-    tree_query:,
-    tree_text:,
-    during:,
-    big_during:,
-    amount_range:,
-    days:,
-    period:,
-    period_zone:,
-    floats:,
-    home:,
-    place:,
-    moods:,
-    invite:,
-    membership:,
-    ranges:,
-  ))
-}
-
 /// The check of each query of this module. Give the checks of every
-/// model to `boot_check.verify_queries` when the application starts. It runs
+/// model to `boot_check.validate_queries` when the application starts. It runs
 /// no query. It stops with a message that names the query and the column
 /// when a query no longer fits the schema.
+///
+/// ```gleam
+/// import app/models/sample.{queries}
+///
+/// pub fn example() {
+///   queries()
+/// }
+/// ```
 pub fn queries() -> List(QueryCheck) {
   [
     query("select $1::text[]::numeric[] as amounts")
       |> named("sample.amounts")
       |> parameter(array(text), get_codec_placeholder(array(text)))
-      |> query_check(single(nullable(array(nullable(numeric))))),
-    query("select $1::numeric as exact")
-      |> named("sample.echo_amount")
-      |> parameter(numeric, get_codec_placeholder(numeric))
-      |> query_check(single(numeric)),
-    query("select $1::numeric[] as amounts")
-      |> named("sample.echo_amounts")
-      |> parameter(array(numeric), get_codec_placeholder(array(numeric)))
       |> query_check(single(nullable(array(nullable(numeric))))),
     query(
       "select
@@ -565,6 +500,14 @@ from samples where id = $1",
       |> named("sample.get")
       |> parameter(int, get_codec_placeholder(int))
       |> query_check(sample_row()),
+    query("select $1::numeric as exact")
+      |> named("sample.get_amount")
+      |> parameter(numeric, get_codec_placeholder(numeric))
+      |> query_check(single(numeric)),
+    query("select $1::numeric[] as amounts")
+      |> named("sample.get_amounts")
+      |> parameter(array(numeric), get_codec_placeholder(array(numeric)))
+      |> query_check(single(nullable(array(nullable(numeric))))),
     query(
       "insert into samples (
   small, big, object, real_number, double_number, amount, label, code,
@@ -778,4 +721,144 @@ from samples where id = $1",
       |> parameter(int, get_codec_placeholder(int))
       |> query_check(typed_sample_row()),
   ]
+}
+
+fn sample_row() -> Row(Sample) {
+  use id <- column(int)
+  use small <- column(nullable(int))
+  use big <- column(nullable(int))
+  use object <- column(nullable(int))
+  use real_number <- column(nullable(float))
+  use double_number <- column(nullable(float))
+  use amount <- column(nullable(numeric))
+  use label <- column(nullable(text))
+  use code <- column(nullable(text))
+  use short_name <- column(nullable(text))
+  use nickname <- column(nullable(text))
+  use document <- column(nullable(json))
+  use binary_document <- column(nullable(jsonb))
+  use feeling <- column(nullable(mood_codec()))
+  use flag <- column(nullable(bool))
+  use data <- column(nullable(bytea))
+  use identifier <- column(nullable(uuid))
+  use happened_at <- column(nullable(timestamp))
+  use happened_at_zone <- column(nullable(timestamp_with_time_zone))
+  use day <- column(nullable(date))
+  use clock <- column(nullable(time))
+  use tags <- column(nullable(array(nullable(text))))
+  use scores <- column(nullable(array(nullable(int))))
+  use rating <- column(nullable(int))
+  row(Sample(
+    id:,
+    small:,
+    big:,
+    object:,
+    real_number:,
+    double_number:,
+    amount:,
+    label:,
+    code:,
+    short_name:,
+    nickname:,
+    document:,
+    binary_document:,
+    feeling:,
+    flag:,
+    data:,
+    identifier:,
+    happened_at:,
+    happened_at_zone:,
+    day:,
+    clock:,
+    tags:,
+    scores:,
+    rating:,
+  ))
+}
+
+fn typed_sample_row() -> Row(TypedSample) {
+  use id <- column(int)
+  use span <- column(nullable(interval))
+  use address <- column(nullable(ip_network))
+  use network <- column(nullable(ip_network))
+  use mac <- column(nullable(mac_address))
+  use mac8 <- column(nullable(mac_address))
+  use location <- column(nullable(point))
+  use boundary <- column(nullable(line))
+  use segment <- column(nullable(line_segment))
+  use area <- column(nullable(box))
+  use route <- column(nullable(path))
+  use shape <- column(nullable(polygon))
+  use ring <- column(nullable(circle))
+  use search <- column(nullable(text_search_vector))
+  use question <- column(nullable(text_search_query))
+  use clock_zone <- column(nullable(time_with_offset))
+  use bits <- column(nullable(bit_string))
+  use flags <- column(nullable(bit_string))
+  use row_place <- column(nullable(tid))
+  use cash <- column(nullable(money))
+  use lsn <- column(nullable(log_sequence_number))
+  use xid <- column(nullable(transaction_id))
+  use markup <- column(nullable(xml))
+  use json_path <- column(nullable(codec.json_path))
+  use letter <- column(nullable(text))
+  use tree <- column(nullable(label_path))
+  use tree_query <- column(nullable(label_path_query))
+  use tree_text <- column(nullable(label_path_text_query))
+  use during <- column(nullable(range(int)))
+  use big_during <- column(nullable(range(int)))
+  use amount_range <- column(nullable(range(numeric)))
+  use days <- column(nullable(range(date)))
+  use period <- column(nullable(range(timestamp)))
+  use period_zone <- column(nullable(range(timestamp_with_time_zone)))
+  use floats <- column(nullable(range(float)))
+  use home <- column(nullable(address_codec()))
+  use place <- column(nullable(place_codec()))
+  use moods <- column(nullable(array(nullable(mood_codec()))))
+  use invite <- column(nullable(invite_role_codec()))
+  use membership <- column(nullable(membership_role_codec()))
+  use ranges <- column(nullable(array(nullable(range(int)))))
+  row(TypedSample(
+    id:,
+    span:,
+    address:,
+    network:,
+    mac:,
+    mac8:,
+    location:,
+    boundary:,
+    segment:,
+    area:,
+    route:,
+    shape:,
+    ring:,
+    search:,
+    question:,
+    clock_zone:,
+    bits:,
+    flags:,
+    row_place:,
+    cash:,
+    lsn:,
+    xid:,
+    markup:,
+    json_path:,
+    letter:,
+    tree:,
+    tree_query:,
+    tree_text:,
+    during:,
+    big_during:,
+    amount_range:,
+    days:,
+    period:,
+    period_zone:,
+    floats:,
+    home:,
+    place:,
+    moods:,
+    invite:,
+    membership:,
+    ranges:,
+  ))
 }

@@ -1,8 +1,11 @@
-//// Tests for `dream_model/postgres/parameter_column`, through the columns,
-//// relations and written relations of `nullability.analyze`, on the
+//// Tests for `SQL parameter sources`, through the columns,
+//// relations and written relations of `load_explanation`, on the
 //// generator database.
 
-import dream_model/nullability.{type Analysis, TableColumn, close, connect}
+import dream_model/decision.{TableColumn}
+import dream_model/explanation.{
+  type Analysis, load_explanation, start_session, stop_session,
+}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
@@ -11,7 +14,7 @@ import gleam/list.{flat_map, map}
 import gleam/string.{inspect}
 
 pub fn tests(version: Int) -> TestSuite {
-  describe("dream_model/postgres/parameter_column", [
+  describe("SQL parameter sources", [
     group(
       "the columns of each parameter",
       map(column_cases(), fn(example) {
@@ -96,9 +99,9 @@ pub fn tests(version: Int) -> TestSuite {
 }
 
 fn analyze(version: Int, sql: String) -> Analysis {
-  let assert Ok(analyzer) = connect(url(version))
-  let assert Ok(#(analysis, analyzer)) = nullability.analyze(analyzer, sql)
-  let _ = close(analyzer)
+  let assert Ok(analyzer) = start_session(url(version))
+  let assert Ok(#(analysis, analyzer)) = load_explanation(sql, analyzer)
+  let _ = stop_session(analyzer)
   analysis
 }
 

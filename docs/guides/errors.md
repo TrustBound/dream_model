@@ -2,10 +2,11 @@
 
 # Errors
 
-Each generated function returns `Result(row, dream_errors.Error(PostgresError))`. `dream_errors.Error` is the shared error of the Dream ecosystem, and `PostgresError` is the cause type of `dream_postgres/error`. Every model has the same error type, so one function of your app can answer the errors of all models. The error is data, with no HTTP status and no text for a user: `NotFound(message)`, `Conflict(message, cause)`, `Invalid(message, cause)`, `Retry(message, cause, after_seconds)`, `Unavailable(message, cause)`, `Timeout(message, cause)` or `Failed(message, cause)`. Your controller picks the status and the text of each case. This guide shows each error, with the exact output of the end-to-end app.
+Each generated function returns `Result(row, dream_errors.Error(PostgresError))`. `dream_errors.Error` is the shared error of the Dream ecosystem, and `PostgresError` is the cause type of `dream_postgres/error`. Every model has the same error type, so one function of your app can answer the errors of all models. The error is data, with no HTTP status and no text for a user: `NotFound(message, cause)`, `Conflict(message, cause)`, `Invalid(message, cause)`, `Retry(message, cause, after_seconds)`, `Unavailable(message, cause)`, `Timeout(message, cause)` or `Failed(message, cause)`. Your controller picks the status and the text of each case. This guide shows each error, with the exact output of the end-to-end app.
 
 ## Table of Contents
 
+- [SQL explanation errors](#sql-explanation-errors)
 - [The errors at a glance](#the-errors-at-a-glance)
 - [Not found](#not-found)
 - [Unique violation](#unique-violation)
@@ -16,6 +17,24 @@ Each generated function returns `Result(row, dream_errors.Error(PostgresError))`
 - [Every other failure](#every-other-failure)
 - [Answer with the error](#answer-with-the-error)
 - [Where to go next](#where-to-go-next)
+
+## SQL explanation errors
+
+An editor using `dream_model/explanation` can match on `dream_errors.get_cause(error)`. Both `start_session` and `load_explanation` return a Dream error with an `AnalysisErrorCause` when they fail. Generated query functions continue to use `PostgresError` directly.
+
+| Cause | Information available to the caller |
+| --- | --- |
+| `DatabaseError(error)` | The original PostgreSQL cause, including the SQLSTATE when supplied |
+| `ServerTooOld(version)` or `ServerTooNew(version)` | The reported server version and which end of the supported range it exceeds |
+| `UnreadableVersion(version)` | The exact version string the server supplied |
+| `MissingQueryNotice` | PostgreSQL omitted the rewritten query notice |
+| `MalformedQueryNotice` or `IncompleteQueryNotice` | The lines have the wrong format or the description ended early |
+| `UnexpectedQueryToken(token)` or `InvalidQueryInteger(token)` | The unexpected token, including the value that should have been an integer |
+| `QueryCountMismatch(total, returning)` | How many rewritten queries PostgreSQL produced and how many return the result |
+| `ColumnMismatch(expected, actual)` | The column counts from analysis and from Describe |
+| `RejectedHints(errors)` | The hints that conflict with the schema or statement |
+
+Keep the developer message and token values out of user-facing responses. They may contain parts of the statement.
 
 ## The errors at a glance
 
@@ -43,18 +62,19 @@ The outputs in this guide come from the end-to-end app of dream_model. It prints
 
 A module whose files hint a unique constraint has a constraint type, with one constructor for each constraint that a `-- unique:` hint of any file of the model names. The constructor is the name of the constraint in PascalCase. The function `violated` gives the constructor of the constraint that an error names:
 
-### The constraint type of a model with a hint <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L37-L51"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The constraint type of a model with a hint <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L38-L42"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 /// The unique constraints that the `-- unique:` hints of this model name.
 pub type UserConstraint {
+  /// PostgreSQL reported a violation of "users_email_key".
   UsersEmailKey
 }
+```
 
-/// Returns the hinted unique constraint that an error of a function of
-/// this module names. A violation of each unique constraint gives
-/// `dream_errors.Conflict`. Each other error gives `None`, and so does a
-/// constraint with no `-- unique:` hint.
+### The `violated` <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L56-L61"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+
+```gleam
 pub fn violated(error: Error(PostgresError)) -> Option(UserConstraint) {
   case get_constraint_name(error) {
     Some("users_email_key") -> Some(UsersEmailKey)
@@ -134,7 +154,7 @@ A `numeric` parameter is a `String`. The codec checks the text before the query 
 ### A numeric text with a comma <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/expected_output.txt#L46"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```text
-| sample.echo_amount of text that is not a number: invalid sample.echo_amount: parameter $1 could not be written: "12,50" is not a numeric value (constraint: None, violated: no hinted constraint)
+| sample.get_amount of text that is not a number: invalid sample.get_amount: parameter $1 could not be written: "12,50" is not a numeric value (constraint: None, violated: no hinted constraint)
 ```
 
 The texts that the codec accepts are a sign, digits with one optional `.`, an optional exponent such as `e-3`, and `NaN`, `Infinity` and `-Infinity`. An `Invalid` error can also come from a rule of the schema, so check a text from a request in the controller when you want your own message for it.
@@ -153,13 +173,21 @@ A timeout gives `Timeout`, and a pool with no free connection gives `Unavailable
 
 The controller matches each case of the error and picks the status and the text. It matches the constructor of the constraint of a `Conflict`, and it sends no message of an error:
 
-### Answer with the user or the error <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/controllers/user_controller.gleam#L15-L50"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### Answer with the user or the error <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/controllers/user_controller.gleam#L15-L66"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 /// Answers with the email of the user, or with the status and the text of
 /// the error.
-pub fn show(connection: Connection, id: Int) -> Response {
-  case find(connection, id) {
+///
+/// ```gleam
+/// import app/controllers/user_controller.{show}
+///
+/// pub fn example(id, connection) {
+///   show(id, connection)
+/// }
+/// ```
+pub fn show(id: Int, connection: Connection) -> Response {
+  case find(id, connection) {
     Ok(found) -> text_response(200, found.email)
     Error(error) -> error_response(error)
   }
@@ -167,8 +195,16 @@ pub fn show(connection: Connection, id: Int) -> Response {
 
 /// Creates a user and answers with the email, or with a 409 when the email
 /// is taken.
-pub fn create(connection: Connection, email: String) -> Response {
-  case user.create(connection, email, None) {
+///
+/// ```gleam
+/// import app/controllers/user_controller.{create}
+///
+/// pub fn example(email, connection) {
+///   create(email, connection)
+/// }
+/// ```
+pub fn create(email: String, connection: Connection) -> Response {
+  case user.create(email, None, connection) {
     Ok(created) -> text_response(201, created.email)
     Error(error) -> error_response(error)
   }

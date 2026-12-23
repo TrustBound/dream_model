@@ -1,12 +1,19 @@
 //// PostgreSQL's `pretty_format_node_dump` (src/backend/nodes/print.c,
 //// lines 151 to 245 in PostgreSQL 16, 17, 18 and 19), for the tests of
-//// `dream_model/postgres/node_dump`: it breaks node text into the lines
+//// `dream_model/internal/postgres/node_dump`: it breaks node text into the lines
 //// that a LOG notice holds with `debug_pretty_print=on`.
 
-import dream_model/postgres/node_dump.{indent_step, line_length, widest_indent}
 import gleam/bit_array.{byte_size}
 import gleam/int.{max, min}
 import gleam/string.{repeat}
+
+// Independent PostgreSQL pretty-printer limits from print.c. The fixture
+// must not take its expected layout from the decoder being checked.
+const line_length = 78
+
+const indent_step = 3
+
+const widest_indent = 60
 
 /// The lines so far, the line that is not ended yet (with its indent), and
 /// the indent level.

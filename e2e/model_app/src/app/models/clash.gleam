@@ -13,7 +13,7 @@ import gleam/option.{type Option}
 
 /// The tables that the functions of this module read and write, the
 /// types that they use, and the fingerprint of their schema when dream_model
-/// generated the module. Give it to `boot_check.check_schema` when the
+/// generated the module. Give it to `boot_check.validate_schema` when the
 /// application starts, to stop with a clear message when the schema changed
 /// after the generation.
 pub const schema_fingerprint =
@@ -26,13 +26,22 @@ pub const schema_fingerprint =
 
 /// A row of returning.sql.
 pub type Connection {
+  /// One row returned by returning.sql.
   Connection(field: Int, success: String)
 }
 
 /// Generated from parameter.sql.
+///
+/// ```gleam
+/// import app/models/clash.{parameter}
+///
+/// pub fn example(int, connection) {
+///   parameter(int, connection)
+/// }
+/// ```
 pub fn parameter(
-  connection: pool.Connection,
   int: Int,
+  connection: pool.Connection,
 ) -> Result(Option(Int), Error(PostgresError)) {
   query("select $1::int as total")
   |> named("clash.parameter")
@@ -41,6 +50,14 @@ pub fn parameter(
 }
 
 /// Generated from returning.sql.
+///
+/// ```gleam
+/// import app/models/clash.{returning}
+///
+/// pub fn example(connection) {
+///   returning(connection)
+/// }
+/// ```
 pub fn returning(
   connection: pool.Connection,
 ) -> Result(Connection, Error(PostgresError)) {
@@ -49,16 +66,18 @@ pub fn returning(
   |> one(connection_row(), connection)
 }
 
-fn connection_row() -> Row(Connection) {
-  use field <- column(codec.int)
-  use success <- column(text)
-  row(Connection(field:, success:))
-}
-
 /// The check of each query of this module. Give the checks of every
-/// model to `boot_check.verify_queries` when the application starts. It runs
+/// model to `boot_check.validate_queries` when the application starts. It runs
 /// no query. It stops with a message that names the query and the column
 /// when a query no longer fits the schema.
+///
+/// ```gleam
+/// import app/models/clash.{queries}
+///
+/// pub fn example() {
+///   queries()
+/// }
+/// ```
 pub fn queries() -> List(QueryCheck) {
   [
     query("select $1::int as total")
@@ -69,4 +88,10 @@ pub fn queries() -> List(QueryCheck) {
       |> named("clash.returning")
       |> query_check(connection_row()),
   ]
+}
+
+fn connection_row() -> Row(Connection) {
+  use field <- column(codec.int)
+  use success <- column(text)
+  row(Connection(field:, success:))
 }

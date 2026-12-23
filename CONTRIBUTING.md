@@ -8,7 +8,13 @@ Run `sh scripts/e2e-packages.sh` before the tests. It puts the dream_model of th
 
 To use a newer commit of dream_postgres, change the `ref` in both `gleam.toml` files. Then run `gleam deps update dream_postgres` here and in `e2e/model_app`.
 
-When the packages are on Hex, replace each git dependency with its Hex version and remove this section.
+When the packages are on Hex, update the end-to-end app and the matching snippets too.
+
+## Check the release dependencies
+
+The release branch pins Dream Postgres 3 and the development checker, Dream Quality, to full Git commits. CI compares the Git sources in the root manifest and lock, then runs the complete Dream Standards checks. For a pull request, give the checker the metadata file with `--pull-request` and the destination with `--base`. A release branch as the source of a pull request into `main` does not authorize Git dependencies.
+
+Before merging into `main`, replace the pins with measured Hex ranges, refresh the lock and Rangefinder reports, and run the checks again.
 
 ## Run the tests
 

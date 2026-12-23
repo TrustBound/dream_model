@@ -6,7 +6,7 @@
 //// `create` drops and creates both databases on a server, so each test
 //// run starts from the same state.
 
-import dream_postgres/error.{describe_error as describe_database_error}
+import dream_postgres/error.{format_error as describe_database_error}
 import dream_postgres/query.{run_sql}
 import fixtures/servers.{close, connect, database_name, default_database}
 import gleam/result.{map_error, try}
