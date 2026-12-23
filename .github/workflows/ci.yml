@@ -49,10 +49,10 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: build/packages
-          key: gleam-packages-${{ runner.os }}-gleam${{ env.GLEAM_VERSION }}-otp${{ env.OTP_VERSION }}-${{ hashFiles('gleam.toml', 'manifest.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: gleam-packages-locked-${{ runner.os }}-gleam${{ env.GLEAM_VERSION }}-otp${{ env.OTP_VERSION }}-${{ hashFiles('gleam.toml', 'manifest.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            gleam-packages-${{ runner.os }}-gleam${{ env.GLEAM_VERSION }}-otp${{ env.OTP_VERSION }}-${{ hashFiles('gleam.toml', 'manifest.toml') }}-
-            gleam-packages-${{ runner.os }}-gleam${{ env.GLEAM_VERSION }}-otp${{ env.OTP_VERSION }}-
+            gleam-packages-locked-${{ runner.os }}-gleam${{ env.GLEAM_VERSION }}-otp${{ env.OTP_VERSION }}-${{ hashFiles('gleam.toml', 'manifest.toml') }}-
+          # Partial downloads from another lock can shadow the requested sources.
 
       - name: Install Erlang and Gleam
         uses: erlef/setup-beam@v1
@@ -77,10 +77,10 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: build/e2e/model_app/build/packages
-          key: e2e-packages-${{ runner.os }}-gleam${{ env.GLEAM_VERSION }}-otp${{ env.OTP_VERSION }}-${{ hashFiles('e2e/model_app/gleam.toml', 'e2e/model_app/manifest.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: e2e-packages-locked-${{ runner.os }}-gleam${{ env.GLEAM_VERSION }}-otp${{ env.OTP_VERSION }}-${{ hashFiles('e2e/model_app/gleam.toml', 'e2e/model_app/manifest.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            e2e-packages-${{ runner.os }}-gleam${{ env.GLEAM_VERSION }}-otp${{ env.OTP_VERSION }}-${{ hashFiles('e2e/model_app/gleam.toml', 'e2e/model_app/manifest.toml') }}-
-            e2e-packages-${{ runner.os }}-gleam${{ env.GLEAM_VERSION }}-otp${{ env.OTP_VERSION }}-
+            e2e-packages-locked-${{ runner.os }}-gleam${{ env.GLEAM_VERSION }}-otp${{ env.OTP_VERSION }}-${{ hashFiles('e2e/model_app/gleam.toml', 'e2e/model_app/manifest.toml') }}-
+          # Partial downloads from another lock can shadow the requested sources.
 
       - name: Download the packages of the end-to-end app
         # scripts/e2e-packages.sh puts the dream_model of this checkout into
@@ -184,14 +184,14 @@ jobs:
           echo "color=$color" >> "$GITHUB_OUTPUT"
 
       - name: Save Gleam packages
-        if: always() && steps.gleam-packages.outputs.cache-primary-key != ''
+        if: success() && steps.gleam-packages.outputs.cache-primary-key != ''
         uses: actions/cache/save@v4
         with:
           path: build/packages
           key: ${{ steps.gleam-packages.outputs.cache-primary-key }}
 
       - name: Save the packages of the end-to-end app
-        if: always() && steps.e2e-packages.outputs.cache-primary-key != ''
+        if: success() && steps.e2e-packages.outputs.cache-primary-key != ''
         uses: actions/cache/save@v4
         with:
           path: build/e2e/model_app/build/packages
