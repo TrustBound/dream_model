@@ -1,261 +1,218 @@
-//// Tests for `dream_model/postgres/catalog`, on the attack database.
+//// Verify the effects of catalog facts through real SQL. Every example
+//// also checks that cache reuse preserves the public decision.
 
-import dream_model/postgres/catalog.{Attribute, Domain, Function}
-import dream_postgres/codec
-import dream_postgres/pool.{type Connection}
-import dream_postgres/query.{all, query}
-import dream_postgres/row.{type Row, column, row}
+import dream_model/decision.{
+  BeforeTrigger, CheckConstraint, ColumnAllowsNull, ColumnIsNotNull,
+  CountAggregate, DomainNotNull, GeneratedColumnUsesIt, NotNullInSchema,
+  PartitionKey, RelationNotTable, RowLevelSecurity, StoredIntoNullableColumn,
+  Table,
+}
+import dream_model/explanation.{
+  type Analysis, load_explanation, start_session, stop_session,
+}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, it}
 import fixtures/attack_database.{database}
-import fixtures/servers.{close, connect}
-import gleam/int.{compare}
-import gleam/list.{key_find, sort}
-import gleam/result.{replace, try, unwrap}
-import gleam/string.{join}
+import fixtures/servers.{url}
+import gleam/list.{map}
 
 pub fn tests(version: Int) -> TestSuite {
-  describe("dream_model/postgres/catalog", [
+  describe("Catalog decisions exposed to callers", [
     catalog_case(
-      "get_relation returns the relation kind",
+      "a base table supplies a required column",
       version,
-      fn(catalog, oids) {
-        catalog.get_relation(catalog, oid_of(oids, "users"))
-        |> result.map(fn(relation) { relation.kind })
+      "select email from users",
+      fn(info) {
+        let assert [c] = info.columns
+        #(c.origin, c.reason)
       },
-      Ok("r"),
+      #(Table, NotNullInSchema),
     ),
     catalog_case(
-      "get_relation returns the quoted schema and name",
+      "schema and relation name",
       version,
-      fn(catalog, oids) {
-        catalog.get_relation(catalog, oid_of(oids, "users"))
-        |> result.map(fn(relation) { relation.name })
+      "select email from users",
+      fn(info) { info.relations },
+      ["public.users"],
+    ),
+    catalog_case(
+      "the second users column has the text OID",
+      version,
+      "select * from users",
+      fn(info) {
+        let assert [_, c, ..] = info.columns
+        #(c.name, c.type_oid, c.not_null)
       },
-      Ok("public.users"),
+      #("email", 25, True),
     ),
     catalog_case(
-      "get_attribute returns a column by its number",
+      "a domain column allows a null result",
       version,
-      fn(catalog, oids) {
-        catalog.get_relation(catalog, oid_of(oids, "users"))
-        |> try(catalog.get_attribute(_, 2))
+      "select email from contacts",
+      fn(info) {
+        let assert [c] = info.columns
+        c.reason
       },
-      Ok(Attribute(2, "email", True, 25, False)),
+      ColumnAllowsNull,
     ),
     catalog_case(
-      "get_attribute_by_name returns a column by its name",
+      "the inherited column is required in every descendant",
       version,
-      fn(catalog, oids) {
-        catalog.get_relation(catalog, oid_of(oids, "contacts"))
-        |> try(catalog.get_attribute_by_name(_, "email"))
-        |> result.map(fn(attribute) { attribute.has_domain_type })
-      },
-      Ok(True),
+      "select name from animals",
+      read_reasons,
+      [NotNullInSchema],
     ),
     catalog_case(
-      "a relation holds its child tables",
+      "a child inherits the required name",
       version,
-      fn(catalog, oids) {
-        catalog.get_relation(catalog, oid_of(oids, "animals"))
-        |> result.map(fn(relation) {
-          relation.descendants == [oid_of(oids, "dogs")]
-        })
-      },
-      Ok(True),
+      "select name, bark from dogs",
+      read_reasons,
+      [NotNullInSchema, ColumnAllowsNull],
     ),
     catalog_case(
-      "the child tables are loaded too",
+      "both referenced columns of a check",
       version,
-      fn(catalog, oids) {
-        catalog.get_relation(catalog, oid_of(oids, "dogs"))
-        |> result.map(fn(relation) { relation.kind })
-      },
-      Ok("r"),
+      "insert into checked(id,code,other) values ($1,$2,$3)",
+      read_inputs,
+      [ColumnIsNotNull, CheckConstraint, CheckConstraint],
     ),
     catalog_case(
-      "a relation holds the columns of its CHECK constraints",
+      "the row BEFORE trigger blocks an optional parameter",
       version,
-      fn(catalog, oids) {
-        catalog.get_relation(catalog, oid_of(oids, "checked"))
-        |> result.map(fn(relation) { sort(relation.check_columns, compare) })
-      },
-      Ok([2, 3]),
+      "insert into users(nickname) values ($1)",
+      read_inputs,
+      [BeforeTrigger],
     ),
     catalog_case(
-      "a relation says when it has a BEFORE trigger",
+      "row level security applies",
       version,
-      fn(catalog, oids) {
-        catalog.get_relation(catalog, oid_of(oids, "users"))
-        |> result.map(fn(relation) { relation.has_before_trigger })
-      },
-      Ok(True),
+      "insert into secured(note) values ($1)",
+      read_inputs,
+      [RowLevelSecurity],
     ),
     catalog_case(
-      "a relation says when it has row-level security",
+      "a column with a NOT NULL domain",
       version,
-      fn(catalog, oids) {
-        catalog.get_relation(catalog, oid_of(oids, "secured"))
-        |> result.map(fn(relation) { relation.has_row_security })
-      },
-      Ok(True),
+      "insert into contacts(email,note) values ($1,$2)",
+      read_inputs,
+      [DomainNotNull, StoredIntoNullableColumn],
     ),
     catalog_case(
-      "get_domain returns the rules of a domain used by a loaded column",
+      "ordinary text has no domain constraint",
       version,
-      fn(catalog, oids) {
-        catalog.get_domain(catalog, oid_of(oids, "strict_text"))
-      },
-      Ok(Domain(not_null: True, has_check: False)),
+      "insert into contacts(note) values ($1)",
+      read_inputs,
+      [StoredIntoNullableColumn],
     ),
     catalog_case(
-      "get_domain returns an error for a loaded type that is not a domain",
+      "whole row check",
       version,
-      fn(catalog, _oids) { catalog.get_domain(catalog, 25) },
-      Error(Nil),
+      "insert into whole_checked(note) values ($1)",
+      read_inputs,
+      [CheckConstraint],
     ),
     catalog_case(
-      "a whole-row CHECK and a CHECK without a column give the column 0",
+      "check naming no columns",
       version,
-      fn(catalog, oids) {
-        ["whole_checked", "free_checked"]
-        |> list.map(fn(name) {
-          catalog.get_relation(catalog, oid_of(oids, name))
-          |> result.map(fn(relation) { relation.check_columns })
-        })
-      },
-      [Ok([0]), Ok([0])],
+      "insert into free_checked(note) values ($1)",
+      read_inputs,
+      [CheckConstraint],
     ),
     catalog_case(
-      "a partitioned table holds its key columns, 0 for an expression",
+      "a partitioned table uses this key column",
       version,
-      fn(catalog, oids) {
-        ["keyed", "keyed_expression", "users"]
-        |> list.map(fn(name) {
-          catalog.get_relation(catalog, oid_of(oids, name))
-          |> result.map(fn(relation) { relation.partition_key_columns })
-        })
-      },
-      [Ok([2]), Ok([0]), Ok([])],
+      "insert into keyed(kind) values ($1)",
+      read_inputs,
+      [PartitionKey],
     ),
     catalog_case(
-      "a relation holds the columns that its generated columns use",
+      "an expression partition key can depend on the input",
       version,
-      fn(catalog, oids) {
-        catalog.get_relation(catalog, oid_of(oids, "gen_from"))
-        |> result.map(fn(relation) { relation.generated_sources })
-      },
-      Ok([2]),
+      "insert into keyed_expression(kind) values ($1)",
+      read_inputs,
+      [PartitionKey],
     ),
     catalog_case(
-      "only row-level BEFORE and INSTEAD OF triggers count",
+      "a generated field depends on the input",
       version,
-      fn(catalog, oids) {
-        ["statement_triggered", "after_triggered", "iot_view"]
-        |> list.map(fn(name) {
-          catalog.get_relation(catalog, oid_of(oids, name))
-          |> result.map(fn(relation) { relation.has_before_trigger })
-        })
-      },
-      [Ok(False), Ok(False), Ok(True)],
+      "insert into gen_from(a) values ($1)",
+      read_inputs,
+      [GeneratedColumnUsesIt],
     ),
     catalog_case(
-      "get_function returns the name and schema of a function",
+      "ignore statement triggers",
       version,
-      fn(catalog, _oids) { catalog.get_function(catalog, 2803) },
-      Ok(Function("count", "pg_catalog", False)),
+      "insert into statement_triggered(note) values ($1)",
+      read_inputs,
+      [StoredIntoNullableColumn],
     ),
     catalog_case(
-      "get_function says that the varchar length coercion is one",
+      "ignore AFTER triggers",
       version,
-      fn(catalog, _oids) { catalog.get_function(catalog, 669) },
-      Ok(Function("varchar", "pg_catalog", True)),
+      "insert into after_triggered(note) values ($1)",
+      read_inputs,
+      [StoredIntoNullableColumn],
     ),
     catalog_case(
-      "get_relation returns an error for a relation that was not loaded",
+      "INSTEAD OF view is not a table",
       version,
-      fn(catalog, _oids) {
-        catalog.get_relation(catalog, 1)
-        |> replace(Nil)
-      },
-      Error(Nil),
+      "insert into iot_view(note) values ($1)",
+      read_inputs,
+      [RelationNotTable("v")],
     ),
     catalog_case(
-      "version returns the server version",
+      "recognize pg_catalog count",
       version,
-      fn(catalog, _oids) { catalog.version(catalog) },
+      "select pg_catalog.count(*) as total from users",
+      read_reasons,
+      [CountAggregate],
+    ),
+    catalog_case(
+      "varchar length coercion preserves nullability",
+      version,
+      "insert into sized(label) values ($1::varchar(10))",
+      read_inputs,
+      [StoredIntoNullableColumn],
+    ),
+    catalog_case(
+      "the server major is part of each explanation",
+      version,
+      "select 1 as id",
+      fn(info) { info.postgres_version },
       version,
     ),
   ])
 }
 
-const names = [
-  #("users", "users"),
-  #("contacts", "contacts"),
-  #("animals", "animals"),
-  #("dogs", "dogs"),
-  #("checked", "checked"),
-  #("secured", "secured"),
-  #("keyed", "keyed"),
-  #("keyed_expression", "keyed_expression"),
-  #("whole_checked", "whole_checked"),
-  #("free_checked", "free_checked"),
-  #("gen_from", "gen_from"),
-  #("statement_triggered", "statement_triggered"),
-  #("after_triggered", "after_triggered"),
-  #("iot_view", "iot_view"),
-]
+fn read_reasons(info: Analysis) {
+  map(info.columns, fn(c) { c.reason })
+}
 
-fn oid_of(oids: List(#(String, Int)), name: String) -> Int {
-  key_find(oids, name) |> unwrap(0)
+fn read_inputs(info: Analysis) {
+  map(info.parameters, fn(p) { p.reason })
 }
 
 fn catalog_case(
   name: String,
   version: Int,
-  read: fn(catalog.Catalog, List(#(String, Int))) -> a,
+  sql: String,
+  read: fn(Analysis) -> a,
   expected: a,
 ) {
   it(name, fn() {
     // Arrange
-    let connection = connect(version, database())
-    let oids = read_oids(connection)
-    let relations =
-      names
-      |> list.map(fn(pair) { oid_of(oids, pair.0) })
-
+    let assert Ok(session) = start_session(url(version, database()))
     // Act
-    let assert Ok(loaded) =
-      catalog.load(catalog.new(version), connection, relations, [2803, 669], [
-        25,
-      ])
-    let assert Ok(loaded) =
-      catalog.load(loaded, connection, relations, [2803, 669], [])
-    close(connection)
-
+    let assert Ok(#(first, next)) = load_explanation(sql, session)
+    let assert Ok(#(cached, _)) = load_explanation(sql, next)
+    stop_session(session)
     // Assert
-    read(loaded, oids)
+    #(read(first), cached)
     |> should
-    |> be_equal(expected)
-    |> or_fail_with("Expected the catalog fact")
-  })
-}
-
-fn read_oids(connection: Connection) -> List(#(String, Int)) {
-  let assert Ok(rows) =
-    query(
-      "select relname::text, oid from pg_class where relname in ("
-      <> list.map(names, fn(pair) { "'" <> pair.0 <> "'" })
-      |> join(", ")
-      <> ") union all select 'strict_text', 'strict_text'::regtype::oid",
+    |> be_equal(#(expected, first))
+    |> or_fail_with(
+      "Expected identical decisions before and after catalog reuse",
     )
-    |> all(name_and_oid(), connection)
-  rows
-}
-
-fn name_and_oid() -> Row(#(String, Int)) {
-  use name <- column(codec.text)
-  use oid <- column(codec.int)
-  row(#(name, oid))
+  })
 }

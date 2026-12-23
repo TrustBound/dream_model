@@ -17,6 +17,9 @@ jobs:
   test:
     name: Build & Test
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       coverage_message: ${{ steps.coverage_badge.outputs.message }}
       coverage_color: ${{ steps.coverage_badge.outputs.color }}
@@ -24,6 +27,19 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Read current review metadata
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          mkdir -p build
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '{title, body, labels}' > build/pull_request.json
 
       # Keep downloaded packages between runs, so gleam does not ask the Hex
       # API to resolve versions on every run. The key is unique per run; the
@@ -81,10 +97,10 @@ jobs:
           end.'
 
       - name: Check code format
-        run: gleam format --check src test
+        run: gleam format --check src test dev e2e/model_app/src e2e/model_app/test
 
       - name: Build project
-        run: gleam build
+        run: gleam build --warnings-as-errors
 
       - name: Start the PostgreSQL servers
         # One server for each supported major version, 16 to 19, because
@@ -112,6 +128,22 @@ jobs:
 
       - name: Check docs code blocks against tested snippets
         run: gleam run -m dream_snippets
+
+      - name: Check the complete Dream Standards package
+        env:
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -- check --all --exceptions --numbers --branch="$BRANCH"
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            set -- "$@" --pull-request=build/pull_request.json
+          fi
+          if [ -n "$BASE" ] && [ "$BASE" != 0000000000000000000000000000000000000000 ]; then
+            set -- "$@" --base="$BASE"
+          elif [ "$BRANCH" != main ]; then
+            set -- "$@" --base=origin/main
+          fi
+          gleam run -m our_standards -- "$@"
 
       - name: Read coverage for the badge
         # Runs on every event, so a pull request also shows that the JSON

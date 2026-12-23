@@ -1,17 +1,17 @@
-//// Tests for `dream_model/generator/fingerprint`: the boot check of
+//// Tests for `dream_model/internal/generator/fingerprint`: the boot check of
 //// dream_postgres accepts the hash that the generator writes.
 
-import dream_model/generator/fingerprint
-import dream_model/nullability.{close, connect}
-import dream_postgres/boot_check.{SchemaFingerprint, check_schema}
+import dream_postgres/boot_check.{
+  SchemaFingerprint, load_schema_fingerprint, validate_schema,
+}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
-import fixtures/model_database.{url}
-import fixtures/servers
+import fixtures/model_database.{database}
+import fixtures/servers.{close, connect}
 
 pub fn tests(version: Int) -> TestSuite {
-  describe("dream_model/generator/fingerprint", [
+  describe("dream_model/internal/generator/fingerprint", [
     group("compute", [
       it("gives a hash that the boot check accepts for two tables", fn() {
         // Arrange
@@ -85,9 +85,9 @@ fn check_at_boot(
   tables: List(String),
   types: List(String),
 ) -> Result(Nil, Nil) {
-  let assert Ok(analyzer) = connect(url(version))
-  let found = fingerprint.compute(analyzer, tables, types)
-  close(analyzer)
+  let connection = connect(version, database())
+  let found = load_schema_fingerprint(tables, types, connection)
+  close(connection)
   case found {
     Error(_) -> Error(Nil)
     Ok(hash) -> check_hash(version, tables, types, hash)
@@ -100,12 +100,15 @@ fn check_hash(
   types: List(String),
   hash: String,
 ) -> Result(Nil, Nil) {
-  let connection = servers.connect(version, model_database.database())
+  let connection = connect(version, database())
   let checked =
-    check_schema(connection, [
-      SchemaFingerprint(module: "app/models/test", tables:, types:, hash:),
-    ])
-  servers.close(connection)
+    validate_schema(
+      [
+        SchemaFingerprint(module: "app/models/test", tables:, types:, hash:),
+      ],
+      connection,
+    )
+  close(connection)
   case checked {
     Ok(Nil) -> Ok(Nil)
     Error(_) -> Error(Nil)

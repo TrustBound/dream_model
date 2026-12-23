@@ -34,7 +34,7 @@ import gleam/time/timestamp.{type Timestamp}
 
 /// The tables that the functions of this module read and write, the
 /// types that they use, and the fingerprint of their schema when dream_model
-/// generated the module. Give it to `boot_check.check_schema` when the
+/// generated the module. Give it to `boot_check.validate_schema` when the
 /// application starts, to stop with a clear message when the schema changed
 /// after the generation.
 pub const schema_fingerprint =
@@ -49,11 +49,12 @@ pub const schema_fingerprint =
       "public.odd_label",
       "public.place",
     ],
-    hash: "265c62f808f544fd74598e6986dea01d83b0193607cad9d3609af43a8b36567d",
+    hash: "082aa33bd29685397d660ac81efdd6b10c6deaf63534d5fe297a3f2d8096df59",
   )
 
 /// A row of composites.sql.
 pub type Composites {
+  /// One row returned by composites.sql.
   Composites(
     empty_home: Option(Address),
     no_home: Option(Address),
@@ -64,8 +65,9 @@ pub type Composites {
   )
 }
 
-/// A row of echo_edges.sql and edges.sql.
+/// A row of edges.sql and get_edges.sql.
 pub type Edges {
+  /// One row returned by edges.sql and get_edges.sql.
   Edges(
     nil_uuid: Uuid,
     max_uuid: Uuid,
@@ -111,6 +113,7 @@ pub type Edges {
 
 /// A row of get.sql.
 pub type Oddity {
+  /// One row returned by get.sql.
   Oddity(
     id: Int,
     odd: Option(OddLabel),
@@ -131,6 +134,14 @@ pub type Oddity {
 }
 
 /// Generated from composites.sql.
+///
+/// ```gleam
+/// import app/models/oddity.{composites}
+///
+/// pub fn example(connection) {
+///   composites(connection)
+/// }
+/// ```
 pub fn composites(
   connection: Connection,
 ) -> Result(Composites, Error(PostgresError)) {
@@ -150,146 +161,15 @@ pub fn composites(
   |> one(composites_row(), connection)
 }
 
-/// Generated from echo_edges.sql.
-pub fn echo_edges(
-  connection: Connection,
-  nil_uuid: Uuid,
-  max_uuid: Uuid,
-  document: Json,
-  raw_document: Json,
-  everything: Range(Int),
-  up_to_five: Range(Int),
-  nothing: Range(Int),
-  point_range: Range(String),
-  longest: Interval,
-  mixed: Interval,
-  all_v4: IpNetwork,
-  all_v6: IpNetwork,
-  last_v6: IpNetwork,
-  mapped: IpNetwork,
-  no_words: TsVector,
-  last_word: TsVector,
-  deep_query: TsQuery,
-  no_bits: BitArray,
-  one_bit: BitArray,
-  long_bits: BitArray,
-  least_money: Int,
-  first_row: Tid,
-  no_lsn: Int,
-  last_lsn: Int,
-  last_xid: Int,
-  far_point: Point,
-  empty_circle: Circle,
-  one_point: Polygon,
-  open_path: Path,
-  offset_time: TimeWithOffset,
-  pairs: Dict(String, Option(String)),
-  empty_pairs: Dict(String, Option(String)),
-  no_spans: List(Range(Int)),
-  spans: List(Range(Int)),
-  amounts: List(Range(String)),
-  odd: OddLabel,
-  odds: List(Option(OddLabel)),
-  name_text: String,
-  tree: String,
-) -> Result(Edges, Error(PostgresError)) {
-  query(
-    "select
-  $1::uuid as nil_uuid,
-  $2::uuid as max_uuid,
-  $3::jsonb as document,
-  $4::json as raw_document,
-  $5::int4range as everything,
-  $6::int4range as up_to_five,
-  $7::int4range as nothing,
-  $8::numrange as point_range,
-  $9::interval as longest,
-  $10::interval as mixed,
-  $11::cidr as all_v4,
-  $12::cidr as all_v6,
-  $13::inet as last_v6,
-  $14::inet as mapped,
-  $15::tsvector as no_words,
-  $16::tsvector as last_word,
-  $17::tsquery as deep_query,
-  $18::varbit as no_bits,
-  $19::varbit as one_bit,
-  $20::varbit as long_bits,
-  $21::money as least_money,
-  $22::tid as first_row,
-  $23::pg_lsn as no_lsn,
-  $24::pg_lsn as last_lsn,
-  $25::xid8 as last_xid,
-  $26::point as far_point,
-  $27::circle as empty_circle,
-  $28::polygon as one_point,
-  $29::path as open_path,
-  $30::timetz as offset_time,
-  $31::hstore as pairs,
-  $32::hstore as empty_pairs,
-  $33::int4multirange as no_spans,
-  $34::int4multirange as spans,
-  $35::nummultirange as amounts,
-  $36::odd_label as odd,
-  $37::odd_label[] as odds,
-  $38::citext as name_text,
-  $39::ltree as tree",
-  )
-  |> named("oddity.echo_edges")
-  |> parameter(uuid, nil_uuid)
-  |> parameter(uuid, max_uuid)
-  |> parameter(jsonb, document)
-  |> parameter(json, raw_document)
-  |> parameter(range(int), everything)
-  |> parameter(range(int), up_to_five)
-  |> parameter(range(int), nothing)
-  |> parameter(range(numeric), point_range)
-  |> parameter(interval, longest)
-  |> parameter(interval, mixed)
-  |> parameter(ip_network, all_v4)
-  |> parameter(ip_network, all_v6)
-  |> parameter(ip_network, last_v6)
-  |> parameter(ip_network, mapped)
-  |> parameter(text_search_vector, no_words)
-  |> parameter(text_search_vector, last_word)
-  |> parameter(text_search_query, deep_query)
-  |> parameter(bit_string, no_bits)
-  |> parameter(bit_string, one_bit)
-  |> parameter(bit_string, long_bits)
-  |> parameter(money, least_money)
-  |> parameter(tid, first_row)
-  |> parameter(log_sequence_number, no_lsn)
-  |> parameter(log_sequence_number, last_lsn)
-  |> parameter(transaction_id, last_xid)
-  |> parameter(point, far_point)
-  |> parameter(circle, empty_circle)
-  |> parameter(polygon, one_point)
-  |> parameter(path, open_path)
-  |> parameter(time_with_offset, offset_time)
-  |> parameter(hstore(), pairs)
-  |> parameter(hstore(), empty_pairs)
-  |> parameter(multirange(int), no_spans)
-  |> parameter(multirange(int), spans)
-  |> parameter(multirange(numeric), amounts)
-  |> parameter(odd_label_codec(), odd)
-  |> parameter(array(nullable(odd_label_codec())), odds)
-  |> parameter(text, name_text)
-  |> parameter(label_path, tree)
-  |> one(edges_row(), connection)
-}
-
-/// Generated from echo_odd.sql.
-pub fn echo_odd(
-  connection: Connection,
-  odd: OddLabel,
-) -> Result(OddLabel, Error(PostgresError)) {
-  query("select $1::odd_label as odd")
-  |> named("oddity.echo_odd")
-  |> parameter(odd_label_codec(), odd)
-  |> one(single(odd_label_codec()), connection)
-}
-
 /// Generated from edges.sql.
+///
+/// ```gleam
+/// import app/models/oddity.{edges}
+///
+/// pub fn example(connection) {
+///   edges(connection)
+/// }
+/// ```
 pub fn edges(connection: Connection) -> Result(Edges, Error(PostgresError)) {
   query(
     "select
@@ -340,9 +220,17 @@ pub fn edges(connection: Connection) -> Result(Edges, Error(PostgresError)) {
 }
 
 /// Generated from get.sql.
+///
+/// ```gleam
+/// import app/models/oddity.{get}
+///
+/// pub fn example(id, connection) {
+///   get(id, connection)
+/// }
+/// ```
 pub fn get(
-  connection: Connection,
   id: Int,
+  connection: Connection,
 ) -> Result(Oddity, Error(PostgresError)) {
   query(
     "select
@@ -355,29 +243,224 @@ from oddities where id = $1",
   |> one(oddity_row(), connection)
 }
 
-/// Generated from infinite_days.sql.
-pub fn infinite_days(
+/// Generated from get_edges.sql.
+///
+/// ```gleam
+/// import app/models/oddity.{get_edges}
+///
+/// pub fn example(nil_uuid, max_uuid, document, raw_document, everything, up_to_five, nothing, point_range, longest, mixed, all_v4, all_v6, last_v6, mapped, no_words, last_word, deep_query, no_bits, one_bit, long_bits, least_money, first_row, no_lsn, last_lsn, last_xid, far_point, empty_circle, one_point, open_path, offset_time, pairs, empty_pairs, no_spans, spans, amounts, odd, odds, name_text, tree, connection) {
+///   get_edges(nil_uuid, max_uuid, document, raw_document, everything, up_to_five, nothing, point_range, longest, mixed, all_v4, all_v6, last_v6, mapped, no_words, last_word, deep_query, no_bits, one_bit, long_bits, least_money, first_row, no_lsn, last_lsn, last_xid, far_point, empty_circle, one_point, open_path, offset_time, pairs, empty_pairs, no_spans, spans, amounts, odd, odds, name_text, tree, connection)
+/// }
+/// ```
+pub fn get_edges(
+  nil_uuid: Uuid,
+  max_uuid: Uuid,
+  document: Json,
+  raw_document: Json,
+  everything: Range(Int),
+  up_to_five: Range(Int),
+  nothing: Range(Int),
+  point_range: Range(String),
+  longest: Interval,
+  mixed: Interval,
+  all_v4: IpNetwork,
+  all_v6: IpNetwork,
+  last_v6: IpNetwork,
+  mapped: IpNetwork,
+  no_words: TsVector,
+  last_word: TsVector,
+  deep_query: TsQuery,
+  no_bits: BitArray,
+  one_bit: BitArray,
+  long_bits: BitArray,
+  least_money: Int,
+  first_row: Tid,
+  no_lsn: Int,
+  last_lsn: Int,
+  last_xid: Int,
+  far_point: Point,
+  empty_circle: Circle,
+  one_point: Polygon,
+  open_path: Path,
+  offset_time: TimeWithOffset,
+  pairs: Dict(String, Option(String)),
+  empty_pairs: Dict(String, Option(String)),
+  no_spans: List(Range(Int)),
+  spans: List(Range(Int)),
+  amounts: List(Range(String)),
+  odd: OddLabel,
+  odds: List(Option(OddLabel)),
+  name_text: String,
+  tree: String,
+  connection: Connection,
+) -> Result(Edges, Error(PostgresError)) {
+  query(
+    "select
+  $1::uuid as nil_uuid,
+  $2::uuid as max_uuid,
+  $3::jsonb as document,
+  $4::json as raw_document,
+  $5::int4range as everything,
+  $6::int4range as up_to_five,
+  $7::int4range as nothing,
+  $8::numrange as point_range,
+  $9::interval as longest,
+  $10::interval as mixed,
+  $11::cidr as all_v4,
+  $12::cidr as all_v6,
+  $13::inet as last_v6,
+  $14::inet as mapped,
+  $15::tsvector as no_words,
+  $16::tsvector as last_word,
+  $17::tsquery as deep_query,
+  $18::varbit as no_bits,
+  $19::varbit as one_bit,
+  $20::varbit as long_bits,
+  $21::money as least_money,
+  $22::tid as first_row,
+  $23::pg_lsn as no_lsn,
+  $24::pg_lsn as last_lsn,
+  $25::xid8 as last_xid,
+  $26::point as far_point,
+  $27::circle as empty_circle,
+  $28::polygon as one_point,
+  $29::path as open_path,
+  $30::timetz as offset_time,
+  $31::hstore as pairs,
+  $32::hstore as empty_pairs,
+  $33::int4multirange as no_spans,
+  $34::int4multirange as spans,
+  $35::nummultirange as amounts,
+  $36::odd_label as odd,
+  $37::odd_label[] as odds,
+  $38::citext as name_text,
+  $39::ltree as tree",
+  )
+  |> named("oddity.get_edges")
+  |> parameter(uuid, nil_uuid)
+  |> parameter(uuid, max_uuid)
+  |> parameter(jsonb, document)
+  |> parameter(json, raw_document)
+  |> parameter(range(int), everything)
+  |> parameter(range(int), up_to_five)
+  |> parameter(range(int), nothing)
+  |> parameter(range(numeric), point_range)
+  |> parameter(interval, longest)
+  |> parameter(interval, mixed)
+  |> parameter(ip_network, all_v4)
+  |> parameter(ip_network, all_v6)
+  |> parameter(ip_network, last_v6)
+  |> parameter(ip_network, mapped)
+  |> parameter(text_search_vector, no_words)
+  |> parameter(text_search_vector, last_word)
+  |> parameter(text_search_query, deep_query)
+  |> parameter(bit_string, no_bits)
+  |> parameter(bit_string, one_bit)
+  |> parameter(bit_string, long_bits)
+  |> parameter(money, least_money)
+  |> parameter(tid, first_row)
+  |> parameter(log_sequence_number, no_lsn)
+  |> parameter(log_sequence_number, last_lsn)
+  |> parameter(transaction_id, last_xid)
+  |> parameter(point, far_point)
+  |> parameter(circle, empty_circle)
+  |> parameter(polygon, one_point)
+  |> parameter(path, open_path)
+  |> parameter(time_with_offset, offset_time)
+  |> parameter(hstore(), pairs)
+  |> parameter(hstore(), empty_pairs)
+  |> parameter(multirange(int), no_spans)
+  |> parameter(multirange(int), spans)
+  |> parameter(multirange(numeric), amounts)
+  |> parameter(odd_label_codec(), odd)
+  |> parameter(array(nullable(odd_label_codec())), odds)
+  |> parameter(text, name_text)
+  |> parameter(label_path, tree)
+  |> one(edges_row(), connection)
+}
+
+/// Generated from get_infinite_days.sql.
+///
+/// ```gleam
+/// import app/models/oddity.{get_infinite_days}
+///
+/// pub fn example(connection) {
+///   get_infinite_days(connection)
+/// }
+/// ```
+pub fn get_infinite_days(
   connection: Connection,
 ) -> Result(Range(Date), Error(PostgresError)) {
   query("select '[2020-01-01, infinity)'::daterange as days")
-  |> named("oddity.infinite_days")
+  |> named("oddity.get_infinite_days")
   |> one(single(range(date)), connection)
 }
 
-/// Generated from infinite_periods.sql.
-pub fn infinite_periods(
+/// Generated from get_infinite_periods.sql.
+///
+/// ```gleam
+/// import app/models/oddity.{get_infinite_periods}
+///
+/// pub fn example(connection) {
+///   get_infinite_periods(connection)
+/// }
+/// ```
+pub fn get_infinite_periods(
   connection: Connection,
 ) -> Result(List(Range(Timestamp)), Error(PostgresError)) {
   query(
     "select '{[2020-01-01 00:00:00+00, infinity)}'::tstzmultirange as periods",
   )
-  |> named("oddity.infinite_periods")
+  |> named("oddity.get_infinite_periods")
   |> one(single(multirange(timestamp_with_time_zone)), connection)
 }
 
-/// Generated from insert.sql.
-pub fn insert(
+/// Generated from get_null_value_pairs.sql.
+///
+/// ```gleam
+/// import app/models/oddity.{get_null_value_pairs}
+///
+/// pub fn example(connection) {
+///   get_null_value_pairs(connection)
+/// }
+/// ```
+pub fn get_null_value_pairs(
   connection: Connection,
+) -> Result(Dict(String, Option(String)), Error(PostgresError)) {
+  query("select '\"a\"=>NULL, \"b\"=>\"x\"'::hstore as pairs")
+  |> named("oddity.get_null_value_pairs")
+  |> one(single(hstore()), connection)
+}
+
+/// Generated from get_odd.sql.
+///
+/// ```gleam
+/// import app/models/oddity.{get_odd}
+///
+/// pub fn example(odd, connection) {
+///   get_odd(odd, connection)
+/// }
+/// ```
+pub fn get_odd(
+  odd: OddLabel,
+  connection: Connection,
+) -> Result(OddLabel, Error(PostgresError)) {
+  query("select $1::odd_label as odd")
+  |> named("oddity.get_odd")
+  |> parameter(odd_label_codec(), odd)
+  |> one(single(odd_label_codec()), connection)
+}
+
+/// Generated from insert.sql.
+///
+/// ```gleam
+/// import app/models/oddity.{insert}
+///
+/// pub fn example(odd, odds, many, safe, span, small, network, pairs, spans, amounts, periods, float_spans, home, places, connection) {
+///   insert(odd, odds, many, safe, span, small, network, pairs, spans, amounts, periods, float_spans, home, places, connection)
+/// }
+/// ```
+pub fn insert(
   odd: Option(OddLabel),
   odds: Option(List(Option(OddLabel))),
   many: Option(ManyLabels),
@@ -392,6 +475,7 @@ pub fn insert(
   float_spans: Option(List(Range(Float))),
   home: Option(Address),
   places: Option(List(Place)),
+  connection: Connection,
 ) -> Result(Int, Error(PostgresError)) {
   query(
     "insert into oddities (
@@ -419,31 +503,306 @@ returning id",
   |> one(single(int), connection)
 }
 
-/// Generated from many_labels.sql.
-pub fn many_labels(
+/// Generated from load_labels.sql.
+///
+/// ```gleam
+/// import app/models/oddity.{load_labels}
+///
+/// pub fn example(connection) {
+///   load_labels(connection)
+/// }
+/// ```
+pub fn load_labels(
   connection: Connection,
 ) -> Result(List(ManyLabels), Error(PostgresError)) {
   query("select label from unnest(enum_range(null::many_labels)) as label")
-  |> named("oddity.many_labels")
+  |> named("oddity.load_labels")
   |> all(single(many_labels_codec()), connection)
 }
 
-/// Generated from null_value_pairs.sql.
-pub fn null_value_pairs(
-  connection: Connection,
-) -> Result(Dict(String, Option(String)), Error(PostgresError)) {
-  query("select '\"a\"=>NULL, \"b\"=>\"x\"'::hstore as pairs")
-  |> named("oddity.null_value_pairs")
-  |> one(single(hstore()), connection)
-}
-
-/// Generated from odd_labels.sql.
-pub fn odd_labels(
+/// Generated from load_odd_labels.sql.
+///
+/// ```gleam
+/// import app/models/oddity.{load_odd_labels}
+///
+/// pub fn example(connection) {
+///   load_odd_labels(connection)
+/// }
+/// ```
+pub fn load_odd_labels(
   connection: Connection,
 ) -> Result(List(OddLabel), Error(PostgresError)) {
   query("select label from unnest(enum_range(null::odd_label)) as label")
-  |> named("oddity.odd_labels")
+  |> named("oddity.load_odd_labels")
   |> all(single(odd_label_codec()), connection)
+}
+
+/// The check of each query of this module. Give the checks of every
+/// model to `boot_check.validate_queries` when the application starts. It runs
+/// no query. It stops with a message that names the query and the column
+/// when a query no longer fits the schema.
+///
+/// ```gleam
+/// import app/models/oddity.{queries}
+///
+/// pub fn example() {
+///   queries()
+/// }
+/// ```
+pub fn queries() -> List(QueryCheck) {
+  [
+    query(
+      "select
+  row(null, null, null)::address as empty_home,
+  null::address as no_home,
+  array[row('a', null, 'z')::address, null] as homes,
+  row(
+    'cafe', row('Elm', null, null)::address, 'sad', '{}'::text[], point(0, 0),
+    0.10
+  )::place as place,
+  array[]::place[] as no_places,
+  row('x', null, null)::home_address as safe_home",
+    )
+      |> named("oddity.composites")
+      |> query_check(composites_row()),
+    query(
+      "select
+  '00000000-0000-0000-0000-000000000000'::uuid as nil_uuid,
+  'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid as max_uuid,
+  '{\"a\": \"é😀\", \"b\": [1e400, -0, null], \"a\": 2}'::jsonb
+    as document,
+  '{\"a\": 1,  \"a\": 2, \"c\": \"A\"}'::json as raw_document,
+  '(,)'::int4range as everything,
+  '[,5]'::int4range as up_to_five,
+  'empty'::int4range as nothing,
+  '[1.50,1.50]'::numrange as point_range,
+  '-178000000 years'::interval as longest,
+  '1 year 2 mons -3 days 04:05:06.789012'::interval as mixed,
+  '0.0.0.0/0'::cidr as all_v4,
+  '::/0'::cidr as all_v6,
+  'ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff/128'::inet as last_v6,
+  '::ffff:1.2.3.4/120'::inet as mapped,
+  ''::tsvector as no_words,
+  'a:16383D zebra:1A,2B,3C'::tsvector as last_word,
+  '!(a <3> b) | c:*AB'::tsquery as deep_query,
+  B''::varbit as no_bits,
+  B'1' as one_bit,
+  B'1010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010'
+    as long_bits,
+  '-92233720368547758.08'::money as least_money,
+  '(0,0)'::tid as first_row,
+  '0/0'::pg_lsn as no_lsn,
+  'FFFFFFFF/FFFFFFFF'::pg_lsn as last_lsn,
+  '18446744073709551615'::xid8 as last_xid,
+  '(-0,1e300)'::point as far_point,
+  '<(0,0),0>'::circle as empty_circle,
+  '((1,1))'::polygon as one_point,
+  '[(0,0)]'::path as open_path,
+  '00:00:00-15:59'::timetz as offset_time,
+  '\"b\"=>\"x y\", \"\"=>\"\"'::hstore as pairs,
+  ''::hstore as empty_pairs,
+  '{}'::int4multirange as no_spans,
+  '{[1,3), [5,7]}'::int4multirange as spans,
+  '{[1.50,2.250)}'::nummultirange as amounts,
+  'it''s'::odd_label as odd,
+  '{naïve,NULL,Ok}'::odd_label[] as odds,
+  'ÄÖü'::citext as name_text,
+  'a.b_c.ä'::ltree as tree",
+    )
+      |> named("oddity.edges")
+      |> query_check(edges_row()),
+    query(
+      "select
+  id, odd, odds, many, safe, span, home, small, network, pairs, spans, amounts,
+  periods, float_spans, places
+from oddities where id = $1",
+    )
+      |> named("oddity.get")
+      |> parameter(int, get_codec_placeholder(int))
+      |> query_check(oddity_row()),
+    query(
+      "select
+  $1::uuid as nil_uuid,
+  $2::uuid as max_uuid,
+  $3::jsonb as document,
+  $4::json as raw_document,
+  $5::int4range as everything,
+  $6::int4range as up_to_five,
+  $7::int4range as nothing,
+  $8::numrange as point_range,
+  $9::interval as longest,
+  $10::interval as mixed,
+  $11::cidr as all_v4,
+  $12::cidr as all_v6,
+  $13::inet as last_v6,
+  $14::inet as mapped,
+  $15::tsvector as no_words,
+  $16::tsvector as last_word,
+  $17::tsquery as deep_query,
+  $18::varbit as no_bits,
+  $19::varbit as one_bit,
+  $20::varbit as long_bits,
+  $21::money as least_money,
+  $22::tid as first_row,
+  $23::pg_lsn as no_lsn,
+  $24::pg_lsn as last_lsn,
+  $25::xid8 as last_xid,
+  $26::point as far_point,
+  $27::circle as empty_circle,
+  $28::polygon as one_point,
+  $29::path as open_path,
+  $30::timetz as offset_time,
+  $31::hstore as pairs,
+  $32::hstore as empty_pairs,
+  $33::int4multirange as no_spans,
+  $34::int4multirange as spans,
+  $35::nummultirange as amounts,
+  $36::odd_label as odd,
+  $37::odd_label[] as odds,
+  $38::citext as name_text,
+  $39::ltree as tree",
+    )
+      |> named("oddity.get_edges")
+      |> parameter(uuid, get_codec_placeholder(uuid))
+      |> parameter(uuid, get_codec_placeholder(uuid))
+      |> parameter(jsonb, get_codec_placeholder(jsonb))
+      |> parameter(json, get_codec_placeholder(json))
+      |> parameter(range(int), get_codec_placeholder(range(int)))
+      |> parameter(range(int), get_codec_placeholder(range(int)))
+      |> parameter(range(int), get_codec_placeholder(range(int)))
+      |> parameter(range(numeric), get_codec_placeholder(range(numeric)))
+      |> parameter(interval, get_codec_placeholder(interval))
+      |> parameter(interval, get_codec_placeholder(interval))
+      |> parameter(ip_network, get_codec_placeholder(ip_network))
+      |> parameter(ip_network, get_codec_placeholder(ip_network))
+      |> parameter(ip_network, get_codec_placeholder(ip_network))
+      |> parameter(ip_network, get_codec_placeholder(ip_network))
+      |> parameter(
+        text_search_vector,
+        get_codec_placeholder(text_search_vector),
+      )
+      |> parameter(
+        text_search_vector,
+        get_codec_placeholder(text_search_vector),
+      )
+      |> parameter(text_search_query, get_codec_placeholder(text_search_query))
+      |> parameter(bit_string, get_codec_placeholder(bit_string))
+      |> parameter(bit_string, get_codec_placeholder(bit_string))
+      |> parameter(bit_string, get_codec_placeholder(bit_string))
+      |> parameter(money, get_codec_placeholder(money))
+      |> parameter(tid, get_codec_placeholder(tid))
+      |> parameter(
+        log_sequence_number,
+        get_codec_placeholder(log_sequence_number),
+      )
+      |> parameter(
+        log_sequence_number,
+        get_codec_placeholder(log_sequence_number),
+      )
+      |> parameter(transaction_id, get_codec_placeholder(transaction_id))
+      |> parameter(point, get_codec_placeholder(point))
+      |> parameter(circle, get_codec_placeholder(circle))
+      |> parameter(polygon, get_codec_placeholder(polygon))
+      |> parameter(path, get_codec_placeholder(path))
+      |> parameter(time_with_offset, get_codec_placeholder(time_with_offset))
+      |> parameter(hstore(), get_codec_placeholder(hstore()))
+      |> parameter(hstore(), get_codec_placeholder(hstore()))
+      |> parameter(multirange(int), get_codec_placeholder(multirange(int)))
+      |> parameter(multirange(int), get_codec_placeholder(multirange(int)))
+      |> parameter(
+        multirange(numeric),
+        get_codec_placeholder(multirange(numeric)),
+      )
+      |> parameter(odd_label_codec(), get_codec_placeholder(odd_label_codec()))
+      |> parameter(
+        array(nullable(odd_label_codec())),
+        get_codec_placeholder(array(nullable(odd_label_codec()))),
+      )
+      |> parameter(text, get_codec_placeholder(text))
+      |> parameter(label_path, get_codec_placeholder(label_path))
+      |> query_check(edges_row()),
+    query("select '[2020-01-01, infinity)'::daterange as days")
+      |> named("oddity.get_infinite_days")
+      |> query_check(single(range(date))),
+    query(
+      "select '{[2020-01-01 00:00:00+00, infinity)}'::tstzmultirange as periods",
+    )
+      |> named("oddity.get_infinite_periods")
+      |> query_check(single(multirange(timestamp_with_time_zone))),
+    query("select '\"a\"=>NULL, \"b\"=>\"x\"'::hstore as pairs")
+      |> named("oddity.get_null_value_pairs")
+      |> query_check(single(hstore())),
+    query("select $1::odd_label as odd")
+      |> named("oddity.get_odd")
+      |> parameter(odd_label_codec(), get_codec_placeholder(odd_label_codec()))
+      |> query_check(single(odd_label_codec())),
+    query(
+      "insert into oddities (
+  odd, odds, many, safe, span, small, network, pairs, spans, amounts, periods,
+  float_spans, home, places
+) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13,
+  $14)
+returning id",
+    )
+      |> named("oddity.insert")
+      |> parameter(
+        nullable(odd_label_codec()),
+        get_codec_placeholder(nullable(odd_label_codec())),
+      )
+      |> parameter(
+        nullable(array(nullable(odd_label_codec()))),
+        get_codec_placeholder(nullable(array(nullable(odd_label_codec())))),
+      )
+      |> parameter(
+        nullable(many_labels_codec()),
+        get_codec_placeholder(nullable(many_labels_codec())),
+      )
+      |> parameter(
+        nullable(mood_codec()),
+        get_codec_placeholder(nullable(mood_codec())),
+      )
+      |> parameter(interval, get_codec_placeholder(interval))
+      |> parameter(range(int), get_codec_placeholder(range(int)))
+      |> parameter(
+        nullable(ip_network),
+        get_codec_placeholder(nullable(ip_network)),
+      )
+      |> parameter(
+        nullable(hstore()),
+        get_codec_placeholder(nullable(hstore())),
+      )
+      |> parameter(
+        nullable(multirange(int)),
+        get_codec_placeholder(nullable(multirange(int))),
+      )
+      |> parameter(
+        nullable(multirange(numeric)),
+        get_codec_placeholder(nullable(multirange(numeric))),
+      )
+      |> parameter(
+        nullable(multirange(timestamp_with_time_zone)),
+        get_codec_placeholder(nullable(multirange(timestamp_with_time_zone))),
+      )
+      |> parameter(
+        nullable(multirange(float)),
+        get_codec_placeholder(nullable(multirange(float))),
+      )
+      |> parameter(
+        nullable(address_codec()),
+        get_codec_placeholder(nullable(address_codec())),
+      )
+      |> parameter(
+        nullable(array(place_codec())),
+        get_codec_placeholder(nullable(array(place_codec()))),
+      )
+      |> query_check(single(int)),
+    query("select label from unnest(enum_range(null::many_labels)) as label")
+      |> named("oddity.load_labels")
+      |> query_check(single(many_labels_codec())),
+    query("select label from unnest(enum_range(null::odd_label)) as label")
+      |> named("oddity.load_odd_labels")
+      |> query_check(single(odd_label_codec())),
+  ]
 }
 
 fn composites_row() -> Row(Composites) {
@@ -572,264 +931,4 @@ fn oddity_row() -> Row(Oddity) {
     float_spans:,
     places:,
   ))
-}
-
-/// The check of each query of this module. Give the checks of every
-/// model to `boot_check.verify_queries` when the application starts. It runs
-/// no query. It stops with a message that names the query and the column
-/// when a query no longer fits the schema.
-pub fn queries() -> List(QueryCheck) {
-  [
-    query(
-      "select
-  row(null, null, null)::address as empty_home,
-  null::address as no_home,
-  array[row('a', null, 'z')::address, null] as homes,
-  row(
-    'cafe', row('Elm', null, null)::address, 'sad', '{}'::text[], point(0, 0),
-    0.10
-  )::place as place,
-  array[]::place[] as no_places,
-  row('x', null, null)::home_address as safe_home",
-    )
-      |> named("oddity.composites")
-      |> query_check(composites_row()),
-    query(
-      "select
-  $1::uuid as nil_uuid,
-  $2::uuid as max_uuid,
-  $3::jsonb as document,
-  $4::json as raw_document,
-  $5::int4range as everything,
-  $6::int4range as up_to_five,
-  $7::int4range as nothing,
-  $8::numrange as point_range,
-  $9::interval as longest,
-  $10::interval as mixed,
-  $11::cidr as all_v4,
-  $12::cidr as all_v6,
-  $13::inet as last_v6,
-  $14::inet as mapped,
-  $15::tsvector as no_words,
-  $16::tsvector as last_word,
-  $17::tsquery as deep_query,
-  $18::varbit as no_bits,
-  $19::varbit as one_bit,
-  $20::varbit as long_bits,
-  $21::money as least_money,
-  $22::tid as first_row,
-  $23::pg_lsn as no_lsn,
-  $24::pg_lsn as last_lsn,
-  $25::xid8 as last_xid,
-  $26::point as far_point,
-  $27::circle as empty_circle,
-  $28::polygon as one_point,
-  $29::path as open_path,
-  $30::timetz as offset_time,
-  $31::hstore as pairs,
-  $32::hstore as empty_pairs,
-  $33::int4multirange as no_spans,
-  $34::int4multirange as spans,
-  $35::nummultirange as amounts,
-  $36::odd_label as odd,
-  $37::odd_label[] as odds,
-  $38::citext as name_text,
-  $39::ltree as tree",
-    )
-      |> named("oddity.echo_edges")
-      |> parameter(uuid, get_codec_placeholder(uuid))
-      |> parameter(uuid, get_codec_placeholder(uuid))
-      |> parameter(jsonb, get_codec_placeholder(jsonb))
-      |> parameter(json, get_codec_placeholder(json))
-      |> parameter(range(int), get_codec_placeholder(range(int)))
-      |> parameter(range(int), get_codec_placeholder(range(int)))
-      |> parameter(range(int), get_codec_placeholder(range(int)))
-      |> parameter(range(numeric), get_codec_placeholder(range(numeric)))
-      |> parameter(interval, get_codec_placeholder(interval))
-      |> parameter(interval, get_codec_placeholder(interval))
-      |> parameter(ip_network, get_codec_placeholder(ip_network))
-      |> parameter(ip_network, get_codec_placeholder(ip_network))
-      |> parameter(ip_network, get_codec_placeholder(ip_network))
-      |> parameter(ip_network, get_codec_placeholder(ip_network))
-      |> parameter(
-        text_search_vector,
-        get_codec_placeholder(text_search_vector),
-      )
-      |> parameter(
-        text_search_vector,
-        get_codec_placeholder(text_search_vector),
-      )
-      |> parameter(text_search_query, get_codec_placeholder(text_search_query))
-      |> parameter(bit_string, get_codec_placeholder(bit_string))
-      |> parameter(bit_string, get_codec_placeholder(bit_string))
-      |> parameter(bit_string, get_codec_placeholder(bit_string))
-      |> parameter(money, get_codec_placeholder(money))
-      |> parameter(tid, get_codec_placeholder(tid))
-      |> parameter(
-        log_sequence_number,
-        get_codec_placeholder(log_sequence_number),
-      )
-      |> parameter(
-        log_sequence_number,
-        get_codec_placeholder(log_sequence_number),
-      )
-      |> parameter(transaction_id, get_codec_placeholder(transaction_id))
-      |> parameter(point, get_codec_placeholder(point))
-      |> parameter(circle, get_codec_placeholder(circle))
-      |> parameter(polygon, get_codec_placeholder(polygon))
-      |> parameter(path, get_codec_placeholder(path))
-      |> parameter(time_with_offset, get_codec_placeholder(time_with_offset))
-      |> parameter(hstore(), get_codec_placeholder(hstore()))
-      |> parameter(hstore(), get_codec_placeholder(hstore()))
-      |> parameter(multirange(int), get_codec_placeholder(multirange(int)))
-      |> parameter(multirange(int), get_codec_placeholder(multirange(int)))
-      |> parameter(
-        multirange(numeric),
-        get_codec_placeholder(multirange(numeric)),
-      )
-      |> parameter(odd_label_codec(), get_codec_placeholder(odd_label_codec()))
-      |> parameter(
-        array(nullable(odd_label_codec())),
-        get_codec_placeholder(array(nullable(odd_label_codec()))),
-      )
-      |> parameter(text, get_codec_placeholder(text))
-      |> parameter(label_path, get_codec_placeholder(label_path))
-      |> query_check(edges_row()),
-    query("select $1::odd_label as odd")
-      |> named("oddity.echo_odd")
-      |> parameter(odd_label_codec(), get_codec_placeholder(odd_label_codec()))
-      |> query_check(single(odd_label_codec())),
-    query(
-      "select
-  '00000000-0000-0000-0000-000000000000'::uuid as nil_uuid,
-  'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid as max_uuid,
-  '{\"a\": \"é😀\", \"b\": [1e400, -0, null], \"a\": 2}'::jsonb
-    as document,
-  '{\"a\": 1,  \"a\": 2, \"c\": \"A\"}'::json as raw_document,
-  '(,)'::int4range as everything,
-  '[,5]'::int4range as up_to_five,
-  'empty'::int4range as nothing,
-  '[1.50,1.50]'::numrange as point_range,
-  '-178000000 years'::interval as longest,
-  '1 year 2 mons -3 days 04:05:06.789012'::interval as mixed,
-  '0.0.0.0/0'::cidr as all_v4,
-  '::/0'::cidr as all_v6,
-  'ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff/128'::inet as last_v6,
-  '::ffff:1.2.3.4/120'::inet as mapped,
-  ''::tsvector as no_words,
-  'a:16383D zebra:1A,2B,3C'::tsvector as last_word,
-  '!(a <3> b) | c:*AB'::tsquery as deep_query,
-  B''::varbit as no_bits,
-  B'1' as one_bit,
-  B'1010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010'
-    as long_bits,
-  '-92233720368547758.08'::money as least_money,
-  '(0,0)'::tid as first_row,
-  '0/0'::pg_lsn as no_lsn,
-  'FFFFFFFF/FFFFFFFF'::pg_lsn as last_lsn,
-  '18446744073709551615'::xid8 as last_xid,
-  '(-0,1e300)'::point as far_point,
-  '<(0,0),0>'::circle as empty_circle,
-  '((1,1))'::polygon as one_point,
-  '[(0,0)]'::path as open_path,
-  '00:00:00-15:59'::timetz as offset_time,
-  '\"b\"=>\"x y\", \"\"=>\"\"'::hstore as pairs,
-  ''::hstore as empty_pairs,
-  '{}'::int4multirange as no_spans,
-  '{[1,3), [5,7]}'::int4multirange as spans,
-  '{[1.50,2.250)}'::nummultirange as amounts,
-  'it''s'::odd_label as odd,
-  '{naïve,NULL,Ok}'::odd_label[] as odds,
-  'ÄÖü'::citext as name_text,
-  'a.b_c.ä'::ltree as tree",
-    )
-      |> named("oddity.edges")
-      |> query_check(edges_row()),
-    query(
-      "select
-  id, odd, odds, many, safe, span, home, small, network, pairs, spans, amounts,
-  periods, float_spans, places
-from oddities where id = $1",
-    )
-      |> named("oddity.get")
-      |> parameter(int, get_codec_placeholder(int))
-      |> query_check(oddity_row()),
-    query("select '[2020-01-01, infinity)'::daterange as days")
-      |> named("oddity.infinite_days")
-      |> query_check(single(range(date))),
-    query(
-      "select '{[2020-01-01 00:00:00+00, infinity)}'::tstzmultirange as periods",
-    )
-      |> named("oddity.infinite_periods")
-      |> query_check(single(multirange(timestamp_with_time_zone))),
-    query(
-      "insert into oddities (
-  odd, odds, many, safe, span, small, network, pairs, spans, amounts, periods,
-  float_spans, home, places
-) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13,
-  $14)
-returning id",
-    )
-      |> named("oddity.insert")
-      |> parameter(
-        nullable(odd_label_codec()),
-        get_codec_placeholder(nullable(odd_label_codec())),
-      )
-      |> parameter(
-        nullable(array(nullable(odd_label_codec()))),
-        get_codec_placeholder(nullable(array(nullable(odd_label_codec())))),
-      )
-      |> parameter(
-        nullable(many_labels_codec()),
-        get_codec_placeholder(nullable(many_labels_codec())),
-      )
-      |> parameter(
-        nullable(mood_codec()),
-        get_codec_placeholder(nullable(mood_codec())),
-      )
-      |> parameter(interval, get_codec_placeholder(interval))
-      |> parameter(range(int), get_codec_placeholder(range(int)))
-      |> parameter(
-        nullable(ip_network),
-        get_codec_placeholder(nullable(ip_network)),
-      )
-      |> parameter(
-        nullable(hstore()),
-        get_codec_placeholder(nullable(hstore())),
-      )
-      |> parameter(
-        nullable(multirange(int)),
-        get_codec_placeholder(nullable(multirange(int))),
-      )
-      |> parameter(
-        nullable(multirange(numeric)),
-        get_codec_placeholder(nullable(multirange(numeric))),
-      )
-      |> parameter(
-        nullable(multirange(timestamp_with_time_zone)),
-        get_codec_placeholder(nullable(multirange(timestamp_with_time_zone))),
-      )
-      |> parameter(
-        nullable(multirange(float)),
-        get_codec_placeholder(nullable(multirange(float))),
-      )
-      |> parameter(
-        nullable(address_codec()),
-        get_codec_placeholder(nullable(address_codec())),
-      )
-      |> parameter(
-        nullable(array(place_codec())),
-        get_codec_placeholder(nullable(array(place_codec()))),
-      )
-      |> query_check(single(int)),
-    query("select label from unnest(enum_range(null::many_labels)) as label")
-      |> named("oddity.many_labels")
-      |> query_check(single(many_labels_codec())),
-    query("select '\"a\"=>NULL, \"b\"=>\"x\"'::hstore as pairs")
-      |> named("oddity.null_value_pairs")
-      |> query_check(single(hstore())),
-    query("select label from unnest(enum_range(null::odd_label)) as label")
-      |> named("oddity.odd_labels")
-      |> query_check(single(odd_label_codec())),
-  ]
 }

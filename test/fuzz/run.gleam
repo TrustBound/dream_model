@@ -16,23 +16,25 @@
 //// error that the data checks do not expect, for example a FULL JOIN
 //// condition that the planner cannot run.
 
-import dream_errors.{type Error}
-import dream_model/nullability.{
-  type Analysis, type AnalysisError, type Analyzer, DatabaseFailed, TreeFailed,
-  analyze,
+import dream_errors.{type Error, get_cause, get_message, map_cause}
+import dream_model/explanation.{
+  type Analysis, type AnalysisErrorCause, type Session, DatabaseError,
+  load_explanation, start_session, stop_session,
 }
-import dream_model/postgres/tree.{QueryFailed}
-import dream_postgres/error.{type PostgresError, describe_error, get_sql_state}
+import dream_postgres/error.{type PostgresError, format_error, get_sql_state}
 import dream_postgres/pool.{type Connection}
 import dream_postgres/query.{run_sql} as _database_query
-import fixtures/harness.{Broken, PromiseEnforced, RunFailed, Sound, check}
-import fixtures/servers.{database_name, default_database}
+import fixtures/harness.{
+  type Outcome, Broken, PromiseEnforced, RunFailed, Sound, check,
+}
+import fixtures/servers.{close, connect, database_name, default_database}
 import fuzz/query.{type Generator, add_schema_facts, add_view, new, view}
 import fuzz/random.{type Random}
 import fuzz/schema.{type DataSet, type Schema, Relation}
 import gleam/int.{to_string}
+import gleam/io.{println_error}
 import gleam/list.{append, flat_map, fold, length, map, reverse, take, try_each}
-import gleam/option.{type Option, Some}
+import gleam/option.{type Option, Some, is_some}
 import gleam/result.{map_error, try}
 import gleam/string.{join}
 
@@ -82,20 +84,20 @@ pub fn run(settings: Settings) -> Report {
 }
 
 fn drop_database(settings: Settings) -> Result(Nil, String) {
-  let admin = servers.connect(settings.version, default_database)
+  let admin = connect(settings.version, default_database)
   let dropped =
     run_sql(
       "drop database if exists " <> database(settings.seed) <> " with (force)",
       admin,
     )
-  servers.close(admin)
+  close(admin)
   dropped
-  |> map_error(describe_error)
+  |> map_error(format_error)
 }
 
 fn create_database(settings: Settings) -> Result(Nil, String) {
   use Nil <- try(drop_database(settings))
-  let admin = servers.connect(settings.version, default_database)
+  let admin = connect(settings.version, default_database)
   let created =
     // FILE_COPY does not write the template database into the WAL, so the
     // many databases of a run do not fill the disk with WAL.
@@ -103,9 +105,9 @@ fn create_database(settings: Settings) -> Result(Nil, String) {
       "create database " <> database(settings.seed) <> " strategy = file_copy",
       admin,
     )
-  servers.close(admin)
+  close(admin)
   created
-  |> map_error(describe_error)
+  |> map_error(format_error)
 }
 
 fn run_schema(
@@ -124,15 +126,9 @@ fn run_schema(
     <> to_string(number)
   let created = {
     use Nil <- try(create_database(settings))
-    let connection = servers.connect(settings.version, database(settings.seed))
+    let connection = connect(settings.version, database(settings.seed))
     let made = try_each(schema.statements, run_statement(_, connection))
-    case made {
-      Ok(_) -> Ok(connection)
-      Error(message) -> {
-        servers.close(connection)
-        Error(message)
-      }
-    }
+    get_schema_result(made, connection)
   }
   case created {
     Error(message) -> #(
@@ -143,18 +139,18 @@ fn run_schema(
       let generator =
         new(random, schema.tables, settings.version)
         |> add_schema_facts(schema.column_types, schema.conflict_targets)
-      let #(generator, views) = create_views(connection, generator)
+      let #(generator, views) = create_views(generator, connection)
       let #(report, analyzed, generator) =
         analyze_queries(report, generator, label)
       let #(data_sets, random) = schema.data_sets(generator.random, schema)
-      let outcomes = map(analyzed, check_query(connection, _, data_sets))
+      let outcomes = map(analyzed, check_query(_, data_sets, connection))
       let failures =
         flat_map(outcomes, fn(outcome) { outcome.1 })
         |> map(fn(problem) {
           describe_failure(label, problem, schema, views, data_sets)
         })
       let run_failed = list.count(outcomes, fn(outcome) { outcome.0 })
-      servers.close(connection)
+      close(connection)
       let report = Report(..report, run_failed: report.run_failed + run_failed)
       #(add_failures(report, failures), random)
     }
@@ -170,7 +166,7 @@ fn run_statement(
 }
 
 fn statement_failure(statement: String, error: Error(PostgresError)) -> String {
-  statement <> ": " <> describe_error(error)
+  statement <> ": " <> format_error(error)
 }
 
 fn add_failures(report: Report, failures: List(String)) -> Report {
@@ -178,8 +174,8 @@ fn add_failures(report: Report, failures: List(String)) -> Report {
 }
 
 fn create_views(
-  connection: Connection,
   generator: Generator,
+  connection: Connection,
 ) -> #(Generator, List(String)) {
   let #(count, random) = random.between(generator.random, 0, 2)
   let generator = query.Generator(..generator, random:)
@@ -195,7 +191,15 @@ fn create_views(
         add_view(generator, Relation(name, columns)),
         append(views, [statement]),
       )
-      Error(_) -> #(generator, views)
+      Error(error) -> {
+        println_error(
+          "View rejected by PostgreSQL: "
+          <> format_error(error)
+          <> " in "
+          <> statement,
+        )
+        #(generator, views)
+      }
     }
   })
 }
@@ -207,12 +211,10 @@ fn analyze_queries(
 ) -> #(Report, List(Analyzed), Generator) {
   let settings = report.settings
   let url = servers.url(settings.version, database(settings.seed))
-  case nullability.connect(url) {
+  case start_session(url) {
     Error(error) -> #(
       add_failures(report, [
-        label
-        <> ": the analyzer did not connect: "
-        <> nullability.error_to_string(error),
+        label <> ": the analyzer did not connect: " <> get_message(error),
       ]),
       [],
       generator,
@@ -229,7 +231,7 @@ fn analyze_queries(
             analyze_one(report, analyzer, sql, label)
           #(report, append(found, analyzed), generator, analyzer)
         })
-      nullability.close(analyzer)
+      stop_session(analyzer)
       #(report, reverse(analyzed), generator)
     }
   }
@@ -237,12 +239,12 @@ fn analyze_queries(
 
 fn analyze_one(
   report: Report,
-  analyzer: Analyzer,
+  analyzer: Session,
   sql: String,
   label: String,
-) -> #(Report, List(Analyzed), Analyzer) {
+) -> #(Report, List(Analyzed), Session) {
   let report = Report(..report, generated: report.generated + 1)
-  case analyze(analyzer, sql) {
+  case load_explanation(sql, analyzer) {
     Ok(#(analysis, analyzer)) -> #(
       count_analysis(report, analysis),
       [Analyzed(sql, analysis)],
@@ -254,11 +256,11 @@ fn analyze_one(
 
 fn count_failure(
   report: Report,
-  analyzer: Analyzer,
+  analyzer: Session,
   sql: String,
   label: String,
-  error: AnalysisError,
-) -> #(Report, List(Analyzed), Analyzer) {
+  error: Error(AnalysisErrorCause),
+) -> #(Report, List(Analyzed), Session) {
   case rejected_by_postgres(error) {
     True -> #(
       Report(..report, rejected_by_postgres: report.rejected_by_postgres + 1),
@@ -269,7 +271,7 @@ fn count_failure(
       add_failures(report, [
         label
         <> ": the analysis crashed: "
-        <> nullability.error_to_string(error)
+        <> get_message(error)
         <> "\n  query: "
         <> sql,
       ]),
@@ -281,10 +283,10 @@ fn count_failure(
 
 /// Whether the failure is an error that PostgreSQL itself sent, for
 /// example for a query it rejects.
-fn rejected_by_postgres(error: AnalysisError) -> Bool {
-  case error {
-    DatabaseFailed(error) | TreeFailed(QueryFailed(error)) ->
-      option.is_some(get_sql_state(error))
+fn rejected_by_postgres(error: Error(AnalysisErrorCause)) -> Bool {
+  case get_cause(error) {
+    DatabaseError(cause) ->
+      is_some(get_sql_state(map_cause(error, fn(_) { cause })))
     _ -> False
   }
 }
@@ -303,26 +305,21 @@ fn count_analysis(report: Report, analysis: Analysis) -> Report {
 }
 
 fn check_query(
-  connection: Connection,
   analyzed: Analyzed,
   data_sets: List(DataSet),
+  connection: Connection,
 ) -> #(Bool, List(String)) {
   let outcome =
     check(
-      connection,
       analyzed.analysis,
       "fuzz",
       analyzed.sql,
       data_sets,
       Some([base_parameters(analyzed.analysis)]),
       "select 1",
+      connection,
     )
-  let #(run_failed, problems) = case outcome {
-    Sound -> #(False, [])
-    Broken(problems) -> #(False, problems)
-    PromiseEnforced(message) -> #(False, [message])
-    RunFailed(_) -> #(True, [])
-  }
+  let #(run_failed, problems) = get_check_result(outcome)
   #(
     run_failed,
     map(problems, fn(problem) { problem <> "\n  query: " <> analyzed.sql }),
@@ -365,4 +362,26 @@ fn describe_failure(
     ..data
   ]
   |> join("\n")
+}
+
+fn get_schema_result(
+  made: Result(Nil, String),
+  connection: Connection,
+) -> Result(Connection, String) {
+  case made {
+    Ok(_) -> Ok(connection)
+    Error(message) -> {
+      close(connection)
+      Error(message)
+    }
+  }
+}
+
+fn get_check_result(outcome: Outcome) -> #(Bool, List(String)) {
+  case outcome {
+    Sound -> #(False, [])
+    Broken(problems) -> #(False, problems)
+    PromiseEnforced(message) -> #(False, [message])
+    RunFailed(_) -> #(True, [])
+  }
 }

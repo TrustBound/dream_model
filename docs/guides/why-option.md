@@ -17,6 +17,41 @@ The text after each heading is the name of the reason in dream_model. A refused 
 
 ## How the generator decides
 
+### Explain a model <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/scripts/explain-models.sh#L5"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+
+```sh
+gleam run -m dream_model -- --explain
+```
+
+Run this in the app directory with the same database settings you use to generate models. The command analyzes the SQL without executing the statements or changing any model files. It prints each result field and parameter with its Gleam type and the reason for the NULL decision.
+
+Suppose `users.email` and `posts.title` are both `NOT NULL`, and `users.nickname` allows NULL. Save this query as `src/app/models/user/posts.sql`.
+
+### Find users and their posts <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/test/snippets/explain/posts.sql"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+
+```sql
+SELECT u.email, u.nickname, p.title
+FROM users u
+LEFT JOIN posts p ON p.user_id = u.id;
+```
+
+### Read the explanation <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/test/snippets/explain/output.txt"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+
+```text
+src/app/models/user/posts.sql
+
+  email      String
+             public.users.email is declared NOT NULL.
+  nickname   Option(String)
+             public.users.nickname allows NULL.
+  title      Option(String)
+             public.posts.title is declared NOT NULL, but the LEFT JOIN can leave this side without a matching row.
+
+No files written.
+```
+
+A user can have no posts. In that case PostgreSQL keeps the user and supplies NULL for the missing post. Changing the declaration of `posts.title` cannot make that row appear. Use an inner join if you only want users with posts. Keep the left join and handle `None` if you want every user.
+
 A result column is not `Option` when one of these rules proves it:
 
 | Reason | Example |
@@ -35,6 +70,32 @@ A result column is not `Option` when one of these rules proves it:
 Every other column is `Option`, for one of the reasons below. The rules decide the column, not the elements of an array: each element of an array is `Option`, also in a NOT NULL array column, because PostgreSQL never forbids a NULL element. The `-- not null elements: tags` hint promises that the elements are never NULL, and the codec checks each row. See [Hints](hints.md#not-null-elements). A parameter is required, unless one of the rules in [Parameters that are Option](#parameters-that-are-option) makes it `Option`.
 
 The examples use the tables of the attack tests: `users` (`email` NOT NULL, `nickname` NULL, and a BEFORE INSERT trigger), `posts` (`title` NOT NULL) and the other tables that each section names. The tests run each example on PostgreSQL 16, 17, 18 and 19, or from the version that the section names.
+
+### Explain SQL from a Gleam app
+
+An editor can explain a single statement before the developer saves it to a file. Pass the project database URL to `start_session` and the SQL to `load_explanation`. PostgreSQL analyzes the statement without executing it. The call does not read or write model files. Use a trusted development database with the application's schema and search path.
+
+### Explain a query without running it <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/test/snippets/explanations/query.gleam"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+
+```gleam
+import dream_model/explanation.{load_explanation, start_session, stop_session}
+import gleam/result.{map, try}
+
+pub fn explain_posts(database_url) {
+  use session <- try(start_session(database_url))
+  let found =
+    load_explanation(
+      "select u.email, p.title from users u left join posts p on p.user_id = u.id",
+      session,
+    )
+  stop_session(session)
+  map(found, fn(pair) { pair.0.columns })
+}
+```
+
+In this example `email` has `not_null: True` and the reason `NotNullInSchema`. The missing right side of the join gives `title` the reason `OuterJoinOrGroupingSet` and `not_null: False`. For display, pass the reason to `dream_model/decision.column_reason_to_string`. The analysis also lists parameters in placeholder order, with an `optional` flag and a reason for each one.
+
+For repeated requests, keep the session returned with each successful analysis. Use it from a single process, restart it after schema changes, and call `stop_session` even if analysis fails. Opening and analyzing return Dream Errors 2 values. Inspect `get_cause` for a PostgreSQL failure, unsupported version, inconsistent column count, rejected hints or an invalid server response. The error message includes the reason for the refusal.
 
 ## Columns that are Option
 
@@ -185,10 +246,10 @@ PostgreSQL 18 and newer. `RETURNING old.x` is NULL for an inserted row, and `new
 
 ```sql
 insert into users (id, email) values ($1, $2)
-returning old.email, new.email
+returning old.email as prior_email, new.email as current_email
 ```
 
-The first `email` (`old.email`) is `Option`. The second one (`new.email`) is `String`.
+The aliases keep the two result fields distinct. The inserted row has no previous email, so `prior_email` is `Option(String)`. The new row has a required email, so `current_email` is `String`.
 
 ### MERGE ... NOT MATCHED BY SOURCE leaves source columns NULL
 

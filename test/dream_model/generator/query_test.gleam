@@ -1,35 +1,23 @@
-//// Tests for `dream_model/generator/query`, on the generator database.
+//// Exercise the query generator through the app's SQL files. Check
+//// the public signatures, codecs, fingerprints and source diagnostics.
 
-import dream_model/generator/gleam_type.{
-  EnumDefinition, EnumType, ListType, RangeType, parameter_type_text,
-}
-import dream_model/generator/query.{
-  type Problem, type Query, Argument, Field, Model, NoOutput, Problem, Query,
-  RecordOutput, ValueOutput, function_name, problem_to_string,
-  strip_leading_comments,
-}
-import dream_model/generator/query_hint.{
-  LocalType, ReturnsMany, ReturnsNone, ReturnsOne,
-}
-import dream_model/nullability.{
-  HintNamesTableColumn, TreeFailed, close, connect, error_to_string,
-  hint_error_to_string,
-}
-import dream_model/nullability/reason.{NotNullInSchema}
-import dream_model/postgres/tree.{WrongQueryCount}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
+import fixtures/generator.{Outcome}
 import fixtures/model_database.{url}
-import fixtures/standard_types.{int_type, numeric_type, text_type}
-import gleam/list.{append}
+import fixtures/project.{
+  type Problem, Problem, Project, generate_file, generate_model, get_problems,
+  run_explanation,
+}
+import gleam/list.{append, filter}
 import gleam/result
-import gleam/string.{inspect}
+import gleam/string.{contains, inspect}
 
 const folder = "src/app/models/user/"
 
 pub fn tests(version: Int) -> TestSuite {
-  describe("dream_model/generator/query", [
+  describe("generated SQL queries", [
     success_tests(version),
     refusal_tests(version),
     parameter_tests(version),
@@ -37,286 +25,162 @@ pub fn tests(version: Int) -> TestSuite {
     element_hint_tests(version),
     nullable_element_tests(version),
     type_tests(version),
-    text_tests(),
+    text_tests(version),
   ])
 }
 
-fn analyze(
-  version: Int,
-  file: String,
-  sql: String,
-) -> Result(Query, List(Problem)) {
-  let assert Ok(analyzer) = connect(url(version))
-  let #(found, analyzer) =
-    query.analyze(
-      analyzer,
-      Model(module: "app/models/user", type_name: "User"),
-      folder <> file,
-      sql,
-    )
-  let _ = close(analyzer)
-  found
+fn problems(version: Int, file: String, sql: String) -> List(Problem) {
+  get_problems([Project(version, "app/models/user", [#(file, sql)])])
 }
 
-/// The problems of a refused file, or `[]` when it was accepted.
-fn problems(version: Int, file: String, sql: String) -> List(Problem) {
-  case analyze(version, file, sql) {
-    Ok(_) -> []
-    Error(found) -> found
-  }
+fn generated_case(
+  version: Int,
+  title: String,
+  file: String,
+  sql: String,
+  fragments: List(String),
+) {
+  it(title, fn() {
+    // Arrange
+    let app = Project(version, "app/models/user", [#(file, sql)])
+    // Act
+    let missing =
+      generate_model(app)
+      |> result.map(fn(text) {
+        filter(fragments, fn(piece) { !contains(text, piece) })
+      })
+    // Assert
+    missing
+    |> should
+    |> be_equal(Ok([]))
+    |> or_fail_with(
+      "Expected every fragment in the generated module for " <> file,
+    )
+  })
 }
 
 fn problem(file: String, line: Int, message: String) -> Problem {
   Problem(file: folder <> file, line:, message:)
 }
 
-const user_fields = [
-  Field("id", "id", int_type, False, False, False),
-  Field("email", "email", text_type, False, False, False),
-  Field("nickname", "nickname", text_type, True, False, False),
-]
-
 fn success_tests(version: Int) {
-  group("analyze", [
-    it("describes find.sql", fn() {
-      // Act
-      let found =
-        analyze(
-          version,
-          "find.sql",
-          "-- returns: one User\nselect id, email, nickname from users where id = $1\n",
-        )
-
-      // Assert
-      found
-      |> should
-      |> be_equal(
-        Ok(
-          Query(
-            file: "src/app/models/user/find.sql",
-            function: "find",
-            sql: "select id, email, nickname from users where id = $1",
-            returns: ReturnsOne,
-            output: RecordOutput(LocalType("User"), user_fields, 1),
-            arguments: [Argument("id", int_type, False, False)],
-            unique: [],
-            relations: ["public.users"],
-            types: [],
-          ),
-        ),
-      )
-      |> or_fail_with("Expected the description of find.sql")
-    }),
-    it("describes create.sql with its unique constraint", fn() {
-      // Act
-      let found =
-        analyze(
-          version,
-          "create.sql",
-          "-- returns: one User\n-- unique: users_email_key\ninsert into users (email, nickname) values ($1, $2)\nreturning id, email, nickname",
-        )
-
-      // Assert
-      found
-      |> result.map(fn(described) { #(described.arguments, described.unique) })
-      |> should
-      |> be_equal(
-        Ok(
-          #(
-            [
-              Argument("email", text_type, False, False),
-              Argument("nickname", text_type, True, False),
-            ],
-            ["users_email_key"],
-          ),
-        ),
-      )
-      |> or_fail_with("Expected the arguments and the unique constraint")
-    }),
-    it("takes a composite parameter and an array of one", fn() {
-      // Act
-      let found =
-        analyze(
-          version,
-          "homes.sql",
-          "-- returns: none\n-- params: home, places, id\nupdate samples\nset home = $1, place = ($2::place[])[1] where id = $3",
-        )
-
-      // Assert
-      found
-      |> result.map(fn(described) {
-        list.map(described.arguments, fn(argument) {
-          parameter_type_text(argument.gleam_type, False)
-        })
-      })
-      |> should
-      |> be_equal(
-        Ok(["database_types.Address", "List(database_types.Place)", "Int"]),
-      )
-      |> or_fail_with("Expected the composite parameters")
-    }),
-    it(
-      "takes a domain over a composite type and an array of it as its composite",
-      fn() {
-        // Act
-        let found =
-          analyze(
-            version,
-            "home.sql",
-            "-- returns: one\n-- params: home, homes\nselect $1::home_address as home, $2::home_address[] as homes",
-          )
-
-        // Assert
-        found
-        |> result.map(fn(described) {
-          list.map(described.arguments, fn(argument) {
-            parameter_type_text(argument.gleam_type, False)
-          })
-        })
-        |> should
-        |> be_equal(
-          Ok(["database_types.Address", "List(database_types.Address)"]),
-        )
-        |> or_fail_with("Expected the composite type for the domain")
-      },
+  group("query signatures", [
+    generated_case(
+      version,
+      "describes find.sql",
+      "find.sql",
+      "-- returns: one User\nselect id, email, nickname from users where id = $1\n",
+      [
+        "tables: [\"public.users\"]",
+        "types: []",
+        "User(id: Int, email: String, nickname: Option(String))",
+        "pub fn find(\n  id: Int,\n  connection: Connection,\n) -> Result(User, Error(PostgresError))",
+        "query(\"select id, email, nickname from users where id = $1\")",
+        "named(\"user.find\")",
+        "parameter(int, id)",
+        "one(user_row(), connection)",
+      ],
     ),
-    it("names the types of the fingerprint, also a type only in a cast", fn() {
-      // Act
-      let found =
-        analyze(
-          version,
-          "moods.sql",
-          "-- returns: one\n-- params: label, floats\nselect count(*) as total from users\nwhere 'happy'::mood = $1::text::mood and $2::float_range is not null\nand (select during from samples limit 1) is not null",
-        )
-
-      // Assert
-      found
-      |> result.map(fn(described) { described.types })
-      |> should
-      |> be_equal(Ok(["public.float_range", "public.mood"]))
-      |> or_fail_with("Expected the enum and the range of the casts")
-    }),
-    it("returns the only column of one with no type name", fn() {
-      // Act
-      let found =
-        analyze(
-          version,
-          "count.sql",
-          "-- returns: one\nselect count(*) as total from users",
-        )
-
-      // Assert
-      found
-      |> result.map(fn(described) { described.output })
-      |> should
-      |> be_equal(
-        Ok(ValueOutput(Field("total", "total", int_type, False, False, False))),
-      )
-      |> or_fail_with("Expected the total column")
-    }),
-    it("promises a hinted not-null column", fn() {
-      // Act
-      let found =
-        analyze(
-          version,
-          "total.sql",
-          "-- returns: one\n-- not null: total\nselect sum(id)::int as total from posts",
-        )
-
-      // Assert
-      found
-      |> result.map(fn(described) { described.output })
-      |> should
-      |> be_equal(
-        Ok(ValueOutput(Field("total", "total", int_type, False, True, False))),
-      )
-      |> or_fail_with("Expected the promised total column")
-    }),
-    it("returns none for a statement with no columns and no hint", fn() {
-      // Act
-      let found =
-        analyze(version, "delete.sql", "delete from posts where id = $1")
-
-      // Assert
-      found
-      |> result.map(fn(described) { #(described.returns, described.output) })
-      |> should
-      |> be_equal(Ok(#(ReturnsNone, NoOutput)))
-      |> or_fail_with("Expected returns none")
-    }),
-    it("accepts returns none for a statement with no columns", fn() {
-      // Act
-      let found =
-        analyze(
-          version,
-          "delete.sql",
-          "-- returns: none\ndelete from posts where id = $1",
-        )
-
-      // Assert
-      found
-      |> result.map(fn(described) { described.output })
-      |> should
-      |> be_equal(Ok(NoOutput))
-      |> or_fail_with("Expected no output")
-    }),
-    it("returns many of the model type with no hint", fn() {
-      // Act
-      let found =
-        analyze(
-          version,
-          "list.sql",
-          "\n-- a comment\n\nselect id, email, nickname from users",
-        )
-
-      // Assert
-      found
-      |> result.map(fn(described) { #(described.returns, described.output) })
-      |> should
-      |> be_equal(
-        Ok(#(ReturnsMany, RecordOutput(LocalType("User"), user_fields, 4))),
-      )
-      |> or_fail_with("Expected many User at line 4")
-    }),
-    it("returns the model type for many columns and no type name", fn() {
-      // Act
-      let found =
-        analyze(
-          version,
-          "list.sql",
-          "-- returns: many\nselect id, email, nickname from users",
-        )
-
-      // Assert
-      found
-      |> result.map(fn(described) { described.output })
-      |> should
-      |> be_equal(Ok(RecordOutput(LocalType("User"), user_fields, 1)))
-      |> or_fail_with("Expected many User at line 1")
-    }),
-    it(
+    generated_case(
+      version,
+      "describes create.sql with its unique constraint",
+      "create.sql",
+      "-- returns: one User\n-- unique: users_email_key\ninsert into users (email, nickname) values ($1, $2)\nreturning id, email, nickname",
+      [
+        "email: String,\n  nickname: Option(String),",
+        "Some(\"users_email_key\") -> Some(UsersEmailKey)",
+        "parameter(text, email)",
+        "parameter(nullable(text), nickname)",
+      ],
+    ),
+    generated_case(
+      version,
+      "takes a composite parameter and an array of one",
+      "homes.sql",
+      "-- returns: none\n-- params: home, places, id\nupdate samples\nset home = $1, place = ($2::place[])[1] where id = $3",
+      [
+        "type Address, type Place",
+        "home: Option(Address),",
+        "places: List(Place),",
+        "id: Int,",
+      ],
+    ),
+    generated_case(
+      version,
+      "takes a domain over a composite type and an array of it as its composite",
+      "home.sql",
+      "-- returns: one\n-- params: home, homes\nselect $1::home_address as home, $2::home_address[] as homes",
+      [
+        "home: Address,",
+        "homes: List(Address),",
+        "parameter(array(address_codec()), homes)",
+      ],
+    ),
+    generated_case(
+      version,
+      "names the types of the fingerprint, also a type only in a cast",
+      "moods.sql",
+      "-- returns: one\n-- params: label, floats\nselect count(*) as total from users\nwhere 'happy'::mood = $1::text::mood and $2::float_range is not null\nand (select during from samples limit 1) is not null",
+      ["types: [\"public.float_range\", \"public.mood\"]"],
+    ),
+    generated_case(
+      version,
+      "returns the only column of one with no type name",
+      "count.sql",
+      "-- returns: one\nselect count(*) as total from users",
+      ["Result(Int, Error(PostgresError))", "one(single(int), connection)"],
+    ),
+    generated_case(
+      version,
+      "promises a hinted not-null column",
+      "total.sql",
+      "-- returns: one\n-- not null: total\nselect sum(id)::int as total from posts",
+      ["Result(Int, Error(PostgresError))", "one(single(int), connection)"],
+    ),
+    generated_case(
+      version,
+      "returns none for a statement with no columns and no hint",
+      "delete.sql",
+      "delete from posts where id = $1",
+      ["Result(Int, Error(PostgresError))", "affected(connection)"],
+    ),
+    generated_case(
+      version,
+      "accepts returns none for a statement with no columns",
+      "delete.sql",
+      "-- returns: none\ndelete from posts where id = $1",
+      ["Result(Int, Error(PostgresError))", "affected(connection)"],
+    ),
+    generated_case(
+      version,
+      "returns many of the model type with no hint",
+      "list.sql",
+      "\n-- a comment\n\nselect id, email, nickname from users",
+      [
+        "Result(List(User), Error(PostgresError))",
+        "User(id: Int, email: String, nickname: Option(String))",
+        "query(\"select id, email, nickname from users\")",
+      ],
+    ),
+    generated_case(
+      version,
+      "returns the model type for many columns and no type name",
+      "list.sql",
+      "-- returns: many\nselect id, email, nickname from users",
+      [
+        "Result(List(User), Error(PostgresError))",
+        "User(id: Int, email: String, nickname: Option(String))",
+      ],
+    ),
+    generated_case(
+      version,
       "maps a unique constraint of a partitioned table and its partitions",
-      fn() {
-        // Act
-        let found =
-          analyze(
-            version,
-            "add_event.sql",
-            "-- unique: events_pkey\ninsert into events values ($1, $2, $3)",
-          )
-
-        // Assert
-        found
-        |> result.map(fn(described) { described.unique })
-        |> should
-        |> be_equal(
-          Ok([
-            "events_a_pkey",
-            "events_pkey",
-          ]),
-        )
-        |> or_fail_with("Expected both index names")
-      },
+      "add_event.sql",
+      "-- unique: events_pkey\ninsert into events values ($1, $2, $3)",
+      [
+        "Some(\"events_pkey\") -> Some(EventsPkey)",
+        "Some(\"events_a_pkey\") -> Some(EventsAPkey)",
+      ],
     ),
   ])
 }
@@ -357,7 +221,7 @@ fn refusal_tests(version: Int) {
         problem(
           "list.sql",
           2,
-          hint_error_to_string(HintNamesTableColumn("email", NotNullInSchema)),
+          "hint 'not null: email' names a table column; the schema decides it (NOT NULL in schema)",
         ),
       ],
     ),
@@ -369,7 +233,7 @@ fn refusal_tests(version: Int) {
         problem(
           "quiet.sql",
           2,
-          error_to_string(TreeFailed(WrongQueryCount(0, 0))),
+          "rewriting gave 0 queries, and 0 of them return the result; dream_model needs exactly one (rules can cause this)",
         ),
       ],
     ),
@@ -665,43 +529,20 @@ fn parameter_tests(version: Int) {
     "parameter names",
     append(
       [
-        it("names the parameters with the params hint", fn() {
-          // Act
-          let found =
-            analyze(
-              version,
-              "search.sql",
-              "-- returns: many User\n-- params: pattern, nickname?\nselect id, email, nickname from users\nwhere email like $1 and ($2::text is null or nickname = $2)",
-            )
-
-          // Assert
-          found
-          |> result.map(fn(described) { described.arguments })
-          |> should
-          |> be_equal(
-            Ok([
-              Argument("pattern", text_type, False, False),
-              Argument("nickname", text_type, True, False),
-            ]),
-          )
-          |> or_fail_with("Expected pattern and nickname?")
-        }),
-        it("gives a keyword column name an underscore", fn() {
-          // Act
-          let found =
-            analyze(
-              version,
-              "odd.sql",
-              "-- returns: none\nupdate \"Odd Names\" set \"type\" = $1",
-            )
-
-          // Assert
-          found
-          |> result.map(fn(described) { described.arguments })
-          |> should
-          |> be_equal(Ok([Argument("type_", text_type, True, False)]))
-          |> or_fail_with("Expected type_")
-        }),
+        generated_case(
+          version,
+          "names the parameters with the params hint",
+          "search.sql",
+          "-- returns: many User\n-- params: pattern, nickname?\nselect id, email, nickname from users\nwhere email like $1 and ($2::text is null or nickname = $2)",
+          ["pattern: String,\n  nickname: Option(String),"],
+        ),
+        generated_case(
+          version,
+          "gives a keyword column name an underscore",
+          "odd.sql",
+          "-- returns: none\nupdate \"Odd Names\" set \"type\" = $1",
+          ["type_: Option(String),", "parameter(nullable(text), type_)"],
+        ),
       ],
       list.map(refusals, fn(example) {
         let #(title, sql, expected) = example
@@ -720,116 +561,57 @@ fn parameter_tests(version: Int) {
   )
 }
 
-fn output_of(version: Int, file: String, sql: String) {
-  analyze(version, file, sql)
-  |> result.map(fn(described) { described.output })
-}
-
-fn arguments_of(version: Int, file: String, sql: String) {
-  analyze(version, file, sql)
-  |> result.map(fn(described) { described.arguments })
-}
-
 fn numeric_tests(version: Int) {
   group("numeric", [
-    it("types a numeric column as an exact String", fn() {
-      // Act
-      let found =
-        output_of(
-          version,
-          "amount.sql",
-          "-- returns: one\nselect amount from prices where id = $1",
-        )
-
-      // Assert
-      found
-      |> should
-      |> be_equal(
-        Ok(
-          ValueOutput(Field(
-            "amount",
-            "amount",
-            numeric_type,
-            False,
-            False,
-            False,
-          )),
-        ),
-      )
-      |> or_fail_with("Expected a numeric amount field")
-    }),
-    it("types a domain over numeric as numeric", fn() {
-      // Act
-      let found =
-        output_of(
-          version,
-          "cost.sql",
-          "-- returns: one\nselect cost from prices where id = $1",
-        )
-
-      // Assert
-      found
-      |> should
-      |> be_equal(
-        Ok(ValueOutput(Field("cost", "cost", numeric_type, True, False, False))),
-      )
-      |> or_fail_with("Expected a numeric cost field")
-    }),
-    it("types a numeric parameter as numeric", fn() {
-      // Act
-      let found =
-        arguments_of(
-          version,
-          "cheaper.sql",
-          "select id from prices where amount < $1",
-        )
-
-      // Assert
-      found
-      |> should
-      |> be_equal(Ok([Argument("amount", numeric_type, False, False)]))
-      |> or_fail_with("Expected a numeric amount argument")
-    }),
-    it("takes a numeric[] parameter as a list of exact texts", fn() {
-      // Act
-      let found =
-        arguments_of(
-          version,
-          "history.sql",
-          "-- returns: none\nupdate prices\nset history = $1\nwhere id = $2",
-        )
-
-      // Assert
-      found
-      |> should
-      |> be_equal(
-        Ok([
-          Argument("history", ListType(numeric_type), True, False),
-          Argument("id", int_type, False, False),
-        ]),
-      )
-      |> or_fail_with("Expected a numeric list argument and the id")
-    }),
-    it("takes a text[] parameter that the SQL casts to numeric[]", fn() {
-      // Act
-      let found =
-        arguments_of(
-          version,
-          "history.sql",
-          "-- returns: none\n-- params: history, id\nupdate prices set history = $1::text[]::numeric[] where id = $2",
-        )
-
-      // Assert
-      found
-      |> should
-      |> be_equal(
-        Ok([
-          Argument("history", ListType(text_type), False, False),
-          Argument("id", int_type, False, False),
-        ]),
-      )
-      |> or_fail_with("Expected a text list argument and the id")
-    }),
+    generated_case(
+      version,
+      "types a numeric column as an exact String",
+      "amount.sql",
+      "-- returns: one\nselect amount from prices where id = $1",
+      [
+        "Result(String, Error(PostgresError))",
+        "one(single(numeric), connection)",
+      ],
+    ),
+    generated_case(
+      version,
+      "types a domain over numeric as numeric",
+      "cost.sql",
+      "-- returns: one\nselect cost from prices where id = $1",
+      [
+        "Result(Option(String), Error(PostgresError))",
+        "one(single(nullable(numeric)), connection)",
+      ],
+    ),
+    generated_case(
+      version,
+      "types a numeric parameter as numeric",
+      "cheaper.sql",
+      "select id from prices where amount < $1",
+      ["amount: String,", "parameter(numeric, amount)"],
+    ),
+    generated_case(
+      version,
+      "takes a numeric[] parameter as a list of exact texts",
+      "history.sql",
+      "-- returns: none\nupdate prices\nset history = $1\nwhere id = $2",
+      [
+        "history: Option(List(String)),",
+        "parameter(nullable(array(numeric)), history)",
+        "parameter(int, id)",
+      ],
+    ),
+    generated_case(
+      version,
+      "takes a text[] parameter that the SQL casts to numeric[]",
+      "history.sql",
+      "-- returns: none\n-- params: history, id\nupdate prices set history = $1::text[]::numeric[] where id = $2",
+      [
+        "history: List(String),",
+        "parameter(array(text), history)",
+        "parameter(int, id)",
+      ],
+    ),
   ])
 }
 
@@ -881,82 +663,37 @@ fn element_hint_tests(version: Int) {
     ),
   ]
   group("not null elements", [
-    it("promises the elements of a NOT NULL array column", fn() {
-      // Act
-      let found =
-        output_of(
-          version,
-          "tags.sql",
-          "-- returns: one\n-- not null elements: tags\nselect tags from prices where id = $1",
-        )
-
-      // Assert
-      found
-      |> should
-      |> be_equal(
-        Ok(
-          ValueOutput(Field(
-            "tags",
-            "tags",
-            ListType(text_type),
-            False,
-            False,
-            True,
-          )),
-        ),
-      )
-      |> or_fail_with("Expected promised elements of a NOT NULL column")
-    }),
-    it("keeps a nullable array column optional", fn() {
-      // Act
-      let found =
-        output_of(
-          version,
-          "labels.sql",
-          "-- returns: one\n-- not null elements: labels\nselect labels from prices where id = $1",
-        )
-
-      // Assert
-      found
-      |> should
-      |> be_equal(
-        Ok(
-          ValueOutput(Field(
-            "labels",
-            "labels",
-            ListType(text_type),
-            True,
-            False,
-            True,
-          )),
-        ),
-      )
-      |> or_fail_with("Expected promised elements of an optional column")
-    }),
-    it("leaves the other array columns alone", fn() {
-      // Act
-      let found =
-        output_of(
-          version,
-          "both.sql",
-          "-- returns: one Price\n-- not null elements: tags\nselect tags, labels from prices where id = $1",
-        )
-
-      // Assert
-      found
-      |> should
-      |> be_equal(
-        Ok(RecordOutput(
-          LocalType("Price"),
-          [
-            Field("tags", "tags", ListType(text_type), False, False, True),
-            Field("labels", "labels", ListType(text_type), True, False, False),
-          ],
-          1,
-        )),
-      )
-      |> or_fail_with("Expected only tags with promised elements")
-    }),
+    generated_case(
+      version,
+      "promises the elements of a NOT NULL array column",
+      "tags.sql",
+      "-- returns: one\n-- not null elements: tags\nselect tags from prices where id = $1",
+      [
+        "Result(List(String), Error(PostgresError))",
+        "one(single(array(text)), connection)",
+      ],
+    ),
+    generated_case(
+      version,
+      "keeps a nullable array column optional",
+      "labels.sql",
+      "-- returns: one\n-- not null elements: labels\nselect labels from prices where id = $1",
+      [
+        "Result(Option(List(String)), Error(PostgresError))",
+        "one(single(nullable(array(text))), connection)",
+      ],
+    ),
+    generated_case(
+      version,
+      "leaves the other array columns alone",
+      "both.sql",
+      "-- returns: one Price\n-- not null elements: tags\nselect tags, labels from prices where id = $1",
+      [
+        "Price(tags: List(String), labels: Option(List(Option(String))))",
+        "use tags <- column(array(text))",
+        "use labels <- column(nullable(array(nullable(text))))",
+      ],
+    ),
     ..list.map(refusals, fn(example) {
       let #(title, sql, expected) = example
       it(title, fn() {
@@ -973,38 +710,39 @@ fn element_hint_tests(version: Int) {
   ])
 }
 
-fn text_tests() {
-  group("texts", [
-    it("problem_to_string writes file:line: message", fn() {
+fn text_tests(version: Int) {
+  group("source locations", [
+    it("prints the file, statement line and database error", fn() {
+      // Arrange
+      let app =
+        Project(version, "app/models/user", [
+          #("a.sql", "-- a\n\n  -- b\nselect nope from users\n-- c\n\n"),
+        ])
       // Act
-      let text = problem_to_string(Problem("a.sql", 3, "wrong"))
-
+      let report = run_explanation(app, url(version))
       // Assert
-      text
+      report
       |> should
-      |> be_equal("a.sql:3: wrong")
-      |> or_fail_with("Expected a.sql:3: wrong")
+      |> be_equal(Outcome(
+        1,
+        "src/app/models/user/a.sql:4: PostgreSQL refused the statement: column \"nope\" does not exist\ndream_model wrote nothing: 1 problem(s).\n",
+      ))
+      |> or_fail_with("Expected the original statement on line 4")
     }),
-    it("function_name gives the snake case name of the file", fn() {
-      // Act
-      let found = function_name("src/app/models/user/findByEmail.sql")
-
-      // Assert
-      found
-      |> should
-      |> be_equal(Ok("find_by_email"))
-      |> or_fail_with("Expected find_by_email")
-    }),
-    it("strip_leading_comments keeps the statement and its line", fn() {
-      // Act
-      let found = strip_leading_comments("-- a\n\n  -- b\nselect 1\n-- c\n\n")
-
-      // Assert
-      found
-      |> should
-      |> be_equal(#(4, "select 1\n-- c"))
-      |> or_fail_with("Expected line 4")
-    }),
+    generated_case(
+      version,
+      "gives the query function the snake case name of the file",
+      "findByEmail.sql",
+      "select id from users",
+      ["pub fn find_by_email("],
+    ),
+    generated_case(
+      version,
+      "preserves statement comments and omits the header",
+      "lookup.sql",
+      "-- a\n\n  -- b\nselect 1 as id\n-- c\n\n",
+      ["\"select 1 as id\n-- c\""],
+    ),
   ])
 }
 
@@ -1045,46 +783,28 @@ fn nullable_element_tests(version: Int) {
     ),
   ]
   group("nullable elements", [
-    it("takes an array parameter as a list of plain values by default", fn() {
-      // Act
-      let found =
-        arguments_of(
-          version,
-          "tags.sql",
-          "-- returns: none\n-- params: tags, id\nupdate prices set tags = $1 where id = $2",
-        )
-
-      // Assert
-      found
-      |> should
-      |> be_equal(
-        Ok([
-          Argument("tags", ListType(text_type), False, False),
-          Argument("id", int_type, False, False),
-        ]),
-      )
-      |> or_fail_with("Expected a tags argument without nullable elements")
-    }),
-    it("lets the elements of a hinted array parameter be NULL", fn() {
-      // Act
-      let found =
-        arguments_of(
-          version,
-          "tags.sql",
-          "-- returns: none\n-- params: tags, id\n-- nullable elements: tags\nupdate prices set tags = $1 where id = $2",
-        )
-
-      // Assert
-      found
-      |> should
-      |> be_equal(
-        Ok([
-          Argument("tags", ListType(text_type), False, True),
-          Argument("id", int_type, False, False),
-        ]),
-      )
-      |> or_fail_with("Expected a tags argument with nullable elements")
-    }),
+    generated_case(
+      version,
+      "takes an array parameter as a list of plain values by default",
+      "tags.sql",
+      "-- returns: none\n-- params: tags, id\nupdate prices set tags = $1 where id = $2",
+      [
+        "tags: List(String),",
+        "parameter(array(text), tags)",
+        "parameter(int, id)",
+      ],
+    ),
+    generated_case(
+      version,
+      "lets the elements of a hinted array parameter be NULL",
+      "tags.sql",
+      "-- returns: none\n-- params: tags, id\n-- nullable elements: tags\nupdate prices set tags = $1 where id = $2",
+      [
+        "tags: List(Option(String)),",
+        "parameter(array(nullable(text)), tags)",
+        "parameter(int, id)",
+      ],
+    ),
     ..list.map(refusals, fn(example) {
       let #(name, sql, expected) = example
       it(name, fn() {
@@ -1103,51 +823,49 @@ fn nullable_element_tests(version: Int) {
 
 fn type_tests(version: Int) {
   group("types", [
-    it("types an enum column as its generated type", fn() {
-      // Act
-      let found =
-        output_of(
-          version,
-          "feeling.sql",
-          "-- returns: one\nselect feeling from samples where id = $1",
-        )
+    generated_case(
+      version,
+      "types an enum column as its generated type",
+      "feeling.sql",
+      "-- returns: one\nselect feeling from samples where id = $1",
+      [
+        "Result(Option(Mood), Error(PostgresError))",
+        "one(single(nullable(mood_codec())), connection)",
+      ],
+    ),
+    generated_case(
+      version,
+      "types a range parameter as a range of its subtype",
+      "during.sql",
+      "-- returns: none\n-- params: during, id\nupdate samples set during = $1 where id = $2",
+      [
+        "during: Option(Range(Int)),",
+        "parameter(nullable(range(int)), during)",
+        "parameter(int, id)",
+      ],
+    ),
 
-      // Assert
-      found
-      |> should
-      |> be_equal(
-        Ok(
-          ValueOutput(Field(
-            "feeling",
-            "feeling",
-            EnumType(EnumDefinition("mood", "mood", "Mood", ["happy", "sad"])),
-            True,
-            False,
-            False,
-          )),
-        ),
-      )
-      |> or_fail_with("Expected a Mood field")
-    }),
-    it("types a range parameter as a range of its subtype", fn() {
+    it("emits both mood values in the type module", fn() {
+      // Arrange
+      let app =
+        Project(version, "app/models/user", [
+          #(
+            "feeling.sql",
+            "-- returns: one\nselect feeling from samples where id = $1",
+          ),
+        ])
       // Act
-      let found =
-        arguments_of(
-          version,
-          "during.sql",
-          "-- returns: none\n-- params: during, id\nupdate samples set during = $1 where id = $2",
-        )
-
+      let definition =
+        generate_file([app], "app/models/database_types.gleam")
+        |> result.map(contains(
+          _,
+          "pub type Mood {\n  /// The PostgreSQL label \"happy\".\n  Happy\n  /// The PostgreSQL label \"sad\".\n  Sad\n}",
+        ))
       // Assert
-      found
+      definition
       |> should
-      |> be_equal(
-        Ok([
-          Argument("during", RangeType(int_type), True, False),
-          Argument("id", int_type, False, False),
-        ]),
-      )
-      |> or_fail_with("Expected a Range(Int) argument")
+      |> be_equal(Ok(True))
+      |> or_fail_with("Expected the two public enum values")
     }),
   ])
 }

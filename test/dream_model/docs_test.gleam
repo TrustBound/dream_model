@@ -4,45 +4,22 @@
 //// of `test/snippets/types` gives the fields that docs/guides/types.md
 //// tells, on the generator database.
 
-import dream_model/generator/gleam_type.{type GleamType}
-import dream_model/generator/model.{Unit}
-import dream_model/generator/query.{Model, Problem, RecordOutput}
-import dream_model/nullability.{type Analysis, close, connect}
-import dream_model/nullability/reason.{
-  type ColumnReason, type ParameterReason, AlsoUsedOutsideStore, BeforeTrigger,
-  CastToDomainWithCheck, CastToNotNullDomain, CheckConstraint,
-  ChildTableAllowsNull, ColumnAllowsNull, ColumnIsNotNull, ComputedValue,
-  CountAggregate, DomainCheck, DomainNotNull, GeneratedColumnUsesIt, GroupingSet,
-  MergeNotMatchedBySource, NotNullInSchema, NotNullNotValid, NullableHint,
-  OuterJoinOrGroupingSet, ParamsHint, PartitionCheck, PartitionKey,
-  PartitionNotNull, RangeResult, RecursiveCte, RelationKindWithoutNotNull,
-  RelationNotTable, Required, ReturningOldNew, RowLevelSecurity, RuleAddsQueries,
-  StoredIntoNullableColumn, ViewCheckOption, WholeRow,
-}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{type UnitNode, describe, group, it}
 import fixtures/attack_database.{database}
-import fixtures/model_database
-import fixtures/servers
-import fixtures/standard_types.{int_type, text_type, timestamp_type}
+import fixtures/generator.{Outcome}
+import fixtures/project.{Problem, Project, generate_model, run_explanation}
+import fixtures/servers.{url}
 import gleam/int.{to_string}
 import gleam/list.{filter}
-import gleam/result.{replace, replace_error, try}
+import gleam/result.{replace}
+import gleam/string.{contains}
 import simplifile.{read}
 
 const why_option_folder = "test/snippets/why_option/"
 
 const types_folder = "test/snippets/types/"
-
-/// The decisions of one SQL file: each column with its NULL decision and
-/// reason, and each parameter with its decision and reason.
-pub type Decisions {
-  Decisions(
-    columns: List(#(String, Bool, ColumnReason)),
-    parameters: List(#(Int, Bool, ParameterReason)),
-  )
-}
 
 pub fn tests(version: Int) -> TestSuite {
   describe("the SQL files of the guides on PostgreSQL " <> to_string(version), [
@@ -57,384 +34,225 @@ pub fn tests(version: Int) -> TestSuite {
   ])
 }
 
-fn why_option_test(
-  version: Int,
-  example: #(String, Int, Decisions),
-) -> UnitNode {
-  let #(file, _minimum_version, expected) = example
+fn why_option_test(version: Int, example: #(String, Int, String)) -> UnitNode {
+  let #(file, _minimum_version, report) = example
   it(file <> " gives the reasons of the guide", fn() {
     // Arrange
     let assert Ok(sql) = read(why_option_folder <> file)
-    let assert Ok(analyzer) = connect(servers.url(version, database()))
+    let query = Project(version, "app/models/sample", [#(file, sql)])
+    let expected =
+      "src/app/models/sample/"
+      <> file
+      <> "\n\n"
+      <> report
+      <> "\nNo files written.\n"
 
     // Act
-    let decisions =
-      nullability.analyze(analyzer, sql)
-      |> result.map(fn(found) {
-        let _ = close(found.1)
-        summarize(found.0)
-      })
+    let actual = run_explanation(query, url(version, database()))
 
     // Assert
-    decisions
+    actual
     |> should
-    |> be_equal(Ok(expected))
+    |> be_equal(Outcome(0, expected))
     |> or_fail_with("Expected the reasons of " <> file)
   })
 }
 
-fn summarize(analysis: Analysis) -> Decisions {
-  Decisions(
-    columns: list.map(analysis.columns, fn(column) {
-      #(column.name, !column.not_null, column.reason)
-    }),
-    parameters: list.map(analysis.parameters, fn(parameter) {
-      #(parameter.position, parameter.optional, parameter.reason)
-    }),
-  )
-}
-
-/// Each file, the first version that runs it, and its decisions. A
-/// column is `True` when it is `Option`.
-fn why_option_cases(version: Int) -> List(#(String, Int, Decisions)) {
+/// Each example states the complete expected field and parameter list.
+/// PostgreSQL 18 records a grouping set in the same way as an outer join.
+fn why_option_cases(version: Int) -> List(#(String, Int, String)) {
   let grouping = case version >= 18 {
-    True -> OuterJoinOrGroupingSet
-    False -> GroupingSet
+    True ->
+      "  email      Option(String)\n             public.users.email is declared NOT NULL, but an outer join or grouping set can omit its value.\n  total      Int\n             count(...) never returns NULL.\n"
+    False ->
+      "  email      Option(String)\n             a grouping set can empty it.\n  total      Int\n             count(...) never returns NULL.\n"
   }
   [
     #(
       "column_allows_null.sql",
       16,
-      Decisions(
-        columns: [
-          #("id", False, NotNullInSchema),
-          #("nickname", True, ColumnAllowsNull),
-        ],
-        parameters: [],
-      ),
+      "  id         Int\n             public.users.id is declared NOT NULL.\n  nickname   Option(String)\n             public.users.nickname allows NULL.\n",
     ),
     #(
       "outer_join.sql",
       16,
-      Decisions(
-        columns: [
-          #("email", False, NotNullInSchema),
-          #("title", True, OuterJoinOrGroupingSet),
-        ],
-        parameters: [],
-      ),
+      "  email      String\n             public.users.email is declared NOT NULL.\n  title      Option(String)\n             public.posts.title is declared NOT NULL, but the LEFT JOIN can leave this side without a matching row.\n",
     ),
-    #(
-      "grouping_set.sql",
-      16,
-      Decisions(
-        columns: [
-          #("email", True, grouping),
-          #("total", False, CountAggregate),
-        ],
-        parameters: [],
-      ),
-    ),
+    #("grouping_set.sql", 16, grouping),
     #(
       "computed_value.sql",
       16,
-      Decisions(
-        columns: [#("low", True, ComputedValue("funcexpr"))],
-        parameters: [],
-      ),
+      "  low        Option(String)\n             computed value (funcexpr).\n",
     ),
     #(
       "whole_row.sql",
       16,
-      Decisions(columns: [#("u", True, WholeRow)], parameters: []),
+      "  u          Option(database_types.Users)\n             whole-row value.\n",
     ),
     #(
       "materialized_view.sql",
       16,
-      Decisions(
-        columns: [#("email", True, RelationKindWithoutNotNull("m"))],
-        parameters: [],
-      ),
+      "  email      Option(String)\n             relation kind m does not enforce NOT NULL.\n",
     ),
     #(
       "recursive_cte.sql",
       16,
-      Decisions(columns: [#("e", True, RecursiveCte)], parameters: []),
+      "  e          Option(String)\n             recursive CTE.\n",
     ),
     #(
       "values_list.sql",
       16,
-      Decisions(columns: [#("a", True, RangeResult("values"))], parameters: []),
+      "  a          Option(Int)\n             values result.\n",
     ),
     #(
       "child_table.sql",
       18,
-      Decisions(
-        columns: [#("label", True, ChildTableAllowsNull)],
-        parameters: [],
-      ),
+      "  label      Option(String)\n             a child table allows NULL in this column.\n",
     ),
     #(
       "not_valid.sql",
       18,
-      Decisions(columns: [#("code", True, NotNullNotValid)], parameters: []),
+      "  code       Option(String)\n             NOT NULL constraint is NOT VALID, old rows may be NULL.\n",
     ),
     #(
       "returning_old_new.sql",
       18,
-      Decisions(
-        columns: [
-          #("email", True, ReturningOldNew),
-          #("email", False, NotNullInSchema),
-        ],
-        parameters: [
-          #(1, False, ColumnIsNotNull),
-          #(2, False, ColumnIsNotNull),
-        ],
-      ),
+      "  prior_email Option(String)\n             RETURNING OLD/NEW is NULL for some rows.\n  current_email String\n             public.users.email is declared NOT NULL.\n  $1 id      Int\n             column is NOT NULL.\n  $2 email   String\n             column is NOT NULL.\n",
     ),
     #(
       "merge_not_matched.sql",
       17,
-      Decisions(
-        columns: [
-          #("email", False, NotNullInSchema),
-          #("title", True, MergeNotMatchedBySource),
-        ],
-        parameters: [],
-      ),
+      "  email      String\n             public.users.email is declared NOT NULL.\n  title      Option(String)\n             MERGE ... NOT MATCHED BY SOURCE leaves source columns NULL.\n",
     ),
     #(
       "nullable_hint.sql",
       16,
-      Decisions(columns: [#("email", True, NullableHint)], parameters: []),
+      "  email      Option(String)\n             nullable hint.\n",
     ),
     #(
       "parameter_store.sql",
       16,
-      Decisions(columns: [#("id", False, NotNullInSchema)], parameters: [
-        #(1, False, ColumnIsNotNull),
-        #(2, False, DomainNotNull),
-        #(3, True, StoredIntoNullableColumn),
-      ]),
+      "  id         Int\n             public.contacts.id is declared NOT NULL.\n  $1 id      Int\n             column is NOT NULL.\n  $2 email   String\n             column's domain type is NOT NULL.\n  $3 note    Option(String)\n             stored straight into a nullable column.\n",
     ),
     #(
       "parameter_length.sql",
       16,
-      Decisions(columns: [#("id", False, NotNullInSchema)], parameters: [
-        #(1, False, ColumnIsNotNull),
-        #(2, True, StoredIntoNullableColumn),
-      ]),
+      "  id         Int\n             public.sized.id is declared NOT NULL.\n  $1 id      Int\n             column is NOT NULL.\n  $2 label   Option(String)\n             stored straight into a nullable column.\n",
     ),
     #(
       "parameter_hint.sql",
       16,
-      Decisions(columns: [#("id", False, NotNullInSchema)], parameters: [
-        #(1, True, ParamsHint),
-      ]),
+      "  id         Int\n             public.users.id is declared NOT NULL.\n  $1 limit   Option(Int)\n             params hint.\n",
     ),
     #(
       "parameter_compared.sql",
       16,
-      Decisions(columns: [#("id", False, NotNullInSchema)], parameters: [
-        #(1, False, Required),
-      ]),
+      "  id         Int\n             public.users.id is declared NOT NULL.\n  $1 email   String\n             required.\n",
     ),
     #(
       "parameter_also_used.sql",
       16,
-      Decisions(columns: [#("id", False, NotNullInSchema)], parameters: [
-        #(1, False, AlsoUsedOutsideStore),
-      ]),
+      "  id         Int\n             public.users.id is declared NOT NULL.\n  $1 nickname String\n             also used outside a column store.\n",
     ),
     #(
       "parameter_domain_check.sql",
       16,
-      Decisions(columns: [#("id", False, NotNullInSchema)], parameters: [
-        #(1, False, ColumnIsNotNull),
-        #(2, False, DomainCheck),
-        #(3, True, StoredIntoNullableColumn),
-      ]),
+      "  id         Int\n             public.domain_targets.id is declared NOT NULL.\n  $1 id      Int\n             column is NOT NULL.\n  $2 checked String\n             column's domain has a CHECK constraint that may reject NULL.\n  $3 plain   Option(String)\n             stored straight into a nullable column.\n",
     ),
     #(
       "parameter_check.sql",
       16,
-      Decisions(columns: [#("id", False, NotNullInSchema)], parameters: [
-        #(1, False, ColumnIsNotNull),
-        #(2, False, CheckConstraint),
-      ]),
+      "  id         Int\n             public.checked.id is declared NOT NULL.\n  $1 id      Int\n             column is NOT NULL.\n  $2 code    String\n             a CHECK constraint on this column may reject NULL.\n",
     ),
     #(
       "parameter_partition.sql",
       16,
-      Decisions(columns: [#("id", False, NotNullInSchema)], parameters: [
-        #(1, False, ColumnIsNotNull),
-        #(2, False, ColumnIsNotNull),
-        #(3, False, PartitionNotNull),
-      ]),
+      "  id         Int\n             public.events.id is declared NOT NULL.\n  $1 id      Int\n             column is NOT NULL.\n  $2 kind    String\n             column is NOT NULL.\n  $3 payload String\n             a partition or child table makes this column NOT NULL.\n",
     ),
     #(
       "parameter_partition_check.sql",
       16,
-      Decisions(columns: [#("id", False, NotNullInSchema)], parameters: [
-        #(1, False, ColumnIsNotNull),
-        #(2, False, ColumnIsNotNull),
-        #(3, False, PartitionCheck),
-      ]),
+      "  id         Int\n             public.measures.id is declared NOT NULL.\n  $1 id      Int\n             column is NOT NULL.\n  $2 kind    String\n             column is NOT NULL.\n  $3 value   String\n             a CHECK constraint on a partition may reject NULL.\n",
     ),
     #(
       "parameter_trigger.sql",
       16,
-      Decisions(columns: [#("id", False, NotNullInSchema)], parameters: [
-        #(1, False, ColumnIsNotNull),
-        #(2, False, ColumnIsNotNull),
-        #(3, False, BeforeTrigger),
-      ]),
+      "  id         Int\n             public.users.id is declared NOT NULL.\n  $1 id      Int\n             column is NOT NULL.\n  $2 email   String\n             column is NOT NULL.\n  $3 nickname String\n             a BEFORE trigger on the table can reject any value.\n",
     ),
     #(
       "parameter_row_security.sql",
       16,
-      Decisions(columns: [#("id", False, NotNullInSchema)], parameters: [
-        #(1, False, ColumnIsNotNull),
-        #(2, False, RowLevelSecurity),
-      ]),
+      "  id         Int\n             public.secured.id is declared NOT NULL.\n  $1 id      Int\n             column is NOT NULL.\n  $2 note    String\n             a row-level security policy can reject the row.\n",
     ),
     #(
       "parameter_rule.sql",
       16,
-      Decisions(columns: [#("id", False, NotNullInSchema)], parameters: [
-        #(1, False, RuleAddsQueries(2)),
-        #(2, False, RuleAddsQueries(2)),
-      ]),
+      "  id         Int\n             public.logged.id is declared NOT NULL.\n  $1 id      Int\n             a rule rewrites the statement into 2 queries, so every parameter is required.\n  $2 note    String\n             a rule rewrites the statement into 2 queries, so every parameter is required.\n",
     ),
     #(
       "parameter_cast_domain.sql",
       16,
-      Decisions(columns: [#("id", False, NotNullInSchema)], parameters: [
-        #(1, False, ColumnIsNotNull),
-        #(2, False, CastToNotNullDomain),
-      ]),
+      "  id         Int\n             public.notes.id is declared NOT NULL.\n  $1 id      Int\n             column is NOT NULL.\n  $2 plain_text String\n             the parameter is cast to a NOT NULL domain type.\n",
     ),
     #(
       "parameter_cast_domain_check.sql",
       16,
-      Decisions(columns: [#("id", False, NotNullInSchema)], parameters: [
-        #(1, False, ColumnIsNotNull),
-        #(2, False, CastToDomainWithCheck),
-      ]),
+      "  id         Int\n             public.notes.id is declared NOT NULL.\n  $1 id      Int\n             column is NOT NULL.\n  $2 plain_text String\n             the parameter is cast to a domain type with a CHECK constraint that may reject NULL.\n",
     ),
     #(
       "parameter_generated.sql",
       16,
-      Decisions(columns: [#("id", False, NotNullInSchema)], parameters: [
-        #(1, False, ColumnIsNotNull),
-        #(2, False, GeneratedColumnUsesIt),
-      ]),
+      "  id         Int\n             public.gen_from.id is declared NOT NULL.\n  $1 id      Int\n             column is NOT NULL.\n  $2 a       String\n             a generated column is computed from this column and may reject NULL.\n",
     ),
     #(
       "parameter_partition_key.sql",
       16,
-      Decisions(columns: [#("id", False, NotNullInSchema)], parameters: [
-        #(1, False, ColumnIsNotNull),
-        #(2, False, PartitionKey),
-      ]),
+      "  id         Int\n             public.keyed.id is declared NOT NULL.\n  $1 id      Int\n             column is NOT NULL.\n  $2 kind    String\n             the column is in a partition key, and a NULL may find no partition.\n",
     ),
     #(
       "parameter_check_option.sql",
       16,
-      Decisions(columns: [#("id", False, NotNullInSchema)], parameters: [
-        #(1, False, ColumnIsNotNull),
-        #(2, False, ViewCheckOption),
-      ]),
+      "  id         Int\n             public.wco_view.id is declared NOT NULL.\n  $1 id      Int\n             column is NOT NULL.\n  $2 note    String\n             a view's WITH CHECK OPTION may reject the row.\n",
     ),
     #(
       "parameter_view_trigger.sql",
       16,
-      Decisions(
-        columns: [#("id", True, RelationKindWithoutNotNull("v"))],
-        parameters: [
-          #(1, False, RelationNotTable("v")),
-          #(2, False, RelationNotTable("v")),
-        ],
-      ),
+      "  id         Option(Int)\n             relation kind v does not enforce NOT NULL.\n  $1 id      Int\n             the statement writes into relation kind v (a view with an INSTEAD OF trigger or a foreign table), which may reject NULL.\n  $2 note    String\n             the statement writes into relation kind v (a view with an INSTEAD OF trigger or a foreign table), which may reject NULL.\n",
     ),
     #(
       "parameter_whole_row_check.sql",
       16,
-      Decisions(columns: [#("id", False, NotNullInSchema)], parameters: [
-        #(1, False, ColumnIsNotNull),
-        #(2, False, CheckConstraint),
-      ]),
+      "  id         Int\n             public.whole_checked.id is declared NOT NULL.\n  $1 id      Int\n             column is NOT NULL.\n  $2 note    String\n             a CHECK constraint on this column may reject NULL.\n",
     ),
     #(
       "foreign_child.sql",
       16,
-      Decisions(
-        columns: [#("id", True, RelationKindWithoutNotNull("f"))],
-        parameters: [],
-      ),
+      "  id         Option(Int)\n             relation kind f does not enforce NOT NULL.\n",
     ),
   ]
 }
 
-fn type_test(
-  version: Int,
-  example: #(String, List(#(String, GleamType, Bool))),
-) -> UnitNode {
+fn type_test(version: Int, example: #(String, String)) -> UnitNode {
   let #(file, expected) = example
   it(file <> " gives the fields of the guide", fn() {
     // Arrange
     let assert Ok(sql) = read(types_folder <> file)
-    let assert Ok(analyzer) = connect(model_database.url(version))
-
+    let unit = Project(version, "app/models/sample", [#(file, sql)])
     // Act
-    let #(found, analyzer) =
-      query.analyze(
-        analyzer,
-        Model(module: "app/models/sample", type_name: "Sample"),
-        "src/app/models/sample/" <> file,
-        sql,
-      )
-    let _ = close(analyzer)
-    let fields =
-      found
-      |> replace_error(Nil)
-      |> try(fn(described) {
-        case described.output {
-          RecordOutput(fields:, ..) ->
-            Ok(
-              list.map(fields, fn(field) {
-                #(field.name, field.gleam_type, field.optional)
-              }),
-            )
-          _ -> Error(Nil)
-        }
-      })
-
+    let fields = generate_model(unit) |> result.map(contains(_, expected))
     // Assert
     fields
     |> should
-    |> be_equal(Ok(expected))
-    |> or_fail_with("Expected the fields of " <> file)
+    |> be_equal(Ok(True))
+    |> or_fail_with("Expected the generated record " <> expected)
   })
 }
 
-/// Each file and its fields: the name, the Gleam type and `True` when the
-/// field is `Option`.
-fn type_cases() -> List(#(String, List(#(String, GleamType, Bool)))) {
+fn type_cases() -> List(#(String, String)) {
   [
-    #("finite_rows.sql", [
-      #("id", int_type, False),
-      #("happened_at", timestamp_type, True),
-    ]),
-    #("time_as_text.sql", [
-      #("id", int_type, False),
-      #("happened_at", text_type, True),
-    ]),
-    #("cube_as_text.sql", [
-      #("id", int_type, False),
-      #("shape", text_type, True),
-    ]),
+    #("finite_rows.sql", "Sample(id: Int, happened_at: Option(Timestamp))"),
+    #("time_as_text.sql", "Sample(id: Int, happened_at: Option(String))"),
+    #("cube_as_text.sql", "Sample(id: Int, shape: Option(String))"),
   ]
 }
 
@@ -448,20 +266,10 @@ fn hint_tests(version: Int) -> List(UnitNode) {
       // Arrange
       let file = "src/app/models/user/find.sql"
       let assert Ok(sql) = read(hints_folder <> "reserved_type.sql")
-      let assert Ok(analyzer) = connect(model_database.url(version))
-      let model_info = Model(module: "app/models/user", type_name: "User")
+      let project = Project(version, "app/models/user", [#("find.sql", sql)])
 
       // Act
-      let #(found, analyzer) = query.analyze(analyzer, model_info, file, sql)
-      let _ = close(analyzer)
-      let assert Ok(found) = found
-      let rendered =
-        model.render(
-          Unit(model: model_info, folder: "src/app/models/user", queries: [
-            found,
-          ]),
-          "abc",
-        )
+      let rendered = generate_model(project)
 
       // Assert
       rendered
@@ -481,12 +289,10 @@ fn hint_tests(version: Int) -> List(UnitNode) {
       // Arrange
       let file = "src/app/models/user/after.sql"
       let assert Ok(sql) = read(hints_folder <> "reserved_parameter.sql")
-      let assert Ok(analyzer) = connect(model_database.url(version))
-      let model_info = Model(module: "app/models/user", type_name: "User")
+      let project = Project(version, "app/models/user", [#("after.sql", sql)])
 
       // Act
-      let #(found, analyzer) = query.analyze(analyzer, model_info, file, sql)
-      let _ = close(analyzer)
+      let found = generate_model(project)
 
       // Assert
       found

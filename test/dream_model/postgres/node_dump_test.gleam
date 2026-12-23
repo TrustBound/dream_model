@@ -1,27 +1,27 @@
-//// Tests for `dream_model/postgres/node_dump`: each test writes node text
-//// as PostgreSQL's node writer does, breaks it into lines with
-//// `pretty_format` (a port of `pretty_format_node_dump`), and reads it
-//// back. The real servers send these lines in `rejoin_test`.
+//// Model asks PostgreSQL to convert the reconstructed notice from the
+//// database encoding. Verify the actual bytea parameter sent to PostgreSQL.
 
-import dream_model/postgres/node_dump.{read}
+import dream_errors.{get_message}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
 import fixtures/fuzz_dump.{fuzz_dump}
 import fixtures/pretty_format.{pretty_format}
+import fixtures/statement.{receive_response}
+import fixtures/tree_server.{ReplaceNotice}
 import gleam/bit_array.{from_string}
 import gleam/string.{repeat}
 
-pub fn tests() -> TestSuite {
-  describe("dream_model/postgres/node_dump", [
-    fuzz_tests(),
-    joint_tests(),
-    name_tests(),
-    unreadable_tests(),
+pub fn tests(version: Int) -> TestSuite {
+  describe("SQL notice conversion", [
+    fuzz_tests(version),
+    joint_tests(version),
+    name_tests(version),
+    unreadable_tests(version),
   ])
 }
 
-fn fuzz_tests() {
+fn fuzz_tests(version) {
   group("trees of the fuzzer that once took 13.5 GB", [
     it("reads back the tree of seed 202 exactly", fn() {
       // Arrange
@@ -29,7 +29,7 @@ fn fuzz_tests() {
       let output = pretty_format(dump)
 
       // Act
-      let text = read(output)
+      let text = conversion(version, output)
 
       // Assert
       text
@@ -43,7 +43,7 @@ fn fuzz_tests() {
       let output = pretty_format(dump)
 
       // Act
-      let text = read(output)
+      let text = conversion(version, output)
 
       // Assert
       text
@@ -54,7 +54,7 @@ fn fuzz_tests() {
   ])
 }
 
-fn joint_tests() {
+fn joint_tests(version) {
   group("names that end in ) or }", [
     it(
       "keeps the space after a name that ends in ) before the next field",
@@ -64,7 +64,7 @@ fn joint_tests() {
         let output = pretty_format(dump)
 
         // Act
-        let text = read(output)
+        let text = conversion(version, output)
 
         // Assert
         text
@@ -80,7 +80,7 @@ fn joint_tests() {
       let output = pretty_format(dump)
 
       // Act
-      let text = read(output)
+      let text = conversion(version, output)
 
       // Assert
       text
@@ -95,7 +95,7 @@ fn joint_tests() {
       let output = pretty_format(dump)
 
       // Act
-      let text = read(output)
+      let text = conversion(version, output)
 
       // Assert
       text
@@ -109,7 +109,7 @@ fn joint_tests() {
       let output = pretty_format(dump)
 
       // Act
-      let text = read(output)
+      let text = conversion(version, output)
 
       // Assert
       text
@@ -124,7 +124,7 @@ fn joint_tests() {
       let output = pretty_format(dump)
 
       // Act
-      let text = read(output)
+      let text = conversion(version, output)
 
       // Assert
       text
@@ -135,7 +135,7 @@ fn joint_tests() {
   ])
 }
 
-fn name_tests() {
+fn name_tests(version) {
   group("hostile names", [
     it("reads a name of 39 escaped parentheses, 78 bytes", fn() {
       // Arrange
@@ -146,7 +146,7 @@ fn name_tests() {
       let output = pretty_format(dump)
 
       // Act
-      let text = read(output)
+      let text = conversion(version, output)
 
       // Assert
       text
@@ -167,7 +167,7 @@ fn name_tests() {
       let output = pretty_format(dump)
 
       // Act
-      let text = read(output)
+      let text = conversion(version, output)
 
       // Assert
       text
@@ -184,7 +184,7 @@ fn name_tests() {
       let output = pretty_format(dump)
 
       // Act
-      let text = read(output)
+      let text = conversion(version, output)
 
       // Assert
       text
@@ -199,7 +199,7 @@ fn name_tests() {
       let output = pretty_format(dump)
 
       // Act
-      let text = read(output)
+      let text = conversion(version, output)
 
       // Assert
       text
@@ -216,7 +216,7 @@ fn name_tests() {
       let output = pretty_format(dump)
 
       // Act
-      let text = read(output)
+      let text = conversion(version, output)
 
       // Assert
       text
@@ -233,7 +233,7 @@ fn name_tests() {
       let output = pretty_format(dump)
 
       // Act
-      let text = read(output)
+      let text = conversion(version, output)
 
       // Assert
       text
@@ -254,7 +254,7 @@ fn name_tests() {
       let output = pretty_format(dump)
 
       // Act
-      let text = read(output)
+      let text = conversion(version, output)
 
       // Assert
       text
@@ -271,7 +271,7 @@ fn name_tests() {
       let output = pretty_format(dump)
 
       // Act
-      let text = read(output)
+      let text = conversion(version, output)
 
       // Assert
       text
@@ -284,7 +284,7 @@ fn name_tests() {
       let output = <<"23\n":utf8>>
 
       // Act
-      let text = read(output)
+      let text = conversion(version, output)
 
       // Assert
       text
@@ -295,19 +295,21 @@ fn name_tests() {
   ])
 }
 
-fn unreadable_tests() {
+fn unreadable_tests(version) {
   group("lines that PostgreSQL does not write", [
     it("refuses a line with less than its indent", fn() {
       // Arrange
       let output = <<"(\n   {A\n:b 1\n   }\n)\n":utf8>>
 
       // Act
-      let text = read(output)
+      let text = conversion(version, output)
 
       // Assert
       text
       |> should
-      |> be_equal(Error(Nil))
+      |> be_equal(Error(
+        "cannot read PostgreSQL's analyzed query: its lines are not lines that PostgreSQL's pretty_format_node_dump writes",
+      ))
       |> or_fail_with("Expected no reading")
     }),
     it("refuses lines with no newline at the end", fn() {
@@ -315,12 +317,14 @@ fn unreadable_tests() {
       let output = <<"({QUERY":utf8>>
 
       // Act
-      let text = read(output)
+      let text = conversion(version, output)
 
       // Assert
       text
       |> should
-      |> be_equal(Error(Nil))
+      |> be_equal(Error(
+        "cannot read PostgreSQL's analyzed query: its lines are not lines that PostgreSQL's pretty_format_node_dump writes",
+      ))
       |> or_fail_with("Expected no reading")
     }),
     it("refuses lines that end with an escaped newline", fn() {
@@ -328,12 +332,14 @@ fn unreadable_tests() {
       let output = <<"(a\\\n":utf8>>
 
       // Act
-      let text = read(output)
+      let text = conversion(version, output)
 
       // Assert
       text
       |> should
-      |> be_equal(Error(Nil))
+      |> be_equal(Error(
+        "cannot read PostgreSQL's analyzed query: its lines are not lines that PostgreSQL's pretty_format_node_dump writes",
+      ))
       |> or_fail_with("Expected no reading")
     }),
     it("refuses a closing brace with nothing open", fn() {
@@ -341,13 +347,24 @@ fn unreadable_tests() {
       let output = <<"}\n":utf8>>
 
       // Act
-      let text = read(output)
+      let text = conversion(version, output)
 
       // Assert
       text
       |> should
-      |> be_equal(Error(Nil))
+      |> be_equal(Error(
+        "cannot read PostgreSQL's analyzed query: its lines are not lines that PostgreSQL's pretty_format_node_dump writes",
+      ))
       |> or_fail_with("Expected no reading")
     }),
   ])
+}
+
+fn conversion(version: Int, output: BitArray) -> Result(BitArray, String) {
+  let report =
+    receive_response(version, "select 1 as id", ReplaceNotice(output))
+  case report.conversion, report.result {
+    <<>>, Error(problem) -> Error(get_message(problem))
+    bytes, _ -> Ok(bytes)
+  }
 }

@@ -142,16 +142,21 @@ Each enum that a model uses is a custom type in the module `database_types`. dre
 
 The type has one constructor for each label, in the order of the database. The module also has one codec function for the type. The codec reads a column and writes a parameter:
 
-### The enum mood <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/database_types.gleam#L298-L307"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The enum mood <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/database_types.gleam#L265-L271"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 /// The enum mood of the database.
 pub type Mood {
+  /// The PostgreSQL label "happy".
   Happy
+  /// The PostgreSQL label "sad".
   Sad
 }
+```
 
-/// The codec of the enum mood. A query that uses it checks the labels against the database before it runs.
+### The `mood_codec` <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/database_types.gleam#L475-L477"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+
+```gleam
 pub fn mood_codec() -> Codec(Mood) {
   enum("mood", #(Happy, "happy"), [#(Sad, "sad")])
 }
@@ -165,7 +170,7 @@ The codec fails a label that the type does not know, for example a label that a 
 | sample.get of a label that the type does not know: failed sample.get: column 14 (feeling) could not be read: the label angry is not a label of the codec (constraint: None, violated: no hinted constraint)
 ```
 
-The schema fingerprint of each model holds the labels of the enums of its tables, so `check_schema` also stops the app with a clear message when a label changes. `verify_queries` compares the labels of each enum codec with the database too. The module `database_types` has its own `schema_fingerprint`. Give it to `check_schema` next to the fingerprints of the models. [CI and schema drift](ci-and-schema-drift.md) shows the call.
+The schema fingerprint of each model holds the labels of the enums of its tables, so `validate_schema` also stops the app with a clear message when a label changes. `validate_queries` compares the labels of each enum codec with the database too. The module `database_types` has its own `schema_fingerprint`. Give it to `validate_schema` next to the fingerprints of the models. [CI and schema drift](ci-and-schema-drift.md) shows the call.
 
 ### The name of each constructor
 
@@ -174,7 +179,7 @@ dream_model makes a constructor name from each label: `with space` gives `WithSp
 ### Labels that are hard to name <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/expected_output.txt#L65-L66"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```text
-| oddity.odd_labels: [WithSpace, ItS, NaVe, Upper, KebabCase, Type, OddLabelOk]
+| oddity.load_odd_labels: [WithSpace, ItS, NaVe, Upper, KebabCase, Type, OddLabelOk]
 | each odd label through a parameter: [True, True, True, True, True, True, True]
 ```
 
@@ -190,11 +195,12 @@ dream_model stops, with the file and the reason, when a label gives no Gleam nam
 
 Each composite type that a model reads is a record in `database_types`. Each field is an `Option`, because PostgreSQL cannot forbid NULL in a field of a composite type. The row type of a table, as in `select u from users u`, gets the same form. A field can be any supported type, also an enum, an array or another composite type:
 
-### The composite type place <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/database_types.gleam#L332-L378"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The composite type place <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/database_types.gleam#L291-L302"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 /// The composite type place of the database. Each field is an `Option`, because PostgreSQL cannot forbid NULL in a field of a composite type.
 pub type Place {
+  /// One value of the PostgreSQL composite type place.
   Place(
     name: Option(String),
     home: Option(Address),
@@ -204,8 +210,11 @@ pub type Place {
     amount: Option(String),
   )
 }
+```
 
-/// The codec of the composite type place. It reads and writes the fields in the order of the type.
+### The `place_codec` <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/database_types.gleam#L508-L530"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+
+```gleam
 pub fn place_codec() -> Codec(Place) {
   composite(
     "place",
@@ -218,7 +227,7 @@ pub fn place_codec() -> Codec(Place) {
       use amount <- column(nullable(numeric))
       row(Place(name:, home:, feeling:, tags:, spot:, amount:))
     },
-    write: place_fields,
+    write: get_place_fields,
     placeholder: Place(
       name: None,
       home: None,
@@ -229,8 +238,12 @@ pub fn place_codec() -> Codec(Place) {
     ),
   )
 }
+```
 
-fn place_fields(value: Place) -> List(Field) {
+### The `get_place_fields` <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/database_types.gleam#L540-L549"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+
+```gleam
+fn get_place_fields(value: Place) -> List(Field) {
   [
     field(nullable(text), value.name),
     field(nullable(address_codec()), value.home),
@@ -262,7 +275,7 @@ An anonymous `record`, as in `select row(1, 'a')`, has no field names and no fix
 
 A range is a `Range(T)` of its subtype, with a `Bound(T)` on each side: `Unbounded`, `Inclusive(value)` or `Exclusive(value)`. The value `empty` is `EmptyRange`. This works for the six built-in ranges and for a range that the app creates. A multirange is a `List(Range(T))`. Both types are in `dream_postgres/range`.
 
-### The codecs of the ranges <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample.gleam#L354-L360"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The codecs of the ranges <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample.gleam#L413-L419"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
   |> parameter(nullable(range(int)), during)
@@ -280,11 +293,12 @@ PostgreSQL makes a discrete range canonical, so `Range(Unbounded, Inclusive(9_00
 
 `interval`, `inet`, `cidr`, `macaddr`, `macaddr8`, the geometric types, `tsvector`, `tsquery`, `timetz`, `bit`, `varbit` and `tid` each have a type of dream_postgres:
 
-### The type of a typed_sample row <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample.gleam#L90-L135"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The type of a typed_sample row <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample.gleam#L91-L137"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
 /// A row of typed.sql.
 pub type TypedSample {
+  /// One row returned by typed.sql.
   TypedSample(
     id: Int,
     span: Option(Interval),
@@ -364,7 +378,7 @@ A key of an `hstore` value can have no value, which is `None`. A column gives su
 ### An hstore value with no value <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/expected_output.txt#L74-L75"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```text
-| oddity.null_value_pairs: Ok(dict.from_list([#("a", None), #("b", Some("x"))]))
+| oddity.get_null_value_pairs: Ok(dict.from_list([#("a", None), #("b", Some("x"))]))
 | oddity.insert of an hstore value that is NULL: Ok 2
 ```
 
@@ -376,7 +390,7 @@ A `numeric` value is a `String`: the exact text of the number, the same text as 
 
 This applies to a result column, to a parameter, to an element of an array, to a bound of a range, to a field of a composite type and to a domain over `numeric`. No cast and no hint is necessary. The codec is `numeric`, for a column and for a parameter:
 
-### A numeric parameter and a numeric column <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample/echo_amount.sql"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### A numeric parameter and a numeric column <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample/get_amount.sql"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```sql
 -- returns: one
@@ -385,16 +399,15 @@ This applies to a result column, to a parameter, to an element of an array, to a
 select $1::numeric as exact
 ```
 
-### The generated function <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample.gleam#L164-L173"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The generated function <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample.gleam#L217-L225"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
-/// Generated from echo_amount.sql.
-pub fn echo_amount(
-  connection: Connection,
+pub fn get_amount(
   amount: String,
+  connection: Connection,
 ) -> Result(String, Error(PostgresError)) {
   query("select $1::numeric as exact")
-  |> named("sample.echo_amount")
+  |> named("sample.get_amount")
   |> parameter(numeric, amount)
   |> one(single(numeric), connection)
 }
@@ -405,13 +418,13 @@ The end-to-end app sends each text and compares the result with it. Each one com
 ### Exact round trips <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/expected_output.txt#L39-L45"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```text
-| sample.echo_amount of 1.50: Ok(#("1.50", True))
-| sample.echo_amount of 123456789012345678901234567890.123456789012345678901234567890: Ok(#("123456789012345678901234567890.123456789012345678901234567890", True))
-| sample.echo_amount of 0.000000000000000000000000000000000000000000000000001: Ok(#("0.000000000000000000000000000000000000000000000000001", True))
-| sample.echo_amount of -42.10: Ok(#("-42.10", True))
-| sample.echo_amount of NaN: Ok(#("NaN", True))
-| sample.echo_amount of Infinity: Ok(#("Infinity", True))
-| sample.echo_amount of -Infinity: Ok(#("-Infinity", True))
+| sample.get_amount of 1.50: Ok(#("1.50", True))
+| sample.get_amount of 123456789012345678901234567890.123456789012345678901234567890: Ok(#("123456789012345678901234567890.123456789012345678901234567890", True))
+| sample.get_amount of 0.000000000000000000000000000000000000000000000000001: Ok(#("0.000000000000000000000000000000000000000000000000001", True))
+| sample.get_amount of -42.10: Ok(#("-42.10", True))
+| sample.get_amount of NaN: Ok(#("NaN", True))
+| sample.get_amount of Infinity: Ok(#("Infinity", True))
+| sample.get_amount of -Infinity: Ok(#("-Infinity", True))
 ```
 
 A text that is not a number fails in the codec, before the query runs, and the function gives `Invalid`. [Errors](errors.md#a-numeric-text-that-is-not-a-number) shows the message.
@@ -420,7 +433,7 @@ A text that is not a number fails in the codec, before the query runs, and the f
 
 A `numeric[]` parameter is a `List(String)`, with the exact text of each element:
 
-### Send an array of numbers <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample/echo_amounts.sql"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### Send an array of numbers <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample/get_amounts.sql"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```sql
 -- returns: one
@@ -428,16 +441,15 @@ A `numeric[]` parameter is a `List(String)`, with the exact text of each element
 select $1::numeric[] as amounts
 ```
 
-### The generated function of the array <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample.gleam#L175-L184"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The generated function of the array <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample.gleam#L236-L244"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
-/// Generated from echo_amounts.sql.
-pub fn echo_amounts(
-  connection: Connection,
+pub fn get_amounts(
   amounts: List(String),
+  connection: Connection,
 ) -> Result(Option(List(Option(String))), Error(PostgresError)) {
   query("select $1::numeric[] as amounts")
-  |> named("sample.echo_amounts")
+  |> named("sample.get_amounts")
   |> parameter(array(numeric), amounts)
   |> one(single(nullable(array(nullable(numeric)))), connection)
 }
@@ -446,14 +458,14 @@ pub fn echo_amounts(
 ### The array round trip <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/expected_output.txt#L48"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```text
-| sample.echo_amounts of a numeric array: Ok(Some([Some("1.50"), Some("123456789012345678901234567890.000001"), Some("NaN")]))
+| sample.get_amounts of a numeric array: Ok(Some([Some("1.50"), Some("123456789012345678901234567890.000001"), Some("NaN")]))
 ```
 
 ## Arrays
 
 PostgreSQL never forbids a NULL element in an array. A NOT NULL constraint on an array column forbids only a NULL array. So each element of a result `List` is an `Option`. An array column that can be NULL is `Option(List(Option(T)))`.
 
-### Read an array <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample.gleam#L422"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### Read an array <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample.gleam#L748"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
   use tags <- column(nullable(array(nullable(text))))
@@ -461,7 +473,7 @@ PostgreSQL never forbids a NULL element in an array. A NOT NULL constraint on an
 
 A parameter comes from the app, and the app knows if its list holds a NULL. So an array parameter is a `List(T)` by default. The `-- nullable elements:` hint makes it a `List(Option(T))`. In `insert.sql`, `tags` has the hint and `scores` does not:
 
-### Send two arrays <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample.gleam#L262-L263"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### Send two arrays <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample.gleam#L313-L314"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
   |> parameter(nullable(array(nullable(text))), tags)
@@ -486,13 +498,12 @@ To get a result `List(String)`, promise that the elements are never NULL with th
 select tags from samples where id = $1
 ```
 
-### The generated function of the promise <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample.gleam#L370-L379"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The generated function of the promise <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample.gleam#L438-L446"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
-/// Generated from tags.sql.
 pub fn tags(
-  connection: Connection,
   id: Int,
+  connection: Connection,
 ) -> Result(Option(List(String)), Error(PostgresError)) {
   query("select tags from samples where id = $1")
   |> named("sample.tags")
@@ -528,8 +539,8 @@ An infinite bound of a range of `timestamp`, `timestamptz` or `date` values also
 ### An infinite bound of a range <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/expected_output.txt#L68-L69"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```text
-| oddity.infinite_days: failed oddity.infinite_days: column 1 (days) holds infinity, which its codec cannot read (constraint: None, violated: the model has no hints)
-| oddity.infinite_periods: failed oddity.infinite_periods: column 1 (periods) holds infinity, which its codec cannot read (constraint: None, violated: the model has no hints)
+| oddity.get_infinite_days: failed oddity.get_infinite_days: column 1 (days) holds infinity, which its codec cannot read (constraint: None, violated: the model has no hints)
+| oddity.get_infinite_periods: failed oddity.get_infinite_periods: column 1 (periods) holds infinity, which its codec cannot read (constraint: None, violated: the model has no hints)
 ```
 
 If a column can hold infinity, change the query. Skip the infinite rows with `isfinite`:

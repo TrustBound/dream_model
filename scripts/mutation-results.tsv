@@ -1,112 +1,118 @@
---check: stale modules	16	1adb4d2ced6fe262	c937b32	killed	4	own modules
-MERGE source without match	17	cd299049a5a6f9b2	a48fefc	killed	2	own modules
-NOT VALID NOT NULL	18	9fe2447bb9638e44	a48fefc	killed	2	own modules
-RETURNING old/new row missing	18	cd299049a5a6f9b2	a48fefc	killed	6	own modules
-SCRAM: the iteration cap	16	6494c3fbce3a34ff	c937b32	killed	1	own modules
-URL: an @ after the host	16	cf176bb15de22713	c937b32	killed	1	own modules
-URL: unknown query keys	16	def5c8738201d90c	c937b32	killed	1	own modules
-computed value assumed not null	16	b06a15ce3f7c85b5	a48fefc	killed	38	own modules
-fingerprint types: database_types hash without types	16	30a7caecfd84c4fc	46eae8f+changes	killed	1	own modules
-fingerprint types: model hash without types	16	69cccd447f6c2fa2	46eae8f+changes	killed	1	own modules
-fingerprint types: no cast types in the query	16	7ec802d1e543e24d	46eae8f+changes	killed	1	own modules
-fingerprint types: no inner types	16	9d80993db4238d53	46eae8f+changes	killed	1	own modules
-fingerprint types: no types of the tree	16	dfdd4fe631cb32a8	46eae8f+changes	killed	1	own modules
-fingerprint types: only enums and composites	16	8703c861a00ac9c0	46eae8f+changes	killed	1	own modules
-fingerprint types: pg_catalog types listed	16	9d80993db4238d53	46eae8f+changes	killed	1	own modules
-fingerprint: views that a query reads	16	708793fff7cc335a	a48fefc	killed	2	own modules
-foreign child table	16	9fe2447bb9638e44	a48fefc	killed	2	own modules
-grouping sets empty a column	16	cd299049a5a6f9b2	a48fefc	killed	10	own modules
-grouping sets empty a column	17	cd299049a5a6f9b2	a48fefc	killed	10	own modules
-grouping-expression hazard	16	84f448ad8e1fb7a1	a48fefc	killed	16	own modules
-hints: only the comment block at the top	16	23df97be82047ea2	a48fefc	killed	2	own modules
-inheritance child tables	18	6ac5a8518cfc8e32	a48fefc	killed	4	own modules
-model error hints: refuse the old not found hint	16	1184569a5a722e8c	4950de1+changes	killed	1	own modules
-model error hints: refuse the old unique hint	16	1184569a5a722e8c	4950de1+changes	killed	2	own modules
-model error: Conflict keeps the cause	16	91ec0e4ee68818e0	4950de1+changes	killed	1	own modules
-model error: Failed keeps the cause	16	d4f74b759affa2e8	4950de1+changes	killed	1	own modules
-model error: a foreign key or check violation is Invalid	16	88eb902e26ef463b	82c3701+changes	killed	4	own modules
-model error: a hinted unique violation is Conflict	16	91ec0e4ee68818e0	4950de1+changes	killed	1	own modules
-model error: a hinted violation carries its variant	16	91ec0e4ee68818e0	4950de1+changes	killed	1	own modules
-model error: a timeout is Timeout	16	d4f74b759affa2e8	4950de1+changes	killed	1	own modules
-model error: every hinted constraint is a variant	16	1308378bd8176519	4950de1+changes	killed	2	own modules
-model error: no connection is Unavailable	16	d4f74b759affa2e8	4950de1+changes	killed	1	own modules
-model error: no row is NotFound	16	33de08fde746f099	4950de1+changes	killed	1	own modules
-model error: the violated constraint gives its own variant	16	5ba47fbc7daad9ca	4950de1+changes	killed	1	own modules
-model error: unique hints reach the helper	16	bf5d5a00bccdcaf5	4950de1+changes	killed	4	own modules
-names: one decoder for two types	16	106b4fb2c568c02e	26b3add+changes	killed	1	own modules
-names: parameter of a decoder	16	9699c743de856863	ad8e317+changes	killed	1	own modules
-names: parameter of a helper	16	9699c743de856863	ad8e317+changes	killed	1	own modules
-names: reserved type names	16	106b4fb2c568c02e	26b3add+changes	killed	2	own modules
-never-NULL EXISTS: off	16	b06a15ce3f7c85b5	a48fefc	killed	1	own modules
-never-NULL EXISTS: only EXISTS sublinks	16	b06a15ce3f7c85b5	a48fefc	killed	6	own modules
-never-NULL IS DISTINCT FROM: built-in only	16	b06a15ce3f7c85b5	a48fefc	killed	2	own modules
-never-NULL IS DISTINCT FROM: off	16	b06a15ce3f7c85b5	a48fefc	killed	1	own modules
-never-NULL IS [NOT] NULL: off	16	b06a15ce3f7c85b5	a48fefc	killed	3	own modules
-never-NULL coalesce: last argument not NULL	16	b06a15ce3f7c85b5	a48fefc	killed	9	own modules
-never-NULL coalesce: off	16	b06a15ce3f7c85b5	a48fefc	killed	6	own modules
-never-NULL constant: off	16	b06a15ce3f7c85b5	a48fefc	killed	17	own modules
-never-NULL constant: only non-NULL ones	16	b06a15ce3f7c85b5	a48fefc	killed	8	own modules
-never-NULL count: off	16	b06a15ce3f7c85b5	a48fefc	killed	7	own modules
-never-NULL count: only count	16	b06a15ce3f7c85b5	a48fefc	killed	6	own modules
-never-NULL count: only pg_catalog count	16	b902f35b28fe8674	a48fefc	killed	4	own modules
-not null elements: any column type	16	8f439220033fb12b	ad8e317+changes	killed	1	own modules
-not null elements: hint ignored	16	28669df74d1d8ae2	26b3add+changes	killed	8	own modules
-not null elements: no check of each element	16	2a19f22b0e250635	26b3add+changes	killed	4	own modules
-numeric: Float decoder	16	edc629914337e73a	a48fefc	killed	1	own modules
-numeric: Float value function	16	1742e22af51f5840	a48fefc	killed	3	own modules
-numeric: numeric_as_text left off	16	79afce3697f1a7a8	26b3add+changes	killed	4	own modules
-outer-join nulling (varnullingrels)	16	cd299049a5a6f9b2	a48fefc	killed	66	own modules
-parameter store: any function is pass-through	16	1430c384a197a153	a48fefc	killed	1	own modules
-parameter store: column NOT NULL	16	21c407f521e3a1bb	a48fefc	killed	28	own modules
-parameter store: length coercion is pass-through	16	1430c384a197a153	a48fefc	killed	9	own modules
-parameter store: used outside the store	16	1ce43434f27b342e	a48fefc	killed	1	own modules
-parameter: BEFORE trigger	16	21c407f521e3a1bb	a48fefc	killed	6	own modules
-parameter: CHECK constraint	16	21c407f521e3a1bb	a48fefc	killed	4	own modules
-parameter: a rule adds queries	16	42f655d1b628341f	a48fefc	killed	2	own modules
-parameter: casts to a domain	16	21c407f521e3a1bb	a48fefc	killed	7	own modules
-parameter: domain CHECK	16	786c9f55fefc96b5	a48fefc	killed	2	own modules
-parameter: domain NOT NULL	16	786c9f55fefc96b5	a48fefc	killed	2	own modules
-parameter: generated column	16	a284e2a054ab2317	a48fefc	killed	2	own modules
-parameter: partition CHECK	16	a284e2a054ab2317	a48fefc	killed	1	own modules
-parameter: partition NOT NULL	16	a284e2a054ab2317	a48fefc	killed	4	own modules
-parameter: partition is not a table	16	513f65b12d3c09c9	a48fefc	killed	2	own modules
-parameter: partition key	16	a284e2a054ab2317	a48fefc	killed	2	own modules
-parameter: row-level security	16	21c407f521e3a1bb	a48fefc	killed	2	own modules
-parameter: target is not a table	16	21c407f521e3a1bb	a48fefc	killed	1	own modules
-parameter: target or partition is not a table	16	37eed5935000a6da	a48fefc	killed	5	own modules
-parameter: view WITH CHECK OPTION	16	21c407f521e3a1bb	a48fefc	killed	2	own modules
-parameter: whole-row CHECK	16	05681e27118cf212	a48fefc	killed	3	own modules
-trigger: INSTEAD OF row bit	16	ce77ddd6bbe804d2	a48fefc	killed	1	own modules
-trigger: statement-level BEFORE	16	ce77ddd6bbe804d2	a48fefc	killed	1	own modules
-types: array elements: Option type	16	f52b0cd8ef947025	066a7ef+changes	killed	2	own modules
-types: array elements: optional decoder	16	cc095447b1f054e2	066a7ef+changes	killed	1	own modules
-types: array parameter: Option type by default	16	f1b5719d2c7078b6	066a7ef+changes	killed	1	own modules
-types: array parameter: nullable elements by default	16	af822bce45052d43	46eae8f+changes	killed	3	own modules
-types: composite value: array elements not nullable	16	a9d7399c1143aa45	46eae8f+changes	killed	2	own modules
-types: composite value: fields in reverse order	16	1ed43a6e8bab6954	46eae8f+changes	killed	1	own modules
-types: composite value: own functions with the module	16	a9d7399c1143aa45	46eae8f+changes	killed	2	own modules
-types: composite: field decoder not optional	16	9973907dabeec5cb	066a7ef+changes	killed	14	own modules
-types: composite: fields not Option	16	9973907dabeec5cb	066a7ef+changes	killed	2	own modules
-types: domain over a composite type refused	16	b2c6ccb57139d22b	2328c68+changes	killed	1	own modules
-types: enum: String	16	a632237659a36438	066a7ef+changes	killed	11	own modules
-types: enum: a clashing constructor keeps its name	16	592f7737541eb11e	066a7ef+changes	killed	1	own modules
-types: enum: a label with no Gleam name accepted	16	c7dfaa5dc4485f18	066a7ef+changes	killed	3	own modules
-types: enum: labels in the order of their names	16	26384dab3806b1c8	066a7ef+changes	killed	5	own modules
-types: extension: matched by the type name only	16	fe6287ad1af219e5	066a7ef+changes	killed	1	own modules
-types: multirange: no finite_range	16	138307116db9d3a1	46eae8f+changes	killed	2	own modules
-types: multirange: one range	16	a632237659a36438	066a7ef+changes	killed	5	own modules
-types: nullable elements: any parameter type	16	d717eae765caaec3	066a7ef+changes	killed	1	own modules
-types: nullable elements: hint ignored	16	a6275ee49e29eb72	066a7ef+changes	killed	5	own modules
-types: nullable elements: hint not applied	16	8d7a60914b8cdbcb	066a7ef+changes	killed	3	own modules
-types: numeric: not found in a composite type	16	4c2228073259f314	066a7ef+changes	killed	1	own modules
-types: numeric: not found in a range	16	4c2228073259f314	066a7ef+changes	killed	1	own modules
-types: range: a list of the subtype	16	a632237659a36438	066a7ef+changes	killed	8	own modules
-types: range: date without finite_range	16	97e6819423648b7b	46eae8f+changes	killed	2	own modules
-types: range: no finite_range	16	138307116db9d3a1	46eae8f+changes	killed	1	own modules
-types: range: the decoder of a multirange	16	cc095447b1f054e2	066a7ef+changes	killed	2	own modules
-types: range: timestamp without finite_range	16	97e6819423648b7b	46eae8f+changes	killed	1	own modules
-types: range: timestamptz without finite_range	16	97e6819423648b7b	46eae8f+changes	killed	1	own modules
-unique hint: refuse an ambiguous name	16	af61ed37de1cd278	ad8e317+changes	killed	3	own modules
-wire: cleartext needs TLS	16	ee92082da2607199	c937b32	killed	1	own modules
-wire: close after a broken response	16	2a02d9988b1f8f1d	c937b32	killed	1	own modules
-write: a file without the header	16	f448bc943a1d94a8	c937b32	killed	1	own modules
+--check: stale modules	16	17a978448bf24a66	b2bb4b5	killed	8	own modules
+MERGE source without match	17	19d73145f6afce4d	1f8a645+changes	killed	2	own modules
+NOT VALID NOT NULL	18	a582cd09603a49c5	1f8a645+changes	killed	2	own modules
+RETURNING old/new row missing	18	184bbf9f816a1248	1f8a645+changes	killed	6	own modules
+codecs: nullable result read as required	16	b9586c554010c0e7	b2bb4b5	killed	2	own modules
+codecs: optional parameter written as required	16	6ba7d4b913f4f3a9	b2bb4b5	killed	1	own modules
+codecs: standard type gets the wrong codec	16	f56f0a1f83657fde	1f8a645+changes	killed	82	own modules
+computed value assumed not null	16	9f2522c86b1f72a7	1f8a645+changes	killed	38	own modules
+fingerprint types: database_types hash without types	16	c65b39c36f076f06	b2bb4b5	killed	1	own modules
+fingerprint types: model hash without types	16	7a9f3ba00e73d5a7	b2bb4b5	killed	1	own modules
+fingerprint types: no cast types in the query	16	822d639459909b86	b2bb4b5	killed	1	own modules
+fingerprint types: no inner types	16	0c2fec45465c905e	1f8a645+changes	killed	1	own modules
+fingerprint types: no types of the tree	16	0811a3151250fb82	b2bb4b5	killed	1	own modules
+fingerprint types: only enums and composites	16	1940b2cd629cd51b	1f8a645+changes	killed	1	own modules
+fingerprint types: pg_catalog types listed	16	61089a96c5d53a19	1f8a645+changes	killed	1	own modules
+fingerprint: views that a query reads	16	6ad577da0ac1a179	1f8a645+changes	killed	2	own modules
+foreign child table	16	76f1cc0b7e9f11ec	1f8a645+changes	killed	2	own modules
+grouping sets empty a column	16	82f29737ec68c2f6	1f8a645+changes	killed	10	own modules
+grouping sets empty a column	17	82f29737ec68c2f6	1f8a645+changes	killed	10	own modules
+grouping-expression hazard	16	28e6254798043068	1f8a645+changes	killed	16	own modules
+hints: only the comment block at the top	16	c8ffd291d9ae74a9	1f8a645+changes	killed	2	own modules
+inheritance child tables	18	60907756c93fd68d	1f8a645+changes	killed	4	own modules
+model error hints: refuse the old not found hint	16	108c4f6a7fed5c9d	b2bb4b5	killed	1	own modules
+model error hints: refuse the old unique hint	16	f3bd1885477c144b	b2bb4b5	killed	2	own modules
+names: one row reader for two types	16	9900b0e92fe9eada	b2bb4b5	killed	1	own modules
+names: parameter of a helper	16	8246d4b4b8af3725	b2bb4b5	killed	2	own modules
+names: parameter shadows a row reader	16	407a3cc3506a23b7	b2bb4b5	killed	1	own modules
+names: queries is no longer reserved	16	e9d53c7645fe5184	b2bb4b5	killed	1	own modules
+names: reserved type names	16	5ffaeacc6cfc5115	b2bb4b5	killed	2	own modules
+never-NULL EXISTS: off	16	da479445da637229	1f8a645+changes	killed	1	own modules
+never-NULL EXISTS: only EXISTS sublinks	16	2a343d952fd9bb0b	1f8a645+changes	killed	6	own modules
+never-NULL IS DISTINCT FROM: built-in only	16	7005fbd80f999f43	1f8a645+changes	killed	2	own modules
+never-NULL IS DISTINCT FROM: off	16	8a9027199053d24f	1f8a645+changes	killed	1	own modules
+never-NULL IS [NOT] NULL: off	16	f648969cf750b563	1f8a645+changes	killed	3	own modules
+never-NULL coalesce: last argument not NULL	16	2ab8c2b2c8010ce7	1f8a645+changes	killed	9	own modules
+never-NULL coalesce: off	16	8e734d9fe3c7f31d	1f8a645+changes	killed	6	own modules
+never-NULL constant: off	16	406f9213c1a99a50	1f8a645+changes	killed	17	own modules
+never-NULL constant: only non-NULL ones	16	fbd0a3dcc8fd7828	1f8a645+changes	killed	8	own modules
+never-NULL count: off	16	c70afc8a24e6be86	1f8a645+changes	killed	8	own modules
+never-NULL count: only count	16	d34f09d0cc4b8cc6	1f8a645+changes	killed	6	own modules
+never-NULL count: only pg_catalog count	16	6c36d64eb7023164	1f8a645+changes	killed	4	own modules
+not null elements: any column type	16	a53c5e953f8323bf	b2bb4b5	killed	1	own modules
+not null elements: hint ignored	16	a678ca43bbc6b101	b2bb4b5	killed	7	own modules
+not null elements: promise ignored by row reader	16	dc7ab2e823a452dd	b2bb4b5	killed	2	own modules
+outer-join nulling (varnullingrels)	16	50f8175152e27912	1f8a645+changes	killed	71	own modules
+parameter store: any function is pass-through	16	29f9ed7038f5add5	1f8a645+changes	killed	1	own modules
+parameter store: column NOT NULL	16	4a59a9317c3fe48a	1f8a645+changes	killed	28	own modules
+parameter store: length coercion is pass-through	16	47f7d99bf1c31801	1f8a645+changes	killed	9	own modules
+parameter store: used outside the store	16	97ae945e53e333e5	1f8a645+changes	killed	1	own modules
+parameter: BEFORE trigger	16	2b9ca9c1d7799161	1f8a645+changes	killed	6	own modules
+parameter: CHECK constraint	16	5e3a90be472b4744	1f8a645+changes	killed	4	own modules
+parameter: a rule adds queries	16	039047b0f9ca8243	1f8a645+changes	killed	2	own modules
+parameter: casts to a domain	16	14f364d0cd7eb151	1f8a645+changes	killed	7	own modules
+parameter: domain CHECK	16	cb9299d98eed346d	1f8a645+changes	killed	2	own modules
+parameter: domain NOT NULL	16	9eaaba7de960cad6	1f8a645+changes	killed	2	own modules
+parameter: generated column	16	a24effbe746cc0dd	1f8a645+changes	killed	2	own modules
+parameter: partition CHECK	16	927b41cc7d6e3862	1f8a645+changes	killed	1	own modules
+parameter: partition NOT NULL	16	31b1defff33a605e	1f8a645+changes	killed	4	own modules
+parameter: partition is not a table	16	651670f0fc5cc2e6	1f8a645+changes	killed	2	own modules
+parameter: partition key	16	112a44e259e8a5b9	1f8a645+changes	killed	2	own modules
+parameter: row-level security	16	83644665f30a8131	1f8a645+changes	killed	2	own modules
+parameter: target is not a table	16	df2dc43947fcb676	1f8a645+changes	killed	1	own modules
+parameter: target or partition is not a table	16	bc8a05e1fb7c0c96	1f8a645+changes	killed	5	own modules
+parameter: view WITH CHECK OPTION	16	608a19bd3e968c23	1f8a645+changes	killed	2	own modules
+parameter: whole-row CHECK	16	2a11862eb3accfe6	1f8a645+changes	killed	3	own modules
+queries: empty boot check list	16	e46d30b34aa167d9	b2bb4b5	killed	3	own modules
+queries: empty boot check list	17	e46d30b34aa167d9	b2bb4b5	killed	3	own modules
+queries: empty boot check list	18	e46d30b34aa167d9	b2bb4b5	killed	3	own modules
+queries: empty boot check list	19	e46d30b34aa167d9	b2bb4b5	killed	3	own modules
+rejoin: a full line ends at the formatter's newline	16	135710cdde4f82fb	1f8a645+changes	killed	12	own modules
+rejoin: a line loses the indent of its level	16	6919fdba678fe96a	1f8a645+changes	killed	37	own modules
+rejoin: a space comes back after a closing token	16	2ee1691e942b79e1	1f8a645+changes	killed	5	own modules
+rejoin: an escaped newline is a byte of a name	16	f2333b148ae300e0	1f8a645+changes	killed	16	own modules
+rejoin: each label after a name is counted	16	7876fc2ceddecfee	1f8a645+changes	killed	10	own modules
+rejoin: the count of labels decides the space after a name	16	150e028468f3368b	1f8a645+changes	killed	4	own modules
+trigger: AFTER row mistaken for INSTEAD OF	16	5859a4c2af5fd5aa	b2bb4b5	killed	1	own modules
+trigger: INSTEAD OF view mistaken for a table trigger	16	f7a257211407f0e4	b2bb4b5	killed	1	own modules
+trigger: statement-level BEFORE	16	3384c7a22d68d7a9	b2bb4b5	killed	1	own modules
+types: array elements read without nullable	16	356b7803a48a5927	1f8a645+changes	killed	12	own modules
+types: array elements: Option type	16	8adf1fcb3a61dd11	1f8a645+changes	killed	10	own modules
+types: array parameter: Option type by default	16	5d52744be6b0c6d8	1f8a645+changes	killed	1	own modules
+types: array parameter: nullable elements by default	16	4ca78417e4370675	1f8a645+changes	killed	1	own modules
+types: composite fields read without nullable	16	44f68cd58805cfad	b2bb4b5	killed	1	own modules
+types: composite reader omits a field	16	c15cbcdf848107b9	b2bb4b5	killed	1	own modules
+types: composite value: array elements not nullable	16	b76388808792e04e	b2bb4b5	killed	1	own modules
+types: composite value: fields in reverse order	16	3fd8316aa724ca0e	b2bb4b5	killed	1	own modules
+types: composite value: own functions with the module	16	8afe8ccfbf8cfb06	b2bb4b5	killed	1	own modules
+types: composite: fields not Option	16	611af143b9added1	b2bb4b5	killed	1	own modules
+types: domain over a composite type refused	16	67bdc66489440745	b2bb4b5	killed	1	own modules
+types: enum: String	16	e78549f6a6160fd7	1f8a645+changes	killed	18	own modules
+types: enum: a clashing constructor keeps its name	16	4e897fe1a4658be5	b2bb4b5	killed	2	own modules
+types: enum: a label with no Gleam name accepted	16	5046d93e80b069ba	1f8a645+changes	killed	3	own modules
+types: enum: labels in the order of their names	16	57f32b4e295b2fc5	b2bb4b5	killed	3	own modules
+types: extension codec refused	16	578efbf7067705c9	1f8a645+changes	killed	23	own modules
+types: extension codec refused	17	578efbf7067705c9	1f8a645+changes	killed	23	own modules
+types: extension codec refused	18	578efbf7067705c9	1f8a645+changes	killed	23	own modules
+types: extension codec refused	19	578efbf7067705c9	1f8a645+changes	killed	23	own modules
+types: multirange bound loses its codec	16	8a8691c5d72b343a	1f8a645+changes	killed	3	own modules
+types: multirange uses the range codec	16	ba1bf6b91422a65f	1f8a645+changes	killed	5	own modules
+types: multirange: one range	16	183e7bae194094b3	1f8a645+changes	killed	5	own modules
+types: nullable elements: any parameter type	16	93d2b528f13b5643	b2bb4b5	killed	1	own modules
+types: nullable elements: hint ignored	16	8d6b95a8edf0916f	b2bb4b5	killed	5	own modules
+types: nullable elements: hint not applied	16	f23f2d1cf0016dfe	b2bb4b5	killed	3	own modules
+types: pg_catalog codec refused	16	69652797f49a203c	1f8a645+changes	killed	135	own modules
+types: range bound loses its codec	16	233fd1aa240844de	1f8a645+changes	killed	5	own modules
+types: range uses the multirange codec	16	d844fcd9d4c677e3	1f8a645+changes	killed	8	own modules
+types: range: a list of the subtype	16	db3838f483e76ffd	1f8a645+changes	killed	8	own modules
+types: user type shadows a standard codec	16	ec1f61b2fad64b10	1f8a645+changes	killed	1	own modules
+types: user type shadows a standard codec	17	ec1f61b2fad64b10	1f8a645+changes	killed	1	own modules
+types: user type shadows a standard codec	18	ec1f61b2fad64b10	1f8a645+changes	killed	1	own modules
+types: user type shadows a standard codec	19	ec1f61b2fad64b10	1f8a645+changes	killed	1	own modules
+types: wrong standard codec match	16	704a1bb2834571fb	1f8a645+changes	killed	92	own modules
+unique hint: refuse an ambiguous name	16	b2d0cb34b3fb1a6f	b2bb4b5	killed	3	own modules
+violated: lost constraint name	16	3f44e92351df4f79	b2bb4b5	killed	1	own modules
+violated: lost constraint name	17	3f44e92351df4f79	b2bb4b5	killed	1	own modules
+violated: lost constraint name	18	3f44e92351df4f79	b2bb4b5	killed	1	own modules
+violated: lost constraint name	19	3f44e92351df4f79	b2bb4b5	killed	1	own modules
+write: a file without the header	16	b0db878c48ef6994	b2bb4b5	killed	2	own modules

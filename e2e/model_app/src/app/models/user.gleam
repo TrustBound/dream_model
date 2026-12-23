@@ -10,7 +10,7 @@ import dream_postgres/codec.{
 import dream_postgres/error.{type PostgresError, get_constraint_name}
 import dream_postgres/pool.{type Connection}
 import dream_postgres/query.{
-  affected, all, maybe_one, named, one, parameter, query,
+  affected, all, load_optional_row, named, one, parameter, query,
 }
 import dream_postgres/row.{type Row, column, row, single}
 import gleam/option.{type Option, None, Some}
@@ -18,7 +18,7 @@ import gleam/time/timestamp.{type Timestamp}
 
 /// The tables that the functions of this module read and write, the
 /// types that they use, and the fingerprint of their schema when dream_model
-/// generated the module. Give it to `boot_check.check_schema` when the
+/// generated the module. Give it to `boot_check.validate_schema` when the
 /// application starts, to stop with a clear message when the schema changed
 /// after the generation.
 pub const schema_fingerprint =
@@ -26,16 +26,18 @@ pub const schema_fingerprint =
     module: "app/models/user",
     tables: ["public.users"],
     types: [],
-    hash: "b188c255e904aa0e9d4208805e51be1eeabed141b6089c16f693110f06eeb30d",
+    hash: "41437081a0c965016a4ec7e8d4f16e650be16bea5d22317d552c0e782c7e6988",
   )
 
 /// A row of create.sql, find.sql, find_by_email.sql, list.sql and search.sql.
 pub type User {
+  /// One row returned by create.sql, find.sql, find_by_email.sql, list.sql and search.sql.
   User(id: Int, email: String, nickname: Option(String))
 }
 
 /// The unique constraints that the `-- unique:` hints of this model name.
 pub type UserConstraint {
+  /// PostgreSQL reported a violation of "users_email_key".
   UsersEmailKey
 }
 
@@ -43,6 +45,14 @@ pub type UserConstraint {
 /// this module names. A violation of each unique constraint gives
 /// `dream_errors.Conflict`. Each other error gives `None`, and so does a
 /// constraint with no `-- unique:` hint.
+///
+/// ```gleam
+/// import app/models/user.{violated}
+///
+/// pub fn example(error) {
+///   violated(error)
+/// }
+/// ```
 pub fn violated(error: Error(PostgresError)) -> Option(UserConstraint) {
   case get_constraint_name(error) {
     Some("users_email_key") -> Some(UsersEmailKey)
@@ -51,6 +61,14 @@ pub fn violated(error: Error(PostgresError)) -> Option(UserConstraint) {
 }
 
 /// Generated from count.sql.
+///
+/// ```gleam
+/// import app/models/user.{count}
+///
+/// pub fn example(connection) {
+///   count(connection)
+/// }
+/// ```
 pub fn count(connection: Connection) -> Result(Int, Error(PostgresError)) {
   query("select count(*) as total from users")
   |> named("user.count")
@@ -58,10 +76,18 @@ pub fn count(connection: Connection) -> Result(Int, Error(PostgresError)) {
 }
 
 /// Generated from create.sql.
+///
+/// ```gleam
+/// import app/models/user.{create}
+///
+/// pub fn example(email, nickname, connection) {
+///   create(email, nickname, connection)
+/// }
+/// ```
 pub fn create(
-  connection: Connection,
   email: String,
   nickname: Option(String),
+  connection: Connection,
 ) -> Result(User, Error(PostgresError)) {
   query(
     "insert into users (email, nickname) values ($1, $2)
@@ -73,21 +99,18 @@ returning id, email, nickname",
   |> one(user_row(), connection)
 }
 
-/// Generated from created_at.sql.
-pub fn created_at(
-  connection: Connection,
-  id: Int,
-) -> Result(Timestamp, Error(PostgresError)) {
-  query("select created_at from users where id = $1")
-  |> named("user.created_at")
-  |> parameter(int, id)
-  |> one(single(timestamp_with_time_zone), connection)
-}
-
 /// Generated from delete.sql.
+///
+/// ```gleam
+/// import app/models/user.{delete}
+///
+/// pub fn example(id, connection) {
+///   delete(id, connection)
+/// }
+/// ```
 pub fn delete(
-  connection: Connection,
   id: Int,
+  connection: Connection,
 ) -> Result(Int, Error(PostgresError)) {
   query("delete from users where id = $1")
   |> named("user.delete")
@@ -96,9 +119,17 @@ pub fn delete(
 }
 
 /// Generated from find.sql.
+///
+/// ```gleam
+/// import app/models/user.{find}
+///
+/// pub fn example(id, connection) {
+///   find(id, connection)
+/// }
+/// ```
 pub fn find(
-  connection: Connection,
   id: Int,
+  connection: Connection,
 ) -> Result(User, Error(PostgresError)) {
   query("select id, email, nickname from users where id = $1")
   |> named("user.find")
@@ -107,17 +138,52 @@ pub fn find(
 }
 
 /// Generated from find_by_email.sql.
+///
+/// ```gleam
+/// import app/models/user.{find_by_email}
+///
+/// pub fn example(email, connection) {
+///   find_by_email(email, connection)
+/// }
+/// ```
 pub fn find_by_email(
-  connection: Connection,
   email: String,
+  connection: Connection,
 ) -> Result(Option(User), Error(PostgresError)) {
   query("select id, email, nickname from users where email = $1")
   |> named("user.find_by_email")
   |> parameter(text, email)
-  |> maybe_one(user_row(), connection)
+  |> load_optional_row(user_row(), connection)
+}
+
+/// Generated from get_created_at.sql.
+///
+/// ```gleam
+/// import app/models/user.{get_created_at}
+///
+/// pub fn example(id, connection) {
+///   get_created_at(id, connection)
+/// }
+/// ```
+pub fn get_created_at(
+  id: Int,
+  connection: Connection,
+) -> Result(Timestamp, Error(PostgresError)) {
+  query("select created_at from users where id = $1")
+  |> named("user.get_created_at")
+  |> parameter(int, id)
+  |> one(single(timestamp_with_time_zone), connection)
 }
 
 /// Generated from list.sql.
+///
+/// ```gleam
+/// import app/models/user.{list}
+///
+/// pub fn example(connection) {
+///   list(connection)
+/// }
+/// ```
 pub fn list(
   connection: Connection,
 ) -> Result(List(User), Error(PostgresError)) {
@@ -127,10 +193,18 @@ pub fn list(
 }
 
 /// Generated from rename.sql.
+///
+/// ```gleam
+/// import app/models/user.{rename}
+///
+/// pub fn example(id, nickname, connection) {
+///   rename(id, nickname, connection)
+/// }
+/// ```
 pub fn rename(
-  connection: Connection,
   id: Int,
   nickname: Option(String),
+  connection: Connection,
 ) -> Result(Int, Error(PostgresError)) {
   query("update users set nickname = $2 where id = $1")
   |> named("user.rename")
@@ -140,10 +214,18 @@ pub fn rename(
 }
 
 /// Generated from search.sql.
+///
+/// ```gleam
+/// import app/models/user.{search}
+///
+/// pub fn example(pattern, nickname, connection) {
+///   search(pattern, nickname, connection)
+/// }
+/// ```
 pub fn search(
-  connection: Connection,
   pattern: String,
   nickname: Option(String),
+  connection: Connection,
 ) -> Result(List(User), Error(PostgresError)) {
   query(
     "select id, email, nickname from users
@@ -156,17 +238,18 @@ order by id",
   |> all(user_row(), connection)
 }
 
-fn user_row() -> Row(User) {
-  use id <- column(int)
-  use email <- column(text)
-  use nickname <- column(nullable(text))
-  row(User(id:, email:, nickname:))
-}
-
 /// The check of each query of this module. Give the checks of every
-/// model to `boot_check.verify_queries` when the application starts. It runs
+/// model to `boot_check.validate_queries` when the application starts. It runs
 /// no query. It stops with a message that names the query and the column
 /// when a query no longer fits the schema.
+///
+/// ```gleam
+/// import app/models/user.{queries}
+///
+/// pub fn example() {
+///   queries()
+/// }
+/// ```
 pub fn queries() -> List(QueryCheck) {
   [
     query("select count(*) as total from users")
@@ -180,10 +263,6 @@ returning id, email, nickname",
       |> parameter(text, get_codec_placeholder(text))
       |> parameter(nullable(text), get_codec_placeholder(nullable(text)))
       |> query_check(user_row()),
-    query("select created_at from users where id = $1")
-      |> named("user.created_at")
-      |> parameter(int, get_codec_placeholder(int))
-      |> query_check(single(timestamp_with_time_zone)),
     query("delete from users where id = $1")
       |> named("user.delete")
       |> parameter(int, get_codec_placeholder(int))
@@ -196,6 +275,10 @@ returning id, email, nickname",
       |> named("user.find_by_email")
       |> parameter(text, get_codec_placeholder(text))
       |> query_check(user_row()),
+    query("select created_at from users where id = $1")
+      |> named("user.get_created_at")
+      |> parameter(int, get_codec_placeholder(int))
+      |> query_check(single(timestamp_with_time_zone)),
     query("select id, email, nickname from users order by id")
       |> named("user.list")
       |> query_check(user_row()),
@@ -214,4 +297,11 @@ order by id",
       |> parameter(nullable(text), get_codec_placeholder(nullable(text)))
       |> query_check(user_row()),
   ]
+}
+
+fn user_row() -> Row(User) {
+  use id <- column(int)
+  use email <- column(text)
+  use nickname <- column(nullable(text))
+  row(User(id:, email:, nickname:))
 }

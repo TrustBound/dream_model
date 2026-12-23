@@ -9,11 +9,6 @@ links = [
     { title = "GitHub", href = "https://github.com/TrustBound/dream_model" },
 ]
 
-# The public API of dream_model is the command `gleam run -m dream_model`.
-# Every other module is the engine of the generator. Its API can change in
-# any release.
-internal_modules = ["dream_model/postgres", "dream_model/postgres/*", "dream_model/nullability", "dream_model/nullability/*", "dream_model/generator", "dream_model/generator/*", "dream_model/command"]
-
 [documentation]
 pages = [
     { title = "Guides", path = "guides/index.html", source = "./docs/guides/index.md" },
@@ -31,15 +26,17 @@ extra_applications = ["crypto", "ssl"]
 
 [dependencies]
 gleam_stdlib = ">= 1.0.0 and < 2.0.0"
-gleam_erlang = ">= 1.0.0 and < 2.0.0"
-simplifile = ">= 2.3.0 and < 3.0.0"
+gleam_erlang = ">= 1.1.0 and < 2.0.0"
+simplifile = ">= 2.7.0 and < 3.0.0"
 filepath = ">= 1.1.0 and < 2.0.0"
-tom = ">= 2.0.0 and < 3.0.0"
-dream_postgres = { git = "https://github.com/TrustBound/dream_postgres.git", ref = "b7154bd73cfce3bdc3f489192c0be296bc2275b5" }
-dream_errors = { git = "https://github.com/TrustBound/dream_errors.git", ref = "266ccad6bd91d1bf12e14d8d2bf86d569c70db75" }
+tom = ">= 2.1.0 and < 3.0.0"
+dream_postgres = { git = "https://github.com/TrustBound/dream_postgres.git", ref = "1ef5bf28a14b24e9a42a2734c16011d3c5dbcdf6" }
+dream_errors = ">= 2.0.0 and < 3.0.0"
 
 [dev-dependencies]
-dream_test = ">= 3.0.0 and < 4.0.0"
+dream_quality = ">= 1.0.0 and < 2.0.0"
+dream_standards = ">= 1.0.0 and < 2.0.0"
+dream_test = ">= 3.1.0 and < 4.0.0"
 dream_snippets = ">= 1.0.0 and < 2.0.0"
 
 [tools.dream_snippets]

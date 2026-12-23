@@ -1,14 +1,13 @@
-//// Names that PostgreSQL's formatter breaks in hard places, on each
-//// server: `capture` gives each name exactly, and `read` gives the node
-//// text that breaks into the exact lines of the notice.
+//// PostgreSQL result names and notice formatting for difficult names.
 
-import dream_model/postgres/tree.{capture}
-import dream_postgres/server_text.{describe as describe_bytes}
+import dream_model/explanation.{load_explanation}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, it}
 import fixtures/tree_schema.{with_tree_schema}
+import fixtures/tree_server.{observation}
 import fixtures/wide_names.{wide_names}
+import gleam/result.{map}
 import gleam/string.{join, repeat}
 import matchers/be_read_back_exactly.{be_read_back_exactly}
 import matchers/extract_result_names.{extract_result_names}
@@ -24,8 +23,8 @@ pub fn tests(version: Int) -> TestSuite {
     it("gives each name that ends in ) or } exactly", fn() {
       // Act
       let captured =
-        with_tree_schema(version, "", fn(tree_connection, catalog_connection) {
-          capture(tree_connection, catalog_connection, joint_names)
+        with_tree_schema(version, "", fn(session, _, _) {
+          load_explanation(joint_names, session) |> map(fn(pair) { pair.0 })
         })
 
       // Assert
@@ -38,8 +37,9 @@ pub fn tests(version: Int) -> TestSuite {
     it("reads back the lines of names that end in ) or } exactly", fn() {
       // Act
       let described =
-        with_tree_schema(version, "", fn(tree_connection, _catalog_connection) {
-          describe_bytes(tree_connection, <<joint_names:utf8>>)
+        with_tree_schema(version, "", fn(session, _, server) {
+          let assert Ok(_) = load_explanation(joint_names, session)
+          observation(server)
         })
 
       // Assert
@@ -63,8 +63,8 @@ pub fn tests(version: Int) -> TestSuite {
 
       // Act
       let captured =
-        with_tree_schema(version, "", fn(tree_connection, catalog_connection) {
-          capture(tree_connection, catalog_connection, sql)
+        with_tree_schema(version, "", fn(session, _, _) {
+          load_explanation(sql, session) |> map(fn(pair) { pair.0 })
         })
 
       // Assert
@@ -91,8 +91,8 @@ pub fn tests(version: Int) -> TestSuite {
 
       // Act
       let captured =
-        with_tree_schema(version, "", fn(tree_connection, catalog_connection) {
-          capture(tree_connection, catalog_connection, sql)
+        with_tree_schema(version, "", fn(session, _, _) {
+          load_explanation(sql, session) |> map(fn(pair) { pair.0 })
         })
 
       // Assert
@@ -109,13 +109,10 @@ pub fn tests(version: Int) -> TestSuite {
 
       // Act
       let captured =
-        with_tree_schema(
-          version,
-          setup,
-          fn(tree_connection, catalog_connection) {
-            capture(tree_connection, catalog_connection, "select * from wide")
-          },
-        )
+        with_tree_schema(version, setup, fn(session, _, _) {
+          load_explanation("select * from wide", session)
+          |> map(fn(pair) { pair.0 })
+        })
 
       // Assert
       captured
@@ -129,15 +126,14 @@ pub fn tests(version: Int) -> TestSuite {
       fn() {
         // Act
         let described =
-          with_tree_schema(
-            version,
-            checked_view_setup,
-            fn(tree_connection, _catalog_connection) {
-              describe_bytes(tree_connection, <<
-                "insert into checked_view values ($1, $2)":utf8,
-              >>)
-            },
-          )
+          with_tree_schema(version, checked_view_setup, fn(session, _, server) {
+            let assert Ok(_) =
+              load_explanation(
+                "insert into checked_view values ($1, $2)",
+                session,
+              )
+            observation(server)
+          })
 
         // Assert
         described

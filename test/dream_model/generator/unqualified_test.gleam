@@ -1,228 +1,164 @@
-//// Tests for `dream_model/generator/unqualified`.
+//// Check imports in complete generated files, including string literals,
+//// field names, model references and conflicting names in both orders.
 
-import dream_model/generator/unqualified.{Import, unqualify}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, it}
+import fixtures/project.{Project, generate_file, generate_model}
+import gleam/list.{filter}
+import gleam/result.{map}
+import gleam/string.{contains, replace}
 
-const client =
-  Import(
-    path: "dream_postgres/client",
-    alias: "client",
-    constructors: ["SchemaFingerprint"],
-    records: [],
-  )
-
-const decode =
-  Import(
-    path: "gleam/dynamic/decode",
-    alias: "decode",
-    constructors: [],
-    records: [],
-  )
-
-const errors =
-  Import(
-    path: "dream_errors",
-    alias: "dream_errors",
-    constructors: ["NotFound"],
-    records: [],
-  )
-
-const user =
-  Import(
-    path: "app/models/user",
-    alias: "user",
-    constructors: [],
-    records: ["User"],
-  )
-
-pub fn tests() -> TestSuite {
-  describe("dream_model/generator/unqualified", [
-    it("imports each used name bare, types before values", fn() {
-      // Act
-      let found =
-        unqualify(
-          "fn f(db: client.Connection) {\n  client.SchemaFingerprint(client.query(db))\n}",
-          [client],
-        )
-
-      // Assert
-      found
-      |> should
-      |> be_equal(#(
-        [
-          "import dream_postgres/client.{type Connection, SchemaFingerprint, query}",
-        ],
-        "fn f(db: Connection) {\n  SchemaFingerprint(query(db))\n}",
-      ))
-      |> or_fail_with("Expected the bare names")
-    }),
-    it("keeps the module of a name that the code uses bare", fn() {
-      // Act
-      let found =
-        unqualify(
-          "pub fn query(db) {\n  db |> client.query |> client.execute\n}",
-          [
-            client,
-          ],
-        )
-
-      // Assert
-      found
-      |> should
-      |> be_equal(#(
-        ["import dream_postgres/client.{execute}"],
-        "pub fn query(db) {\n  db |> client.query |> execute\n}",
-      ))
-      |> or_fail_with("Expected client.query to keep its module")
-    }),
-    it("keeps the module of a name that two imports give, on both sides", fn() {
-      // Act
-      let found = #(
-        unqualify("client.int(id) decode.int decode.field", [client, decode]),
-        unqualify("client.int(id) decode.int decode.field", [decode, client]),
-      )
-
-      // Assert
-      found
-      |> should
-      |> be_equal(#(
-        #(
-          [
-            "import dream_postgres/client",
-            "import gleam/dynamic/decode.{field}",
-          ],
-          "client.int(id) decode.int field",
-        ),
-        #(
-          [
-            "import gleam/dynamic/decode.{field}",
-            "import dream_postgres/client",
-          ],
-          "client.int(id) decode.int field",
-        ),
-      ))
-      |> or_fail_with("Expected client.int and decode.int in both orders")
-    }),
-    it("imports a name bare that only one import gives, in each order", fn() {
-      // Act
-      let found = #(
-        unqualify("decode.at([0], decode.int) client.query", [client, decode]),
-        unqualify("decode.at([0], decode.int) client.query", [decode, client]),
-      )
-
-      // Assert
-      found
-      |> should
-      |> be_equal(#(
-        #(
-          [
-            "import dream_postgres/client.{query}",
-            "import gleam/dynamic/decode.{at, int}",
-          ],
-          "at([0], int) query",
-        ),
-        #(
-          [
-            "import gleam/dynamic/decode.{at, int}",
-            "import dream_postgres/client.{query}",
-          ],
-          "at([0], int) query",
-        ),
-      ))
-      |> or_fail_with("Expected int bare from decode in both orders")
-    }),
-    it("imports a type that a prelude constructor has the name of", fn() {
-      // Act
-      let found =
-        unqualify("Error(dream_errors.NotFound(x)): dream_errors.Error", [
-          errors,
+pub fn tests(version: Int) -> TestSuite {
+  describe("Imports in generated code", [
+    import_case(
+      version,
+      "types precede values",
+      "find.sql",
+      "-- returns: one\nselect count(*) as total from users",
+      [
+        "import dream_postgres/boot_check.{type QueryCheck, SchemaFingerprint, query_check,}",
+        "import dream_postgres/query.{named, one, query}",
+        "query(\"select count(*) as total from users\")",
+      ],
+      ["query.query("],
+    ),
+    import_case(
+      version,
+      "a parameter owns its name",
+      "by_id.sql",
+      "-- params: int\n-- returns: one\nselect count(*) as total from users where id = $1",
+      [
+        "parameter(codec.int, int)",
+        "import dream_postgres/codec.{get_codec_placeholder}",
+      ],
+      ["import dream_postgres/codec.{int}"],
+    ),
+    import_case(
+      version,
+      "an unambiguous name imports bare",
+      "plain.sql",
+      "-- returns: one\nselect count(*) as total from users",
+      ["import dream_postgres/codec.{int}", "one(single(int), connection)"],
+      ["codec.int"],
+    ),
+    import_case(
+      version,
+      "enum and codec in result order",
+      "both.sql",
+      "-- returns: many Pair\nselect null::mood as feeling, null::int as amount",
+      [
+        "import app/models/database_types.{type Mood, mood_codec}",
+        "nullable(mood_codec())",
+        "nullable(int)",
+      ],
+      ["database_types.Mood"],
+    ),
+    import_case(
+      version,
+      "codec and enum in reverse result order",
+      "reverse.sql",
+      "-- returns: many Pair\nselect null::int as amount, null::mood as feeling",
+      [
+        "import app/models/database_types.{type Mood, mood_codec}",
+        "nullable(mood_codec())",
+        "nullable(int)",
+      ],
+      ["database_types.Mood"],
+    ),
+    import_case(
+      version,
+      "a prelude constructor does not hide a type import",
+      "maybe_find.sql",
+      "-- returns: maybe\nselect email from users",
+      ["import dream_errors.{type Error}", "Error(PostgresError)"],
+      ["dream_errors.Error"],
+    ),
+    import_case(
+      version,
+      "the local type keeps its name",
+      "account.sql",
+      "-- returns: many Account\nselect id, email from users",
+      [
+        "pub type Account",
+        "Account(id: Int, email: String)",
+        "connection: Connection",
+      ],
+      ["pool.Connection"],
+    ),
+    it("imports another model as a type and a constructor", fn() {
+      // Arrange
+      let user =
+        Project(version, "app/models/user", [
+          #("list.sql", "-- returns: many User\nselect id, email from users"),
         ])
-
-      // Assert
-      found
-      |> should
-      |> be_equal(#(
-        ["import dream_errors.{type Error, NotFound}"],
-        "Error(NotFound(x)): Error",
-      ))
-      |> or_fail_with("Expected the type Error to be bare")
-    }),
-    it("keeps the module of a type that a type of the code has", fn() {
+      let other =
+        Project(version, "app/models/other", [
+          #(
+            "find.sql",
+            "-- returns: maybe app/models/user.User\nselect id, email from users",
+          ),
+        ])
       // Act
-      let found = unqualify("Connection(a: client.Connection)", [client])
-
+      let text = generate_file([user, other], "app/models/other.gleam")
       // Assert
-      found
+      text
+      |> map(contains(_, "import app/models/user.{type User, User}"))
       |> should
-      |> be_equal(#(
-        ["import dream_postgres/client"],
-        "Connection(a: client.Connection)",
-      ))
-      |> or_fail_with("Expected client.Connection to keep its module")
+      |> be_equal(Ok(True))
+      |> or_fail_with("Expected both namespaces")
     }),
-    it("imports a record of another model as a type and a constructor", fn() {
-      // Act
-      let found = unqualify("Decoder(user.User) user.User(id:)", [user])
-
-      // Assert
-      found
-      |> should
-      |> be_equal(#(
-        ["import app/models/user.{type User, User}"],
-        "Decoder(User) User(id:)",
-      ))
-      |> or_fail_with("Expected the type and the constructor User")
-    }),
-    it("changes no string, comment or field", fn() {
-      // Act
-      let found =
-        unqualify(
-          "\"client.query \\\" client.int\" // client.text\nreturned.query [_, ..query] client.query client.int",
-          [client],
-        )
-
-      // Assert
-      found
-      |> should
-      |> be_equal(#(
-        ["import dream_postgres/client.{int}"],
-        "\"client.query \\\" client.int\" // client.text\nreturned.query [_, ..query] client.query int",
-      ))
-      |> or_fail_with(
-        "Expected the string, the comment and the field to stay, and ..query to take the name",
-      )
-    }),
-    it("leaves out an import that the code does not use", fn() {
-      // Act
-      let found = unqualify("1 + client", [client, decode])
-
-      // Assert
-      found
-      |> should
-      |> be_equal(#([], "1 + client"))
-      |> or_fail_with("Expected no import")
-    }),
-    it("reads to the end of an open string, comment or name", fn() {
-      // Act
-      let found = #(
-        unqualify("\"client.query", [client]),
-        unqualify("// client.query", [client]),
-        unqualify("client.query", [client]),
-        unqualify("client..query", [client]),
-      )
-
-      // Assert
-      found
-      |> should
-      |> be_equal(#(
-        #([], "\"client.query"),
-        #([], "// client.query"),
-        #(["import dream_postgres/client.{query}"], "query"),
-        #([], "client..query"),
-      ))
-      |> or_fail_with("Expected each text to end where the code ends")
-    }),
+    import_case(
+      version,
+      "quoted SQL strings do not introduce imports",
+      "literal.sql",
+      "-- returns: one\nselect 'query.query \"codec.int\" // row.column' as label",
+      ["query.query \\\"codec.int\\\" // row.column"],
+      ["import dream_postgres/codec.{int}"],
+    ),
+    import_case(
+      version,
+      "unused imports are left out",
+      "drop_user.sql",
+      "-- returns: none\ndelete from users",
+      ["query(\"delete from users\")"],
+      ["import gleam/option", "import app/models/database_types"],
+    ),
+    import_case(
+      version,
+      "SQL with a trailing comment stays intact",
+      "comment.sql",
+      "-- returns: one\nselect count(*) as total from users -- codec.int ..query",
+      ["-- codec.int ..query", "single(int)"],
+      ["query.query("],
+    ),
   ])
+}
+
+fn import_case(
+  version: Int,
+  name: String,
+  file: String,
+  sql: String,
+  required: List(String),
+  forbidden: List(String),
+) {
+  it(name, fn() {
+    // Arrange
+    let model = Project(version, "app/models/sample", [#(file, sql)])
+    // Act
+    let generated = generate_model(model)
+    // Assert
+    generated
+    |> map(fn(text) {
+      let flat = replace(text, "\n", "") |> replace(" ", "")
+      #(
+        filter(required, fn(item) { !contains(flat, replace(item, " ", "")) }),
+        filter(forbidden, contains(text, _)),
+      )
+    })
+    |> should
+    |> be_equal(Ok(#([], [])))
+    |> or_fail_with("Expected the imports and SQL in the final Gleam module")
+  })
 }

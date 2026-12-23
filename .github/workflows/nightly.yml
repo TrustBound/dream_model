@@ -128,7 +128,7 @@ jobs:
 
       - name: Start the PostgreSQL servers
         # 15 too: the test run checks that it is reachable.
-        run: sh scripts/db-up.sh 15 16 17 18
+        run: sh scripts/db-up.sh 15 16 17 18 19
 
       - name: Fetch the sqlc corpus
         run: sh scripts/fetch-corpus.sh

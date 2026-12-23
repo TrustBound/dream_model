@@ -51,13 +51,12 @@ A hint is a comment line at the top of the file, before the statement: `-- key: 
 select id, email, nickname from users where id = $1
 ```
 
-#### The function of find.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L98-L107"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+#### The function of find.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L130-L138"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
-/// Generated from find.sql.
 pub fn find(
-  connection: Connection,
   id: Int,
+  connection: Connection,
 ) -> Result(User, Error(PostgresError)) {
   query("select id, email, nickname from users where id = $1")
   |> named("user.find")
@@ -77,18 +76,17 @@ pub fn find(
 select id, email, nickname from users where email = $1
 ```
 
-#### The function of find_by_email.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L109-L118"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+#### The function of find_by_email.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L149-L157"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
-/// Generated from find_by_email.sql.
 pub fn find_by_email(
-  connection: Connection,
   email: String,
+  connection: Connection,
 ) -> Result(Option(User), Error(PostgresError)) {
   query("select id, email, nickname from users where email = $1")
   |> named("user.find_by_email")
   |> parameter(text, email)
-  |> maybe_one(user_row(), connection)
+  |> load_optional_row(user_row(), connection)
 }
 ```
 
@@ -96,7 +94,7 @@ pub fn find_by_email(
 
 `many` gives a `List` of the rows.
 
-#### by_user.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/post/by_user.sql"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+#### by_user.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/post/find_by_user.sql"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```sql
 -- returns: many Post
@@ -104,19 +102,18 @@ select id, user_id, title, body, published from posts
 where user_id = $1 order by id
 ```
 
-#### The function of by_user.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/post.gleam#L55-L67"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+#### The function of by_user.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/post.gleam#L101-L112"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
-/// Generated from by_user.sql.
-pub fn by_user(
-  connection: Connection,
+pub fn find_by_user(
   user_id: Int,
+  connection: Connection,
 ) -> Result(List(Post), Error(PostgresError)) {
   query(
     "select id, user_id, title, body, published from posts
 where user_id = $1 order by id",
   )
-  |> named("post.by_user")
+  |> named("post.find_by_user")
   |> parameter(int, user_id)
   |> all(post_row(), connection)
 }
@@ -132,10 +129,9 @@ A file with no `returns` hint and with result columns gives `many`, with the typ
 select id, email, nickname from users order by id
 ```
 
-#### The function of list.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L120-L127"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+#### The function of list.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L187-L193"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
-/// Generated from list.sql.
 pub fn list(
   connection: Connection,
 ) -> Result(List(User), Error(PostgresError)) {
@@ -153,13 +149,12 @@ A file with no `returns` hint and no result columns gives the number of rows tha
 delete from users where id = $1
 ```
 
-#### The function of delete.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L87-L96"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+#### The function of delete.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L111-L119"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
-/// Generated from delete.sql.
 pub fn delete(
-  connection: Connection,
   id: Int,
+  connection: Connection,
 ) -> Result(Int, Error(PostgresError)) {
   query("delete from users where id = $1")
   |> named("user.delete")
@@ -179,14 +174,13 @@ pub fn delete(
 update users set nickname = $2 where id = $1
 ```
 
-#### The function of rename.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L129-L140"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+#### The function of rename.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L204-L214"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
-/// Generated from rename.sql.
 pub fn rename(
-  connection: Connection,
   id: Int,
   nickname: Option(String),
+  connection: Connection,
 ) -> Result(Int, Error(PostgresError)) {
   query("update users set nickname = $2 where id = $1")
   |> named("user.rename")
@@ -207,10 +201,9 @@ With no type name and one result column, `one`, `maybe` and `many` give the valu
 select count(*) as total from users
 ```
 
-#### The function of count.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L53-L58"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+#### The function of count.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L72-L76"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
-/// Generated from count.sql.
 pub fn count(connection: Connection) -> Result(Int, Error(PostgresError)) {
   query("select count(*) as total from users")
   |> named("user.count")
@@ -225,18 +218,17 @@ pub fn count(connection: Connection) -> Result(Int, Error(PostgresError)) {
 update posts set published = true where id = $1 returning published
 ```
 
-#### The function of publish.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/post.gleam#L87-L96"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+#### The function of publish.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/post.gleam#L123-L131"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
-/// Generated from publish.sql.
 pub fn publish(
-  connection: Connection,
   id: Int,
+  connection: Connection,
 ) -> Result(Option(Bool), Error(PostgresError)) {
   query("update posts set published = true where id = $1 returning published")
   |> named("post.publish")
   |> parameter(int, id)
-  |> maybe_one(single(bool), connection)
+  |> load_optional_row(single(bool), connection)
 }
 ```
 
@@ -254,13 +246,12 @@ where posts.published = $1
 order by users.id
 ```
 
-#### The function of authors.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/post.gleam#L39-L53"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+#### The function of authors.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/post.gleam#L51-L64"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
-/// Generated from authors.sql.
 pub fn authors(
-  connection: Connection,
   published: Bool,
+  connection: Connection,
 ) -> Result(List(User), Error(PostgresError)) {
   query(
     "select distinct users.id, users.email, users.nickname
@@ -287,14 +278,13 @@ insert into users (email, nickname) values ($1, $2)
 returning id, email, nickname
 ```
 
-### The function of create.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L60-L74"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The function of create.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L87-L100"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
-/// Generated from create.sql.
 pub fn create(
-  connection: Connection,
   email: String,
   nickname: Option(String),
+  connection: Connection,
 ) -> Result(User, Error(PostgresError)) {
   query(
     "insert into users (email, nickname) values ($1, $2)
@@ -332,13 +322,12 @@ PostgreSQL cannot tell if most computed values can be NULL. `not null: <column>`
 select sum(id)::int as total from posts where user_id = $1
 ```
 
-### The function of total.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/post.gleam#L107-L116"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The function of total.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/post.gleam#L159-L167"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
-/// Generated from total.sql.
 pub fn total(
-  connection: Connection,
   user_id: Int,
+  connection: Connection,
 ) -> Result(Int, Error(PostgresError)) {
   query("select sum(id)::int as total from posts where user_id = $1")
   |> named("post.total")
@@ -363,13 +352,12 @@ PostgreSQL never forbids a NULL element in an array, so each element of an array
 select tags from samples where id = $1
 ```
 
-### The function of tags.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample.gleam#L370-L379"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The function of tags.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample.gleam#L438-L446"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
-/// Generated from tags.sql.
 pub fn tags(
-  connection: Connection,
   id: Int,
+  connection: Connection,
 ) -> Result(Option(List(String)), Error(PostgresError)) {
   query("select tags from samples where id = $1")
   |> named("sample.tags")
@@ -409,7 +397,7 @@ insert into samples (
 returning id
 ```
 
-### The parameters of insert.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample.gleam#L262-L263"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The parameters of insert.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/sample.gleam#L313-L314"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
   |> parameter(nullable(array(nullable(text))), tags)
@@ -438,10 +426,9 @@ dream_model refuses the hint, with the file and the line, when a name is not an 
 select title from posts order by id
 ```
 
-### The function of titles.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/post.gleam#L98-L105"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The function of titles.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/post.gleam#L142-L148"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
-/// Generated from titles.sql.
 pub fn titles(
   connection: Connection,
 ) -> Result(List(Option(String)), Error(PostgresError)) {
@@ -465,14 +452,13 @@ where email like $1 and ($2::text is null or nickname = $2)
 order by id
 ```
 
-### The function of search.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L142-L157"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
+### The function of search.sql <a href="https://github.com/TrustBound/dream_model/blob/1.0.0/e2e/model_app/src/app/models/user.gleam#L225-L239"><img align="right" alt="Tested snippet" src="https://img.shields.io/badge/%F0%9F%A7%AA_tested-snippet-lightgreen.svg?style=flat-square"></a>
 
 ```gleam
-/// Generated from search.sql.
 pub fn search(
-  connection: Connection,
   pattern: String,
   nickname: Option(String),
+  connection: Connection,
 ) -> Result(List(User), Error(PostgresError)) {
   query(
     "select id, email, nickname from users

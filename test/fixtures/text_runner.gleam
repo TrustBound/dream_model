@@ -11,17 +11,17 @@
 import dream_errors.{type Error}
 import dream_postgres/codec.{type Codec, array, custom, nullable, text}
 import dream_postgres/error.{type PostgresError}
-import dream_postgres/pool.{type Connection, with_connection}
+import dream_postgres/pool.{type Connection, run_with_connection}
 import dream_postgres/query.{
   type Query, affected, all, one, parameter, query, run_sql,
 }
 import dream_postgres/row.{type Row, column, row, single}
 import gleam/function.{identity}
-import gleam/int
-import gleam/list
-import gleam/option.{type Option}
+import gleam/int.{to_string}
+import gleam/list.{index_map, map, repeat, reverse, try_fold, try_map}
+import gleam/option.{type Option, is_none}
 import gleam/result
-import gleam/string
+import gleam/string.{join}
 
 /// A parameter of a statement: the oid of its type and its text, or `None`
 /// for NULL.
@@ -32,9 +32,9 @@ pub type TextParameter {
 /// Runs `sql`, which has `column_count` result columns, and gives each
 /// cell as text, `None` for NULL.
 pub fn text_rows(
-  connection: Connection,
   sql: String,
   column_count: Int,
+  connection: Connection,
 ) -> Result(List(List(Option(String))), Error(PostgresError)) {
   query(wrapped(sql, column_count, "::text"))
   |> all(single(array(nullable(text))), connection)
@@ -45,25 +45,37 @@ pub fn text_rows(
 /// in order. The SQL runs as it is written. A statement with no result
 /// columns runs and gives no rows.
 pub fn null_flags(
-  connection: Connection,
   sql: String,
   parameters: List(TextParameter),
   column_types: List(Int),
+  connection: Connection,
 ) -> Result(List(List(Bool)), Error(PostgresError)) {
   use statement <- result.try(with_parameters(
     query(sql),
-    connection,
     parameters,
+    connection,
   ))
   case column_types {
     [] -> affected(statement, connection) |> result.replace([])
     _ -> {
-      use codecs <- result.try(
-        list.try_map(column_types, text_codec(connection, _)),
-      )
+      use codecs <- result.try(try_map(column_types, text_codec(_, connection)))
       all(statement, null_flags_reader(codecs, []), connection)
     }
   }
+}
+
+/// Runs `next` on one connection inside a transaction that is rolled back
+/// after it.
+pub fn in_rolled_back_transaction(
+  connection: Connection,
+  run next: fn(Connection) -> a,
+) -> Result(a, Error(PostgresError)) {
+  run_with_connection(connection, run: fn(held) {
+    let _ = run_sql("BEGIN", held)
+    let result = next(held)
+    let _ = run_sql("ROLLBACK", held)
+    result
+  })
 }
 
 // A reader of whether each column is NULL, one codec for each column.
@@ -72,26 +84,12 @@ fn null_flags_reader(
   read: List(Bool),
 ) -> Row(List(Bool)) {
   case codecs {
-    [] -> row(list.reverse(read))
+    [] -> row(reverse(read))
     [codec, ..rest] ->
       column(codec, fn(value) {
-        null_flags_reader(rest, [option.is_none(value), ..read])
+        null_flags_reader(rest, [is_none(value), ..read])
       })
   }
-}
-
-/// Runs `next` on one connection inside a transaction that is rolled back
-/// after it.
-pub fn in_rolled_back_transaction(
-  connection: Connection,
-  next: fn(Connection) -> a,
-) -> Result(a, Error(PostgresError)) {
-  with_connection(connection, fn(held) {
-    let _ = run_sql("BEGIN", held)
-    let result = next(held)
-    let _ = run_sql("ROLLBACK", held)
-    result
-  })
 }
 
 // `WITH q(c1, .., cn) AS (sql) SELECT ARRAY[c1<suffix>, .., cn<suffix>]
@@ -99,24 +97,24 @@ pub fn in_rolled_back_transaction(
 // not matter. A data-modifying statement may stand in a WITH.
 fn wrapped(sql: String, column_count: Int, suffix: String) -> String {
   let names =
-    list.repeat(Nil, column_count)
-    |> list.index_map(fn(_, index) { "c" <> int.to_string(index + 1) })
+    repeat(Nil, column_count)
+    |> index_map(fn(_, index) { "c" <> to_string(index + 1) })
   "WITH q("
-  <> string.join(names, ", ")
+  <> join(names, ", ")
   <> ") AS ("
   <> sql
   <> ") SELECT ARRAY["
-  <> string.join(list.map(names, fn(name) { name <> suffix }), ", ")
+  <> join(map(names, fn(name) { name <> suffix }), ", ")
   <> "] FROM q"
 }
 
 fn with_parameters(
   statement: Query,
-  connection: Connection,
   parameters: List(TextParameter),
+  connection: Connection,
 ) -> Result(Query, Error(PostgresError)) {
-  list.try_fold(parameters, statement, fn(statement, given) {
-    use codec <- result.map(text_codec(connection, given.type_oid))
+  try_fold(parameters, statement, fn(statement, given) {
+    use codec <- result.map(text_codec(given.type_oid, connection))
     parameter(statement, codec, given.value)
   })
 }
@@ -125,16 +123,16 @@ fn with_parameters(
 /// domain reaches the server as its base type, so the codec names the
 /// base type.
 fn text_codec(
-  connection: Connection,
   type_oid: Int,
+  connection: Connection,
 ) -> Result(Codec(Option(String)), Error(PostgresError)) {
-  use type_name <- result.map(base_type_name(connection, type_oid))
+  use type_name <- result.map(base_type_name(type_oid, connection))
   nullable(custom(type_name:, to_text: identity, from_text: Ok, placeholder: ""))
 }
 
 fn base_type_name(
-  connection: Connection,
   type_oid: Int,
+  connection: Connection,
 ) -> Result(String, Error(PostgresError)) {
   query(
     "WITH RECURSIVE chain(oid, name, kind, base) AS (

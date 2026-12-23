@@ -55,6 +55,70 @@ type Scope =
 type Columns =
   List(#(String, Kind))
 
+// --- FROM items ------------------------------------------------------------
+
+type RelationKind {
+  TableRelation
+  ViewRelation
+  CteRelation
+}
+
+type FromKind {
+  RelationItem
+  SubqueryItem
+  JoinItem
+  ValuesItem
+  FunctionItem
+  LateralItem
+}
+
+type JoinKind {
+  InnerJoin
+  LeftJoin
+  RightJoin
+  FullJoin
+  CrossJoin
+}
+
+type ExpressionKind {
+  Bare
+  Cast
+  Coalesce
+  CoalesceColumns
+  Function
+  Scalar
+  CaseWhen
+  Constant
+  NullTest
+  DistinctFrom
+  Exists
+}
+
+type GroupMode {
+  GroupBy
+  Rollup
+  Cube
+  GroupingSets
+}
+
+// --- Statements ------------------------------------------------------------
+
+type StatementKind {
+  Select
+  Insert
+  Update
+  Delete
+  Merge
+}
+
+type ValueKind {
+  NewParameter
+  CastParameter
+  RequiredParameter
+  ReusedParameter
+  LiteralValue
+}
+
 /// Starts a generator for the tables of a schema.
 pub fn new(random: Random, tables: List(Relation), version: Int) -> Generator {
   Generator(
@@ -81,6 +145,36 @@ pub fn add_schema_facts(
 /// Adds a view that queries can read.
 pub fn add_view(generator: Generator, view: Relation) -> Generator {
   Generator(..generator, views: append(generator.views, [view]))
+}
+
+/// Returns a view definition: a SELECT two levels deep.
+pub fn view(generator: Generator) -> #(#(String, Columns), Generator) {
+  select(generator, 2, [], [], 4)
+}
+
+/// Returns a random statement up to `depth` levels deep: a SELECT, or in
+/// about 15% of the cases an INSERT, UPDATE, DELETE or MERGE (PostgreSQL
+/// 17 and newer) with RETURNING.
+pub fn statement(generator: Generator, depth: Int) -> #(String, Generator) {
+  let #(changes, generator) = chance(generator, 0.15)
+  let #(kind, generator) =
+    weighted(
+      generator,
+      [
+        #(1.0, Insert),
+        #(1.0, Update),
+        #(1.0, Delete),
+        #(weight(generator.version >= 17, 1.0), Merge),
+      ],
+      Insert,
+    )
+  case changes {
+    False -> {
+      let #(#(sql, _), generator) = select(generator, depth, [], [], 4)
+      #(sql, generator)
+    }
+    True -> change(generator, kind, depth)
+  }
 }
 
 fn roll(
@@ -165,14 +259,6 @@ fn fallback_literal(kind: Kind) -> String {
   }
 }
 
-// --- FROM items ------------------------------------------------------------
-
-type RelationKind {
-  TableRelation
-  ViewRelation
-  CteRelation
-}
-
 fn relation(
   generator: Generator,
   ctes: List(Relation),
@@ -187,16 +273,12 @@ fn relation(
       ],
       TableRelation,
     )
-  let candidates = case kind {
-    TableRelation -> generator.tables
-    ViewRelation -> generator.views
-    CteRelation -> ctes
-  }
+  let candidates = generate_relation(kind, generator, ctes)
   let #(chosen, generator) =
     choose(generator, candidates, Relation("t0", [#("id", IntKind)]))
   let #(name, generator) = alias(generator, "t")
   let #(only, generator) = chance(generator, 0.1)
-  let prefix = case kind == TableRelation && only {
+  let prefix = case is_table_only(kind, only) {
     True -> "only "
     False -> ""
   }
@@ -204,15 +286,6 @@ fn relation(
     #(prefix <> chosen.name <> " " <> name, scope_of(name, chosen.columns)),
     generator,
   )
-}
-
-type FromKind {
-  RelationItem
-  SubqueryItem
-  JoinItem
-  ValuesItem
-  FunctionItem
-  LateralItem
 }
 
 fn from_item(
@@ -235,23 +308,7 @@ fn from_item(
       ],
       RelationItem,
     )
-  case kind {
-    RelationItem -> relation(generator, ctes)
-    SubqueryItem -> subquery_item(generator, depth, ctes, outer, "s", "")
-    LateralItem -> subquery_item(generator, depth, ctes, outer, "l", "lateral ")
-    ValuesItem -> values_item(generator)
-    FunctionItem -> {
-      let #(name, generator) = alias(generator, "g")
-      let #(count, generator) = between(generator, 0, 2)
-      #(
-        #("generate_series(1, " <> to_string(count) <> ") " <> name <> "(gi)", [
-          ScopeColumn(name <> ".gi", IntKind, "gi"),
-        ]),
-        generator,
-      )
-    }
-    JoinItem -> join_item(generator, depth, ctes, outer)
-  }
+  generate_from(kind, generator, ctes, depth, outer)
 }
 
 fn subquery_item(
@@ -291,14 +348,6 @@ fn values_item(generator: Generator) -> #(#(String, Scope), Generator) {
   )
 }
 
-type JoinKind {
-  InnerJoin
-  LeftJoin
-  RightJoin
-  FullJoin
-  CrossJoin
-}
-
 fn join_sql(kind: JoinKind) -> String {
   case kind {
     InnerJoin -> "join"
@@ -329,10 +378,7 @@ fn join_item(
       ],
       InnerJoin,
     )
-  let right_outer = case kind {
-    InnerJoin | LeftJoin | CrossJoin -> append(outer, left)
-    RightJoin | FullJoin -> outer
-  }
+  let right_outer = get_join_scope(kind, outer, left)
   let #(#(right_sql, right), generator) =
     from_item(generator, depth - 1, ctes, right_outer)
   let lateral = starts_with(right_sql, "lateral")
@@ -343,52 +389,18 @@ fn join_item(
   let both = append(left, right)
   let #(using, generator) = chance(generator, 0.25)
   let common = common_columns(left, right)
-  case kind, common, using && !lateral {
-    CrossJoin, _, _ -> #(
-      #(left_sql <> " cross join " <> right_sql, both),
-      generator,
-    )
-    _, [_, ..], True -> {
-      let #(#(name, column_kind), generator) =
-        choose(generator, common, #("id", IntKind))
-      let merged =
-        list.filter(both, fn(column) { column.name != name })
-        |> append([ScopeColumn(name, column_kind, name)])
-      #(
-        #(
-          "("
-            <> left_sql
-            <> " "
-            <> join_sql(kind)
-            <> " "
-            <> right_sql
-            <> " using ("
-            <> name
-            <> "))",
-          merged,
-        ),
-        generator,
-      )
-    }
-    _, _, _ -> {
-      let #(on, generator) = condition(generator, both, Some(#(left, right)))
-      #(
-        #(
-          "("
-            <> left_sql
-            <> " "
-            <> join_sql(kind)
-            <> " "
-            <> right_sql
-            <> " on "
-            <> on
-            <> ")",
-          both,
-        ),
-        generator,
-      )
-    }
-  }
+  generate_join(
+    kind,
+    common,
+    using,
+    lateral,
+    left_sql,
+    right_sql,
+    both,
+    generator,
+    left,
+    right,
+  )
 }
 
 /// The column names on both sides of a join that have one kind on both.
@@ -426,39 +438,7 @@ fn condition(
       })
     _, _ -> []
   }
-  case pairs, scope {
-    [_, ..], _ -> choose(generator, pairs, "true")
-    [], [] -> #("true", generator)
-    [], _ -> {
-      let #(column, generator) =
-        choose(generator, scope, ScopeColumn("1", IntKind, "1"))
-      choose(
-        generator,
-        [
-          column.reference <> " is null",
-          column.reference <> " is not null",
-          column.reference <> " = " <> equal_literal(column.kind),
-          "true",
-          column.reference <> " <> " <> other_literal(column.kind),
-        ],
-        "true",
-      )
-    }
-  }
-}
-
-type ExpressionKind {
-  Bare
-  Cast
-  Coalesce
-  CoalesceColumns
-  Function
-  Scalar
-  CaseWhen
-  Constant
-  NullTest
-  DistinctFrom
-  Exists
+  generate_condition(pairs, scope, generator)
 }
 
 /// A select-list item: mostly bare columns (the risky part), sometimes
@@ -491,78 +471,7 @@ fn expression(
       Bare,
     )
   let reference = column.reference
-  case kind {
-    Bare -> #(#(reference, column.kind), generator)
-    Cast -> #(
-      #(reference <> "::" <> kind_sql(column.kind), column.kind),
-      generator,
-    )
-    Coalesce -> #(
-      #(
-        "coalesce(" <> reference <> ", " <> fallback_literal(column.kind) <> ")",
-        column.kind,
-      ),
-      generator,
-    )
-    CoalesceColumns -> {
-      let #(other, generator) = same_kind(generator, scope, column)
-      #(
-        #("coalesce(" <> reference <> ", " <> other <> ")", column.kind),
-        generator,
-      )
-    }
-    Function -> #(function_of(column), generator)
-    CaseWhen -> #(
-      #(
-        "case when "
-          <> reference
-          <> " is null then "
-          <> reference
-          <> " else "
-          <> reference
-          <> " end",
-        column.kind,
-      ),
-      generator,
-    )
-    Constant ->
-      choose(
-        generator,
-        [
-          #("1", IntKind),
-          #("'c'", TextKind),
-          #("true", BoolKind),
-          #("null::int", IntKind),
-        ],
-        #("1", IntKind),
-      )
-    NullTest -> {
-      let #(operator, generator) =
-        choose(generator, [" is null", " is not null"], " is null")
-      #(#(reference <> operator, BoolKind), generator)
-    }
-    DistinctFrom -> {
-      let #(other, generator) = same_kind(generator, scope, column)
-      let #(operator, generator) =
-        choose(
-          generator,
-          [" is distinct from ", " is not distinct from "],
-          " is distinct from ",
-        )
-      #(#(reference <> operator <> other, BoolKind), generator)
-    }
-    Scalar | Exists if depth <= 0 -> #(#(reference, column.kind), generator)
-    Scalar -> {
-      let #(#(sql, columns), generator) =
-        select(generator, depth - 1, ctes, scope, 1)
-      let kind = list.first(columns) |> result_kind
-      #(#("(" <> sql <> " limit 1)", kind), generator)
-    }
-    Exists -> {
-      let #(#(sql, _), generator) = select(generator, depth - 1, ctes, scope, 1)
-      #(#("exists (" <> sql <> ")", BoolKind), generator)
-    }
-  }
+  generate_expression(kind, reference, column, generator, scope, depth, ctes)
 }
 
 fn result_kind(first: Result(#(String, Kind), Nil)) -> Kind {
@@ -612,40 +521,32 @@ fn select(
   max_columns: Int,
 ) -> #(#(String, Columns), Generator) {
   let #(with_ctes, generator) = chance(generator, 0.2)
-  let #(#(with_sql, local_ctes), generator) = case depth > 0 && with_ctes {
-    True -> common_table_expressions(generator, depth, ctes)
-    False -> #(#("", ctes), generator)
-  }
+  let #(#(with_sql, local_ctes), generator) =
+    generate_local_scope(depth, with_ctes, generator, ctes)
   let #(#(from_sql, scope), generator) =
     from_item(generator, depth, local_ctes, outer)
   let visible = append(scope, outer)
   let #(count, generator) = between(generator, 1, max_columns)
   let #(group, generator) = chance(generator, 0.15)
   let #(aggregate, generator) = chance(generator, 0.1)
-  let #(#(items, columns, group_by), generator) = case group, aggregate {
-    True, _ -> grouped_items(generator, scope, count)
-    False, True -> aggregate_items(generator, scope, count)
-    False, False -> plain_items(generator, visible, depth, local_ctes, count)
-  }
+  let #(#(items, columns, group_by), generator) =
+    generate_selection(
+      group,
+      aggregate,
+      generator,
+      scope,
+      count,
+      visible,
+      depth,
+      local_ctes,
+    )
   let #(filtered, generator) = chance(generator, 0.3)
-  let #(where, generator) = case filtered {
-    True -> {
-      let #(on, generator) = condition(generator, visible, None)
-      #(" where " <> on, generator)
-    }
-    False -> #("", generator)
-  }
+  let #(where, generator) = generate_filter(filtered, generator, visible)
   let #(distinct, generator) = chance(generator, 0.1)
-  let distinct = case distinct {
-    True -> "distinct "
-    False -> ""
-  }
+  let distinct = format_distinct(distinct)
   let #(limited, generator) = chance(generator, 0.1)
   let #(limit, generator) = between(generator, 0, 3)
-  let tail = case limited {
-    True -> " limit " <> to_string(limit)
-    False -> ""
-  }
+  let tail = format_limit(limited, limit)
   let sql =
     with_sql
     <> "select "
@@ -657,7 +558,7 @@ fn select(
     <> group_by
     <> tail
   let #(combined, generator) = chance(generator, 0.15)
-  case depth > 0 && combined && with_sql == "" {
+  case has_set_operation(depth, combined, with_sql) {
     True -> set_operation(generator, sql, columns, depth, ctes)
     False -> #(#(sql, columns), generator)
   }
@@ -805,13 +706,6 @@ fn maximum(column: ScopeColumn) -> String {
   }
 }
 
-type GroupMode {
-  GroupBy
-  Rollup
-  Cube
-  GroupingSets
-}
-
 /// A grouped select list: the grouped columns, sometimes a never-NULL
 /// computed value that is itself a grouping expression, and aggregates.
 fn grouped_items(
@@ -824,35 +718,7 @@ fn grouped_items(
   let #(mode, generator) =
     choose(generator, [GroupBy, GroupBy, Rollup, Cube, GroupingSets], GroupBy)
   let #(computed, generator) = chance(generator, 0.3)
-  let #(extra, generator) = case computed, grouped {
-    True, [column, ..] ->
-      choose(
-        generator,
-        [
-          [
-            #(
-              "coalesce("
-                <> column.reference
-                <> ", "
-                <> fallback_literal(column.kind)
-                <> ")",
-              column.kind,
-            ),
-          ],
-          [#(column.reference <> " is null", BoolKind)],
-          [
-            #(
-              column.reference
-                <> " is not distinct from "
-                <> equal_literal(column.kind),
-              BoolKind,
-            ),
-          ],
-        ],
-        [],
-      )
-    _, _ -> #([], generator)
-  }
+  let #(extra, generator) = get_group_expression(computed, grouped, generator)
   let expressions =
     append(map(grouped, fn(column) { #(column.reference, column.kind) }), extra)
   let #(aggregates, generator) = grouped_aggregates(generator, grouped, scope)
@@ -864,13 +730,7 @@ fn grouped_items(
   }
   let #(items, columns) = name_items(chosen)
   let references = join(map(expressions, fn(item) { item.0 }), ", ")
-  let group_by = case expressions, mode {
-    [], _ -> ""
-    _, GroupBy -> " group by " <> references
-    _, Rollup -> " group by rollup (" <> references <> ")"
-    _, Cube -> " group by cube (" <> references <> ")"
-    _, GroupingSets -> " group by grouping sets ((" <> references <> "), ())"
-  }
+  let group_by = generate_grouping(expressions, mode, references)
   #(#(items, columns, group_by), generator)
 }
 
@@ -902,46 +762,6 @@ fn grouped_aggregates(
   ))
 }
 
-// --- Statements ------------------------------------------------------------
-
-type StatementKind {
-  Select
-  Insert
-  Update
-  Delete
-  Merge
-}
-
-/// Returns a view definition: a SELECT two levels deep.
-pub fn view(generator: Generator) -> #(#(String, Columns), Generator) {
-  select(generator, 2, [], [], 4)
-}
-
-/// Returns a random statement up to `depth` levels deep: a SELECT, or in
-/// about 15% of the cases an INSERT, UPDATE, DELETE or MERGE (PostgreSQL
-/// 17 and newer) with RETURNING.
-pub fn statement(generator: Generator, depth: Int) -> #(String, Generator) {
-  let #(changes, generator) = chance(generator, 0.15)
-  let #(kind, generator) =
-    weighted(
-      generator,
-      [
-        #(1.0, Insert),
-        #(1.0, Update),
-        #(1.0, Delete),
-        #(weight(generator.version >= 17, 1.0), Merge),
-      ],
-      Insert,
-    )
-  case changes {
-    False -> {
-      let #(#(sql, _), generator) = select(generator, depth, [], [], 4)
-      #(sql, generator)
-    }
-    True -> change(generator, kind, depth)
-  }
-}
-
 fn change(
   generator: Generator,
   kind: StatementKind,
@@ -952,16 +772,7 @@ fn change(
   let #(name, generator) = alias(generator, "t")
   let #(returning, generator) = returning_list(generator, table, name)
   let inner = max(depth - 1, 0)
-  case kind {
-    Select -> {
-      let #(#(sql, _), generator) = select(generator, depth, [], [], 4)
-      #(sql, generator)
-    }
-    Insert -> insert(generator, table, name, returning, inner)
-    Update -> update(generator, table, name, returning, inner)
-    Delete -> delete(generator, table, name, returning, inner)
-    Merge -> merge(generator, table, name, returning, inner)
-  }
+  generate_change(kind, generator, depth, table, name, returning, inner)
 }
 
 fn returning_list(
@@ -971,10 +782,7 @@ fn returning_list(
 ) -> #(String, Generator) {
   let #(old_new, generator) = chance(generator, 0.4)
   let #(which, generator) = choose(generator, ["old", "new"], "old")
-  let prefix = case generator.version >= 18 && old_new {
-    True -> which
-    False -> name
-  }
+  let prefix = get_returning_columns(generator, old_new, which, name)
   #(
     map(table.columns, fn(column) { prefix <> "." <> column.0 })
       |> join(", "),
@@ -1057,14 +865,6 @@ fn parameter_values(
   #(#(reverse(values), parameters), generator)
 }
 
-type ValueKind {
-  NewParameter
-  CastParameter
-  RequiredParameter
-  ReusedParameter
-  LiteralValue
-}
-
 /// A value stored into a column: a new parameter (bare, in an explicit
 /// cast to the column's type, or inside a function that rejects NULL), a
 /// parameter of the same kind used before, or a literal.
@@ -1093,24 +893,17 @@ fn parameter_value(
   let number = length(parameters) + 1
   let new_parameter = "$" <> to_string(number)
   let added = append(parameters, [#(number, kind)])
-  case value_kind {
-    NewParameter -> #(#(new_parameter, added), generator)
-    CastParameter -> {
-      let sql_type =
-        key_find(generator.column_types, table <> "." <> target.0)
-        |> unwrap(kind_sql(kind))
-      #(#(new_parameter <> "::" <> sql_type, added), generator)
-    }
-    RequiredParameter -> #(
-      #(required_function(kind) <> "(" <> new_parameter <> ")", added),
-      generator,
-    )
-    ReusedParameter -> {
-      let #(number, generator) = choose(generator, same, 1)
-      #(#("$" <> to_string(number), parameters), generator)
-    }
-    LiteralValue -> #(#(equal_literal(kind), parameters), generator)
-  }
+  generate_parameter(
+    value_kind,
+    new_parameter,
+    added,
+    generator,
+    table,
+    target,
+    kind,
+    same,
+    parameters,
+  )
 }
 
 /// The function that rejects NULL, for a kind (see `fuzz/schema`).
@@ -1137,19 +930,7 @@ fn on_conflict(
   let #(conflict_target, generator) =
     choose(generator, ["(id)", "(id)", ..unique_targets], "(id)")
   let prefix = " on conflict " <> conflict_target <> " do update set "
-  case first, choice {
-    Error(Nil), _ | _, 0 -> #("", generator)
-    _, 1 -> #(" on conflict do nothing", generator)
-    Ok(#(column, _)), 2 -> #(
-      prefix <> column <> " = excluded." <> column,
-      generator,
-    )
-    Ok(#(column, kind)), _ -> {
-      let #(#(value, _), generator) =
-        parameter_value(generator, table, #(column, kind), parameters)
-      #(prefix <> column <> " = " <> value, generator)
-    }
-  }
+  generate_conflict(first, choice, generator, prefix, table, parameters)
 }
 
 fn from_and_condition(
@@ -1180,23 +961,8 @@ fn update(
     from_and_condition(generator, table, name, depth)
   let targets = non_key_columns(table)
   let #(with_parameters, generator) = chance(generator, 0.5)
-  let #(#(set, filter), generator) = case with_parameters, targets {
-    True, [_, ..] -> {
-      let #(#(values, parameters), generator) =
-        parameter_values(generator, table.name, targets)
-      let set =
-        map2(targets, values, fn(target, value) { target.0 <> " = " <> value })
-        |> join(", ")
-      let #(reuse, generator) = chance(generator, 0.2)
-      let filter = case reuse, parameters {
-        True, [#(number, _), ..] ->
-          " and $" <> to_string(number) <> " is not null"
-        _, _ -> ""
-      }
-      #(#(set, filter), generator)
-    }
-    _, _ -> #(#("id = " <> name <> ".id", ""), generator)
-  }
+  let #(#(set, filter), generator) =
+    generate_update(with_parameters, targets, generator, table, name)
   #(
     "update "
       <> table.name
@@ -1252,10 +1018,7 @@ fn merge(
 ) -> #(String, Generator) {
   let #(#(source, columns), generator) = select(generator, depth, [], [], 4)
   let #(source_name, generator) = alias(generator, "m")
-  let on = case columns {
-    [#(column, IntKind), ..] -> name <> ".id = " <> source_name <> "." <> column
-    _ -> "false"
-  }
+  let on = generate_merge(columns, name, source_name)
   let #(matched, generator) = chance(generator, 0.6)
   let #(matched_action, generator) =
     choose(
@@ -1280,7 +1043,7 @@ fn merge(
       when(matched, matched_action),
       when(by_source, "when not matched by source then " <> by_source_action),
     ])
-  let actions = case not_matched || actions == [] {
+  let actions = case has_insert_action(not_matched, actions) {
     True -> append(actions, ["when not matched then do nothing"])
     False -> actions
   }
@@ -1313,5 +1076,585 @@ fn when(holds: Bool, item: String) -> List(String) {
   case holds {
     True -> [item]
     False -> []
+  }
+}
+
+fn generate_relation(
+  kind: RelationKind,
+  generator: Generator,
+  ctes: List(Relation),
+) -> List(Relation) {
+  case kind {
+    TableRelation -> generator.tables
+    ViewRelation -> generator.views
+    CteRelation -> ctes
+  }
+}
+
+fn generate_from(
+  kind: FromKind,
+  generator: Generator,
+  ctes: List(Relation),
+  depth: Int,
+  outer: List(ScopeColumn),
+) -> #(#(String, List(ScopeColumn)), Generator) {
+  case kind {
+    RelationItem -> relation(generator, ctes)
+    SubqueryItem -> subquery_item(generator, depth, ctes, outer, "s", "")
+    LateralItem -> subquery_item(generator, depth, ctes, outer, "l", "lateral ")
+    ValuesItem -> values_item(generator)
+    FunctionItem -> generate_named_relation(generator)
+    JoinItem -> join_item(generator, depth, ctes, outer)
+  }
+}
+
+fn generate_join(
+  kind: JoinKind,
+  common: List(#(String, Kind)),
+  using: Bool,
+  lateral: Bool,
+  left_sql: String,
+  right_sql: String,
+  both: List(ScopeColumn),
+  generator: Generator,
+  left: List(ScopeColumn),
+  right: List(ScopeColumn),
+) -> #(#(String, List(ScopeColumn)), Generator) {
+  case kind, common, is_using_join(using, lateral) {
+    CrossJoin, _, _ -> #(
+      #(left_sql <> " cross join " <> right_sql, both),
+      generator,
+    )
+    _, [_, ..], True ->
+      generate_using_join(generator, common, both, left_sql, right_sql, kind)
+    _, _, _ ->
+      generate_on_join(generator, both, left, right, left_sql, right_sql, kind)
+  }
+}
+
+fn generate_condition(
+  pairs: List(String),
+  scope: List(ScopeColumn),
+  generator: Generator,
+) -> #(String, Generator) {
+  case pairs, scope {
+    [_, ..], _ -> choose(generator, pairs, "true")
+    [], [] -> #("true", generator)
+    [], _ -> generate_column_condition(generator, scope)
+  }
+}
+
+fn generate_expression(
+  kind,
+  reference: String,
+  column: ScopeColumn,
+  generator: Generator,
+  scope: List(ScopeColumn),
+  depth: Int,
+  ctes: List(Relation),
+) -> #(#(String, Kind), Generator) {
+  case kind {
+    Bare -> #(#(reference, column.kind), generator)
+    Cast -> #(
+      #(reference <> "::" <> kind_sql(column.kind), column.kind),
+      generator,
+    )
+    Coalesce -> #(
+      #(
+        "coalesce(" <> reference <> ", " <> fallback_literal(column.kind) <> ")",
+        column.kind,
+      ),
+      generator,
+    )
+    CoalesceColumns -> generate_coalesce(generator, scope, column, reference)
+    Function -> #(function_of(column), generator)
+    CaseWhen -> #(
+      #(
+        "case when "
+          <> reference
+          <> " is null then "
+          <> reference
+          <> " else "
+          <> reference
+          <> " end",
+        column.kind,
+      ),
+      generator,
+    )
+    Constant ->
+      choose(
+        generator,
+        [
+          #("1", IntKind),
+          #("'c'", TextKind),
+          #("true", BoolKind),
+          #("null::int", IntKind),
+        ],
+        #("1", IntKind),
+      )
+    NullTest -> generate_comparison(generator, reference)
+    DistinctFrom -> generate_combination(generator, scope, column, reference)
+    Scalar | Exists if depth <= 0 -> #(#(reference, column.kind), generator)
+    Scalar -> generate_scalar(generator, depth, ctes, scope)
+    Exists -> generate_subquery(generator, depth, ctes, scope)
+  }
+}
+
+fn generate_selection(
+  group: Bool,
+  aggregate: Bool,
+  generator: Generator,
+  scope: List(ScopeColumn),
+  count: Int,
+  visible: List(ScopeColumn),
+  depth: Int,
+  local_ctes: List(Relation),
+) -> #(#(List(String), List(#(String, Kind)), String), Generator) {
+  case group, aggregate {
+    True, _ -> grouped_items(generator, scope, count)
+    False, True -> aggregate_items(generator, scope, count)
+    False, False -> plain_items(generator, visible, depth, local_ctes, count)
+  }
+}
+
+fn generate_grouping(
+  expressions: List(#(String, Kind)),
+  mode: GroupMode,
+  references: String,
+) -> String {
+  case expressions, mode {
+    [], _ -> ""
+    _, GroupBy -> " group by " <> references
+    _, Rollup -> " group by rollup (" <> references <> ")"
+    _, Cube -> " group by cube (" <> references <> ")"
+    _, GroupingSets -> " group by grouping sets ((" <> references <> "), ())"
+  }
+}
+
+fn generate_change(
+  kind: StatementKind,
+  generator: Generator,
+  depth: Int,
+  table: Relation,
+  name: String,
+  returning: String,
+  inner: Int,
+) -> #(String, Generator) {
+  case kind {
+    Select -> generate_select_change(generator, depth)
+    Insert -> insert(generator, table, name, returning, inner)
+    Update -> update(generator, table, name, returning, inner)
+    Delete -> delete(generator, table, name, returning, inner)
+    Merge -> merge(generator, table, name, returning, inner)
+  }
+}
+
+fn get_returning_columns(
+  generator: Generator,
+  old_new: Bool,
+  which: String,
+  name: String,
+) -> String {
+  case has_returning_alias(generator, old_new) {
+    True -> which
+    False -> name
+  }
+}
+
+fn generate_parameter(
+  value_kind: ValueKind,
+  new_parameter: String,
+  added: List(#(Int, Kind)),
+  generator: Generator,
+  table: String,
+  target: #(String, Kind),
+  kind: Kind,
+  same: List(Int),
+  parameters: List(#(Int, Kind)),
+) -> #(#(String, List(#(Int, Kind))), Generator) {
+  case value_kind {
+    NewParameter -> #(#(new_parameter, added), generator)
+    CastParameter ->
+      generate_cast_parameter(
+        generator,
+        table,
+        target,
+        kind,
+        new_parameter,
+        added,
+      )
+    RequiredParameter -> #(
+      #(required_function(kind) <> "(" <> new_parameter <> ")", added),
+      generator,
+    )
+    ReusedParameter -> generate_reused_parameter(generator, same, parameters)
+    LiteralValue -> #(#(equal_literal(kind), parameters), generator)
+  }
+}
+
+fn generate_conflict(
+  first: Result(#(String, Kind), Nil),
+  choice: Int,
+  generator: Generator,
+  prefix: String,
+  table: String,
+  parameters: List(#(Int, Kind)),
+) -> #(String, Generator) {
+  case first, choice {
+    Error(Nil), _ | _, 0 -> #("", generator)
+    _, 1 -> #(" on conflict do nothing", generator)
+    Ok(#(column, _)), 2 -> #(
+      prefix <> column <> " = excluded." <> column,
+      generator,
+    )
+    Ok(#(column, kind)), _ ->
+      generate_conflict_value(
+        generator,
+        table,
+        column,
+        kind,
+        parameters,
+        prefix,
+      )
+  }
+}
+
+fn generate_update(
+  with_parameters: Bool,
+  targets: List(#(String, Kind)),
+  generator: Generator,
+  table: Relation,
+  name: String,
+) -> #(#(String, String), Generator) {
+  case with_parameters, targets {
+    True, [_, ..] -> {
+      let #(#(values, parameters), generator) =
+        parameter_values(generator, table.name, targets)
+      let set =
+        map2(targets, values, fn(target, value) { target.0 <> " = " <> value })
+        |> join(", ")
+      let #(reuse, generator) = chance(generator, 0.2)
+      let filter = get_assignment(reuse, parameters)
+      #(#(set, filter), generator)
+    }
+    _, _ -> #(#("id = " <> name <> ".id", ""), generator)
+  }
+}
+
+fn get_assignment(reuse: Bool, parameters: List(#(Int, Kind))) -> String {
+  case reuse, parameters {
+    True, [#(number, _), ..] -> " and $" <> to_string(number) <> " is not null"
+    _, _ -> ""
+  }
+}
+
+fn generate_merge(
+  columns: List(#(String, Kind)),
+  name: String,
+  source_name: String,
+) -> String {
+  case columns {
+    [#(column, IntKind), ..] -> name <> ".id = " <> source_name <> "." <> column
+    _ -> "false"
+  }
+}
+
+fn is_table_only(kind: RelationKind, only: Bool) -> Bool {
+  kind == TableRelation && only
+}
+
+fn get_join_scope(
+  kind: JoinKind,
+  outer: List(ScopeColumn),
+  left: List(ScopeColumn),
+) -> List(ScopeColumn) {
+  case kind {
+    InnerJoin | LeftJoin | CrossJoin -> append(outer, left)
+    RightJoin | FullJoin -> outer
+  }
+}
+
+fn has_cte_scope(depth: Int, with_ctes: Bool) -> Bool {
+  depth > 0 && with_ctes
+}
+
+fn get_group_expression(
+  computed: Bool,
+  grouped: List(ScopeColumn),
+  generator: Generator,
+) -> #(List(#(String, Kind)), Generator) {
+  case computed, grouped {
+    True, [column, ..] ->
+      choose(
+        generator,
+        [
+          [
+            #(
+              "coalesce("
+                <> column.reference
+                <> ", "
+                <> fallback_literal(column.kind)
+                <> ")",
+              column.kind,
+            ),
+          ],
+          [#(column.reference <> " is null", BoolKind)],
+          [
+            #(
+              column.reference
+                <> " is not distinct from "
+                <> equal_literal(column.kind),
+              BoolKind,
+            ),
+          ],
+        ],
+        [],
+      )
+    _, _ -> #([], generator)
+  }
+}
+
+fn has_insert_action(not_matched: Bool, actions: List(String)) -> Bool {
+  not_matched || actions == []
+}
+
+fn generate_named_relation(
+  generator: Generator,
+) -> #(#(String, List(ScopeColumn)), Generator) {
+  let #(name, generator) = alias(generator, "g")
+  let #(count, generator) = between(generator, 0, 2)
+  #(
+    #("generate_series(1, " <> to_string(count) <> ") " <> name <> "(gi)", [
+      ScopeColumn(name <> ".gi", IntKind, "gi"),
+    ]),
+    generator,
+  )
+}
+
+fn is_using_join(using: Bool, lateral: Bool) -> Bool {
+  using && !lateral
+}
+
+fn generate_column_condition(
+  generator: Generator,
+  scope: List(ScopeColumn),
+) -> #(String, Generator) {
+  let #(column, generator) =
+    choose(generator, scope, ScopeColumn("1", IntKind, "1"))
+  choose(
+    generator,
+    [
+      column.reference <> " is null",
+      column.reference <> " is not null",
+      column.reference <> " = " <> equal_literal(column.kind),
+      "true",
+      column.reference <> " <> " <> other_literal(column.kind),
+    ],
+    "true",
+  )
+}
+
+fn generate_coalesce(
+  generator: Generator,
+  scope: List(ScopeColumn),
+  column: ScopeColumn,
+  reference: String,
+) -> #(#(String, Kind), Generator) {
+  let #(other, generator) = same_kind(generator, scope, column)
+  #(#("coalesce(" <> reference <> ", " <> other <> ")", column.kind), generator)
+}
+
+fn generate_comparison(
+  generator: Generator,
+  reference: String,
+) -> #(#(String, Kind), Generator) {
+  let #(operator, generator) =
+    choose(generator, [" is null", " is not null"], " is null")
+  #(#(reference <> operator, BoolKind), generator)
+}
+
+fn generate_combination(
+  generator: Generator,
+  scope: List(ScopeColumn),
+  column: ScopeColumn,
+  reference: String,
+) -> #(#(String, Kind), Generator) {
+  let #(other, generator) = same_kind(generator, scope, column)
+  let #(operator, generator) =
+    choose(
+      generator,
+      [" is distinct from ", " is not distinct from "],
+      " is distinct from ",
+    )
+  #(#(reference <> operator <> other, BoolKind), generator)
+}
+
+fn generate_scalar(
+  generator: Generator,
+  depth: Int,
+  ctes: List(Relation),
+  scope: List(ScopeColumn),
+) -> #(#(String, Kind), Generator) {
+  let #(#(sql, columns), generator) =
+    select(generator, depth - 1, ctes, scope, 1)
+  let kind = list.first(columns) |> result_kind
+  #(#("(" <> sql <> " limit 1)", kind), generator)
+}
+
+fn generate_subquery(
+  generator: Generator,
+  depth: Int,
+  ctes: List(Relation),
+  scope: List(ScopeColumn),
+) -> #(#(String, Kind), Generator) {
+  let #(#(sql, _), generator) = select(generator, depth - 1, ctes, scope, 1)
+  #(#("exists (" <> sql <> ")", BoolKind), generator)
+}
+
+fn generate_select_change(
+  generator: Generator,
+  depth: Int,
+) -> #(String, Generator) {
+  let #(#(sql, _), generator) = select(generator, depth, [], [], 4)
+  #(sql, generator)
+}
+
+fn has_returning_alias(generator: Generator, old_new: Bool) -> Bool {
+  generator.version >= 18 && old_new
+}
+
+fn generate_cast_parameter(
+  generator: Generator,
+  table: String,
+  target: #(String, Kind),
+  kind: Kind,
+  new_parameter: String,
+  added: List(#(Int, Kind)),
+) -> #(#(String, List(#(Int, Kind))), Generator) {
+  let sql_type =
+    key_find(generator.column_types, table <> "." <> target.0)
+    |> unwrap(kind_sql(kind))
+  #(#(new_parameter <> "::" <> sql_type, added), generator)
+}
+
+fn generate_reused_parameter(
+  generator: Generator,
+  same: List(Int),
+  parameters: List(#(Int, Kind)),
+) -> #(#(String, List(#(Int, Kind))), Generator) {
+  let #(number, generator) = choose(generator, same, 1)
+  #(#("$" <> to_string(number), parameters), generator)
+}
+
+fn generate_conflict_value(
+  generator: Generator,
+  table: String,
+  column: String,
+  kind: Kind,
+  parameters: List(#(Int, Kind)),
+  prefix: String,
+) -> #(String, Generator) {
+  let #(#(value, _), generator) =
+    parameter_value(generator, table, #(column, kind), parameters)
+  #(prefix <> column <> " = " <> value, generator)
+}
+
+fn generate_local_scope(
+  depth: Int,
+  with_ctes: Bool,
+  generator: Generator,
+  ctes: List(Relation),
+) {
+  case has_cte_scope(depth, with_ctes) {
+    True -> common_table_expressions(generator, depth, ctes)
+    False -> #(#("", ctes), generator)
+  }
+}
+
+fn generate_filter(filtered: Bool, generator: Generator, visible: Scope) {
+  case filtered {
+    True -> {
+      let #(on, generator) = condition(generator, visible, None)
+      #(" where " <> on, generator)
+    }
+    False -> #("", generator)
+  }
+}
+
+fn format_distinct(distinct: Bool) {
+  case distinct {
+    True -> "distinct "
+    False -> ""
+  }
+}
+
+fn format_limit(limited: Bool, limit: Int) {
+  case limited {
+    True -> " limit " <> to_string(limit)
+    False -> ""
+  }
+}
+
+fn generate_using_join(
+  generator: Generator,
+  common: List(#(String, Kind)),
+  both: Scope,
+  left_sql: String,
+  right_sql: String,
+  kind: JoinKind,
+) {
+  let #(#(name, column_kind), generator) =
+    choose(generator, common, #("id", IntKind))
+  let merged =
+    list.filter(both, fn(column) { column.name != name })
+    |> append([ScopeColumn(name, column_kind, name)])
+  #(
+    #(
+      "("
+        <> left_sql
+        <> " "
+        <> join_sql(kind)
+        <> " "
+        <> right_sql
+        <> " using ("
+        <> name
+        <> "))",
+      merged,
+    ),
+    generator,
+  )
+}
+
+fn generate_on_join(
+  generator: Generator,
+  both: Scope,
+  left: Scope,
+  right: Scope,
+  left_sql: String,
+  right_sql: String,
+  kind: JoinKind,
+) {
+  let #(on, generator) = condition(generator, both, Some(#(left, right)))
+  #(
+    #(
+      "("
+        <> left_sql
+        <> " "
+        <> join_sql(kind)
+        <> " "
+        <> right_sql
+        <> " on "
+        <> on
+        <> ")",
+      both,
+    ),
+    generator,
+  )
+}
+
+fn has_set_operation(depth: Int, combined: Bool, with_sql: String) -> Bool {
+  case depth, combined, with_sql {
+    n, True, "" if n > 0 -> True
+    _, _, _ -> False
   }
 }

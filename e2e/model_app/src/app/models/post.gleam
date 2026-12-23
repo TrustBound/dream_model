@@ -8,13 +8,15 @@ import dream_postgres/boot_check.{
 import dream_postgres/codec.{bool, get_codec_placeholder, int, nullable, text}
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/pool.{type Connection}
-import dream_postgres/query.{all, maybe_one, named, one, parameter, query}
+import dream_postgres/query.{
+  all, load_optional_row, named, one, parameter, query,
+}
 import dream_postgres/row.{type Row, column, row, single}
 import gleam/option.{type Option}
 
 /// The tables that the functions of this module read and write, the
 /// types that they use, and the fingerprint of their schema when dream_model
-/// generated the module. Give it to `boot_check.check_schema` when the
+/// generated the module. Give it to `boot_check.validate_schema` when the
 /// application starts, to stop with a clear message when the schema changed
 /// after the generation.
 pub const schema_fingerprint =
@@ -22,11 +24,12 @@ pub const schema_fingerprint =
     module: "app/models/post",
     tables: ["public.posts", "public.users"],
     types: [],
-    hash: "7ae4188ec8ceb2fde01da3200e3507b1fb57a7c5032b2ce79193fd38df57f7f9",
+    hash: "6a9c56b8996a75e06a8dabf27437c955dd98f0081814e07983caccfe530114e7",
   )
 
-/// A row of by_user.sql and create.sql.
+/// A row of create.sql and find_by_user.sql.
 pub type Post {
+  /// One row returned by create.sql and find_by_user.sql.
   Post(
     id: Int,
     user_id: Int,
@@ -37,9 +40,17 @@ pub type Post {
 }
 
 /// Generated from authors.sql.
+///
+/// ```gleam
+/// import app/models/post.{authors}
+///
+/// pub fn example(published, connection) {
+///   authors(published, connection)
+/// }
+/// ```
 pub fn authors(
-  connection: Connection,
   published: Bool,
+  connection: Connection,
 ) -> Result(List(User), Error(PostgresError)) {
   query(
     "select distinct users.id, users.email, users.nickname
@@ -52,26 +63,20 @@ order by users.id",
   |> all(user_user_row(), connection)
 }
 
-/// Generated from by_user.sql.
-pub fn by_user(
-  connection: Connection,
-  user_id: Int,
-) -> Result(List(Post), Error(PostgresError)) {
-  query(
-    "select id, user_id, title, body, published from posts
-where user_id = $1 order by id",
-  )
-  |> named("post.by_user")
-  |> parameter(int, user_id)
-  |> all(post_row(), connection)
-}
-
 /// Generated from create.sql.
+///
+/// ```gleam
+/// import app/models/post.{create}
+///
+/// pub fn example(user_id, title, body, connection) {
+///   create(user_id, title, body, connection)
+/// }
+/// ```
 pub fn create(
-  connection: Connection,
   user_id: Int,
   title: String,
   body: Option(String),
+  connection: Connection,
 ) -> Result(Post, Error(PostgresError)) {
   query(
     "insert into posts (user_id, title, body) values ($1, $2, $3)
@@ -84,18 +89,56 @@ returning id, user_id, title, body, published",
   |> one(post_row(), connection)
 }
 
-/// Generated from publish.sql.
-pub fn publish(
+/// Generated from find_by_user.sql.
+///
+/// ```gleam
+/// import app/models/post.{find_by_user}
+///
+/// pub fn example(user_id, connection) {
+///   find_by_user(user_id, connection)
+/// }
+/// ```
+pub fn find_by_user(
+  user_id: Int,
   connection: Connection,
+) -> Result(List(Post), Error(PostgresError)) {
+  query(
+    "select id, user_id, title, body, published from posts
+where user_id = $1 order by id",
+  )
+  |> named("post.find_by_user")
+  |> parameter(int, user_id)
+  |> all(post_row(), connection)
+}
+
+/// Generated from publish.sql.
+///
+/// ```gleam
+/// import app/models/post.{publish}
+///
+/// pub fn example(id, connection) {
+///   publish(id, connection)
+/// }
+/// ```
+pub fn publish(
   id: Int,
+  connection: Connection,
 ) -> Result(Option(Bool), Error(PostgresError)) {
   query("update posts set published = true where id = $1 returning published")
   |> named("post.publish")
   |> parameter(int, id)
-  |> maybe_one(single(bool), connection)
+  |> load_optional_row(single(bool), connection)
 }
 
 /// Generated from titles.sql.
+///
+/// ```gleam
+/// import app/models/post.{titles}
+///
+/// pub fn example(connection) {
+///   titles(connection)
+/// }
+/// ```
 pub fn titles(
   connection: Connection,
 ) -> Result(List(Option(String)), Error(PostgresError)) {
@@ -105,14 +148,75 @@ pub fn titles(
 }
 
 /// Generated from total.sql.
+///
+/// ```gleam
+/// import app/models/post.{total}
+///
+/// pub fn example(user_id, connection) {
+///   total(user_id, connection)
+/// }
+/// ```
 pub fn total(
-  connection: Connection,
   user_id: Int,
+  connection: Connection,
 ) -> Result(Int, Error(PostgresError)) {
   query("select sum(id)::int as total from posts where user_id = $1")
   |> named("post.total")
   |> parameter(int, user_id)
   |> one(single(int), connection)
+}
+
+/// The check of each query of this module. Give the checks of every
+/// model to `boot_check.validate_queries` when the application starts. It runs
+/// no query. It stops with a message that names the query and the column
+/// when a query no longer fits the schema.
+///
+/// ```gleam
+/// import app/models/post.{queries}
+///
+/// pub fn example() {
+///   queries()
+/// }
+/// ```
+pub fn queries() -> List(QueryCheck) {
+  [
+    query(
+      "select distinct users.id, users.email, users.nickname
+from users join posts on posts.user_id = users.id
+where posts.published = $1
+order by users.id",
+    )
+      |> named("post.authors")
+      |> parameter(bool, get_codec_placeholder(bool))
+      |> query_check(user_user_row()),
+    query(
+      "insert into posts (user_id, title, body) values ($1, $2, $3)
+returning id, user_id, title, body, published",
+    )
+      |> named("post.create")
+      |> parameter(int, get_codec_placeholder(int))
+      |> parameter(text, get_codec_placeholder(text))
+      |> parameter(nullable(text), get_codec_placeholder(nullable(text)))
+      |> query_check(post_row()),
+    query(
+      "select id, user_id, title, body, published from posts
+where user_id = $1 order by id",
+    )
+      |> named("post.find_by_user")
+      |> parameter(int, get_codec_placeholder(int))
+      |> query_check(post_row()),
+    query("update posts set published = true where id = $1 returning published")
+      |> named("post.publish")
+      |> parameter(int, get_codec_placeholder(int))
+      |> query_check(single(bool)),
+    query("select title from posts order by id")
+      |> named("post.titles")
+      |> query_check(single(nullable(text))),
+    query("select sum(id)::int as total from posts where user_id = $1")
+      |> named("post.total")
+      |> parameter(int, get_codec_placeholder(int))
+      |> query_check(single(int)),
+  ]
 }
 
 fn user_user_row() -> Row(User) {
@@ -129,49 +233,4 @@ fn post_row() -> Row(Post) {
   use body <- column(nullable(text))
   use published <- column(bool)
   row(Post(id:, user_id:, title:, body:, published:))
-}
-
-/// The check of each query of this module. Give the checks of every
-/// model to `boot_check.verify_queries` when the application starts. It runs
-/// no query. It stops with a message that names the query and the column
-/// when a query no longer fits the schema.
-pub fn queries() -> List(QueryCheck) {
-  [
-    query(
-      "select distinct users.id, users.email, users.nickname
-from users join posts on posts.user_id = users.id
-where posts.published = $1
-order by users.id",
-    )
-      |> named("post.authors")
-      |> parameter(bool, get_codec_placeholder(bool))
-      |> query_check(user_user_row()),
-    query(
-      "select id, user_id, title, body, published from posts
-where user_id = $1 order by id",
-    )
-      |> named("post.by_user")
-      |> parameter(int, get_codec_placeholder(int))
-      |> query_check(post_row()),
-    query(
-      "insert into posts (user_id, title, body) values ($1, $2, $3)
-returning id, user_id, title, body, published",
-    )
-      |> named("post.create")
-      |> parameter(int, get_codec_placeholder(int))
-      |> parameter(text, get_codec_placeholder(text))
-      |> parameter(nullable(text), get_codec_placeholder(nullable(text)))
-      |> query_check(post_row()),
-    query("update posts set published = true where id = $1 returning published")
-      |> named("post.publish")
-      |> parameter(int, get_codec_placeholder(int))
-      |> query_check(single(bool)),
-    query("select title from posts order by id")
-      |> named("post.titles")
-      |> query_check(single(nullable(text))),
-    query("select sum(id)::int as total from posts where user_id = $1")
-      |> named("post.total")
-      |> parameter(int, get_codec_placeholder(int))
-      |> query_check(single(int)),
-  ]
 }

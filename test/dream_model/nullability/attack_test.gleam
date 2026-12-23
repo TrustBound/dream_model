@@ -12,16 +12,14 @@
 //// The expectations are the proof of concept's output (attack16.txt to
 //// attack19.txt), except where never-NULL computed values change them.
 
-import dream_model/nullability.{
-  type Analysis, type AnalysisError, type Analyzer, HintNamesTableColumn,
-  HintNamesUnknownColumn, HintNotNeeded, HintsRefused, analyze,
-}
-import dream_model/nullability/reason.{
+import dream_errors.{type Error, get_cause}
+import dream_model/decision.{
   type ColumnReason, type Origin, type ParameterReason, AlsoUsedOutsideStore,
   BeforeTrigger, CastToDomainWithCheck, CastToNotNullDomain, CheckConstraint,
   ChildTableAllowsNull, CoalesceWithNonNullLastArgument, ColumnAllowsNull,
   ColumnIsNotNull, Computed, ComputedValue, CountAggregate, DistinctFrom,
   DomainCheck, DomainNotNull, ExistsSubquery, GeneratedColumnUsesIt, GroupingSet,
+  HintNamesTableColumn, HintNamesUnknownColumn, HintNotNeeded,
   MergeNotMatchedBySource, NonNullConstant, NotNullHint, NotNullInEveryBranch,
   NotNullInSchema, NotNullNotValid, NullTest, NullableHint,
   OuterJoinOrGroupingSet, ParamsHint, PartitionCheck, PartitionKey,
@@ -29,12 +27,16 @@ import dream_model/nullability/reason.{
   RelationNotTable, Required, ReturningOldNew, RowLevelSecurity, RuleAddsQueries,
   StoredIntoNullableColumn, SystemColumn, Table, ViewCheckOption, WholeRow,
 }
+import dream_model/explanation.{
+  type Analysis, type AnalysisErrorCause, type Session, RejectedHints,
+  load_explanation, start_session, stop_session,
+}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{type UnitNode, describe, group, it}
 import fixtures/attack_database.{data_sets_for, database, reset}
 import fixtures/harness.{type Outcome, PromiseEnforced, Sound, check}
-import fixtures/servers.{url}
+import fixtures/servers.{close, url}
 import gleam/int.{to_string}
 import gleam/list.{append, filter, flatten, map}
 import gleam/option.{type Option, None, Some}
@@ -45,7 +47,7 @@ pub type Expected {
     columns: List(#(String, Bool, Origin, ColumnReason)),
     parameters: List(#(Int, Bool, ParameterReason)),
   )
-  Refused(error: AnalysisError)
+  Refused(error: AnalysisErrorCause)
 }
 
 /// One attack.
@@ -70,6 +72,22 @@ pub fn tests(version: Int) -> TestSuite {
   )
 }
 
+/// Every attack, with the expectations for one version. On 16 and 17 a
+/// grouping set shows as `GroupingSet`; on 18 and newer PostgreSQL marks
+/// it like an outer join.
+pub fn attacks(version: Int) -> List(Attack) {
+  let grouping = case version >= 18 {
+    True -> OuterJoinOrGroupingSet
+    False -> GroupingSet
+  }
+  flatten([
+    proof_of_concept_attacks(grouping),
+    computed_attacks(grouping),
+    length_coercion_attacks(),
+    review_attacks(),
+  ])
+}
+
 fn attack_tests(version: Int, attack: Attack) -> UnitNode {
   let analysis_test =
     it("analysis matches the expected decisions", fn() {
@@ -77,8 +95,8 @@ fn attack_tests(version: Int, attack: Attack) -> UnitNode {
       let analyzer = connect(version)
 
       // Act
-      let analyzed = analyze(analyzer, attack.sql)
-      let _ = nullability.close(analyzer)
+      let analyzed = load_explanation(attack.sql, analyzer)
+      let _ = stop_session(analyzer)
 
       // Assert
       summarize(analyzed)
@@ -92,22 +110,22 @@ fn attack_tests(version: Int, attack: Attack) -> UnitNode {
     it("data never contradicts the analysis", fn() {
       // Arrange
       let analyzer = connect(version)
-      let assert Ok(#(analysis, _)) = analyze(analyzer, attack.sql)
-      let _ = nullability.close(analyzer)
+      let assert Ok(#(analysis, _)) = load_explanation(attack.sql, analyzer)
+      let _ = stop_session(analyzer)
       let connection = servers.connect(version, database())
 
       // Act
       let outcome =
         check(
-          connection,
           analysis,
           attack.name,
           attack.sql,
           data_sets_for(version),
           attack.parameter_sets,
           reset,
+          connection,
         )
-      servers.close(connection)
+      close(connection)
 
       // Assert
       outcome
@@ -123,13 +141,13 @@ fn attack_tests(version: Int, attack: Attack) -> UnitNode {
   }
 }
 
-fn connect(version: Int) -> Analyzer {
-  let assert Ok(analyzer) = nullability.connect(url(version, database()))
+fn connect(version: Int) -> Session {
+  let assert Ok(analyzer) = start_session(url(version, database()))
   analyzer
 }
 
 fn summarize(
-  analyzed: Result(#(Analysis, Analyzer), AnalysisError),
+  analyzed: Result(#(Analysis, Session), Error(AnalysisErrorCause)),
 ) -> Expected {
   case analyzed {
     Ok(#(analysis, _)) ->
@@ -141,7 +159,7 @@ fn summarize(
           #(parameter.position, parameter.optional, parameter.reason)
         }),
       )
-    Error(error) -> Refused(error)
+    Error(error) -> Refused(get_cause(error))
   }
 }
 
@@ -160,22 +178,6 @@ fn parameter(
   why: ParameterReason,
 ) -> #(Int, Bool, ParameterReason) {
   #(position, optional, why)
-}
-
-/// Every attack, with the expectations for one version. On 16 and 17 a
-/// grouping set shows as `GroupingSet`; on 18 and newer PostgreSQL marks
-/// it like an outer join.
-pub fn attacks(version: Int) -> List(Attack) {
-  let grouping = case version >= 18 {
-    True -> OuterJoinOrGroupingSet
-    False -> GroupingSet
-  }
-  flatten([
-    proof_of_concept_attacks(grouping),
-    computed_attacks(grouping),
-    length_coercion_attacks(),
-    review_attacks(),
-  ])
 }
 
 /// The 118 attacks of the proof of concept.
@@ -1456,7 +1458,7 @@ fn proof_of_concept_attacks(grouping: ColumnReason) -> List(Attack) {
       minimum_version: 16,
       sql: "-- not null: n\nselect count(*) as n from users",
       expected: Refused(
-        HintsRefused([
+        RejectedHints([
           HintNotNeeded("n", CountAggregate),
         ]),
       ),
@@ -1481,7 +1483,7 @@ fn proof_of_concept_attacks(grouping: ColumnReason) -> List(Attack) {
       minimum_version: 16,
       sql: "-- not null: email\nselect email from users",
       expected: Refused(
-        HintsRefused([
+        RejectedHints([
           HintNamesTableColumn("email", NotNullInSchema),
         ]),
       ),
@@ -1493,7 +1495,7 @@ fn proof_of_concept_attacks(grouping: ColumnReason) -> List(Attack) {
       minimum_version: 16,
       sql: "-- not null: title\nselect p.title from users u left join posts p on p.user_id = u.id",
       expected: Refused(
-        HintsRefused([
+        RejectedHints([
           HintNamesTableColumn("title", OuterJoinOrGroupingSet),
         ]),
       ),
@@ -1504,7 +1506,7 @@ fn proof_of_concept_attacks(grouping: ColumnReason) -> List(Attack) {
       name: "hint on unknown column (must be refused)",
       minimum_version: 16,
       sql: "-- not null: nope\nselect email from users",
-      expected: Refused(HintsRefused([HintNamesUnknownColumn("nope")])),
+      expected: Refused(RejectedHints([HintNamesUnknownColumn("nope")])),
       parameter_sets: None,
       outcome: Sound,
     ),
@@ -2396,7 +2398,7 @@ fn computed_attacks(grouping: ColumnReason) -> List(Attack) {
       "hint on a constant (must be refused)",
       "-- not null: k\nselect 1 as k",
       Refused(
-        HintsRefused([
+        RejectedHints([
           HintNotNeeded("k", NonNullConstant),
         ]),
       ),

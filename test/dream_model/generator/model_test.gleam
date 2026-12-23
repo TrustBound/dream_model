@@ -1,61 +1,41 @@
-//// Tests for `dream_model/generator/model`, with SQL files analyzed on the
+//// Tests for `dream_model/internal/generator/model`, with SQL files analyzed on the
 //// generator database. The end-to-end tests compare whole formatted
 //// modules; these tests check the refusals and single parts of the text.
 
-import dream_model/generator/model.{type Unit, Unit}
-import dream_model/generator/name
-import dream_model/generator/query.{Model, Problem}
-import dream_model/nullability
+import dream_postgres/boot_check.{load_schema_fingerprint}
 import dream_test/matchers.{be_equal, or_fail_with, should}
 import dream_test/suite.{type TestSuite}
 import dream_test/unit.{describe, group, it}
-import fixtures/model_database
-import gleam/list.{filter}
-import gleam/result
-import gleam/string.{split, split_once, starts_with}
+import fixtures/model_database.{database}
+import fixtures/project.{
+  type Problem, Problem, Project, generate_file, generate_model, get_problems,
+}
+import fixtures/servers.{close, connect}
+import gleam/list.{drop, filter, first, reverse}
+import gleam/result.{unwrap}
+import gleam/string.{contains, replace, split, split_once, starts_with}
 
 pub fn tests(version: Int) -> TestSuite {
-  describe("dream_model/generator/model", [
+  describe("dream_model/internal/generator/model", [
     check_types_tests(version),
     render_tests(version),
   ])
-}
-
-/// Analyzes SQL files of one model folder, each as `#(file, sql)`.
-fn make_unit(
-  version: Int,
-  module: String,
-  files: List(#(String, String)),
-) -> Unit {
-  let assert Ok(analyzer) = nullability.connect(model_database.url(version))
-  let folder = "src/" <> module
-  let folder_name = string.split(module, "/") |> list.last |> result.unwrap("")
-  let model_info = Model(module:, type_name: name.to_type_name(folder_name))
-  let #(queries, analyzer) =
-    list.fold(files, #([], analyzer), fn(state, file) {
-      let #(queries, analyzer) = state
-      let #(found, analyzer) =
-        query.analyze(analyzer, model_info, folder <> "/" <> file.0, file.1)
-      let assert Ok(found) = found
-      #([found, ..queries], analyzer)
-    })
-  let _ = nullability.close(analyzer)
-  Unit(model: model_info, folder:, queries: list.reverse(queries))
 }
 
 fn refused_names_case(
   version: Int,
   name: String,
   module: String,
+  imports: List(project.Project),
   files: List(#(String, String)),
-  expected: List(query.Problem),
+  expected: List(Problem),
 ) {
   it(name, fn() {
     // Arrange
-    let unit = make_unit(version, module, files)
+    let unit = Project(version, module, files)
 
     // Act
-    let text = model.render(unit, "abc")
+    let text = generate_file([unit, ..imports], module <> ".gleam")
 
     // Assert
     text
@@ -75,13 +55,13 @@ fn check_types_tests(version: Int) {
     it("accepts two files that give one type the same fields", fn() {
       // Arrange
       let unit =
-        make_unit(version, "app/models/user", [
+        Project(version, "app/models/user", [
           find_user,
           #("list.sql", "select id, email, nickname from users"),
         ])
 
       // Act
-      let problems = model.check_types([unit])
+      let problems = get_problems([unit])
 
       // Assert
       problems
@@ -92,7 +72,7 @@ fn check_types_tests(version: Int) {
     it("refuses a field with another type", fn() {
       // Arrange
       let unit =
-        make_unit(version, "app/models/user", [
+        Project(version, "app/models/user", [
           find_user,
           #(
             "list.sql",
@@ -101,7 +81,7 @@ fn check_types_tests(version: Int) {
         ])
 
       // Act
-      let problems = model.check_types([unit])
+      let problems = get_problems([unit])
 
       // Assert
       problems
@@ -118,13 +98,13 @@ fn check_types_tests(version: Int) {
     it("refuses fewer fields", fn() {
       // Arrange
       let unit =
-        make_unit(version, "app/models/user", [
+        Project(version, "app/models/user", [
           find_user,
           #("list.sql", "-- returns: many User\nselect id, email from users"),
         ])
 
       // Act
-      let problems = model.check_types([unit])
+      let problems = get_problems([unit])
 
       // Assert
       problems
@@ -141,7 +121,7 @@ fn check_types_tests(version: Int) {
     it("refuses more fields", fn() {
       // Arrange
       let unit =
-        make_unit(version, "app/models/user", [
+        Project(version, "app/models/user", [
           find_user,
           #(
             "list.sql",
@@ -150,7 +130,7 @@ fn check_types_tests(version: Int) {
         ])
 
       // Act
-      let problems = model.check_types([unit])
+      let problems = get_problems([unit])
 
       // Assert
       problems
@@ -167,7 +147,7 @@ fn check_types_tests(version: Int) {
     it("refuses a type of a module that is not a model of the run", fn() {
       // Arrange
       let unit =
-        make_unit(version, "app/models/post", [
+        Project(version, "app/models/post", [
           #(
             "authors.sql",
             "-- returns: many app/models/user.User\nselect id, email, nickname from users",
@@ -175,7 +155,7 @@ fn check_types_tests(version: Int) {
         ])
 
       // Act
-      let problems = model.check_types([unit])
+      let problems = get_problems([unit])
 
       // Assert
       problems
@@ -192,11 +172,11 @@ fn check_types_tests(version: Int) {
     it("refuses a type that no file of its model returns", fn() {
       // Arrange
       let users =
-        make_unit(version, "app/models/user", [
+        Project(version, "app/models/user", [
           #("count.sql", "-- returns: one\nselect count(*) as total from users"),
         ])
       let posts =
-        make_unit(version, "app/models/post", [
+        Project(version, "app/models/post", [
           #(
             "authors.sql",
             "-- returns: many app/models/user.User\nselect id, email, nickname from users",
@@ -204,7 +184,7 @@ fn check_types_tests(version: Int) {
         ])
 
       // Act
-      let problems = model.check_types([users, posts])
+      let problems = get_problems([users, posts])
 
       // Assert
       problems
@@ -221,7 +201,7 @@ fn check_types_tests(version: Int) {
     it("sorts the problems of every file", fn() {
       // Arrange
       let unit =
-        make_unit(version, "app/models/user", [
+        Project(version, "app/models/user", [
           find_user,
           #("list.sql", "-- returns: many User\nselect id, email from users"),
           #(
@@ -232,7 +212,7 @@ fn check_types_tests(version: Int) {
 
       // Act
       let files =
-        model.check_types([unit])
+        get_problems([unit])
         |> list.map(fn(problem) { problem.file })
 
       // Assert
@@ -247,7 +227,7 @@ fn check_types_tests(version: Int) {
     it("accepts a type of the model named by its own module", fn() {
       // Arrange
       let unit =
-        make_unit(version, "app/models/user", [
+        Project(version, "app/models/user", [
           find_user,
           #(
             "list.sql",
@@ -256,7 +236,7 @@ fn check_types_tests(version: Int) {
         ])
 
       // Act
-      let problems = model.check_types([unit])
+      let problems = get_problems([unit])
 
       // Assert
       problems
@@ -272,41 +252,43 @@ fn render_tests(version: Int) {
     it("writes a module with one scalar function", fn() {
       // Arrange
       let unit =
-        make_unit(version, "app/models/user", [
+        Project(version, "app/models/user", [
           #("count.sql", "-- returns: one\nselect count(*) as total from users"),
         ])
 
       // Act
-      let text = model.render(unit, "abc")
+      let text = generate_model(unit)
 
       // Assert
       text
       |> should
-      |> be_equal(Ok(count_module))
+      |> be_equal(
+        Ok(replace(count_module, "EXPECTED_HASH", get_users_hash(version))),
+      )
       |> or_fail_with("Expected the count module")
     }),
     it("imports a codec bare only when no parameter has its name", fn() {
       // Arrange
       let named_int =
-        make_unit(version, "app/models/user", [
+        Project(version, "app/models/user", [
           #(
             "total.sql",
             "-- returns: one\n-- params: int\nselect count(*) as total from users where id = $1",
           ),
         ])
       let plain =
-        make_unit(version, "app/models/user", [
+        Project(version, "app/models/user", [
           #("count.sql", "-- returns: one\nselect count(*) as total from users"),
         ])
 
       // Act
       let found = #(
-        model.render(named_int, "abc")
+        generate_model(named_int)
           |> result.map(import_lines)
           |> result.map(
             filter(_, starts_with(_, "import dream_postgres/codec")),
           ),
-        model.render(plain, "abc")
+        generate_model(plain)
           |> result.map(import_lines)
           |> result.map(
             filter(_, starts_with(_, "import dream_postgres/codec")),
@@ -329,7 +311,7 @@ fn render_tests(version: Int) {
       fn() {
         // Arrange
         let unit =
-          make_unit(version, "app/models/user", [
+          Project(version, "app/models/user", [
             #(
               "count.sql",
               "-- returns: one Total\nselect count(*) as total from users",
@@ -342,7 +324,7 @@ fn render_tests(version: Int) {
 
         // Act
         let text =
-          model.render(unit, "abc")
+          generate_model(unit)
           |> result.map(fn(module) {
             last_line_of(function_text(module, "sum"))
           })
@@ -359,7 +341,7 @@ fn render_tests(version: Int) {
     it("reads a numeric column as exact text", fn() {
       // Arrange
       let unit =
-        make_unit(version, "app/models/price", [
+        Project(version, "app/models/price", [
           #(
             "amount.sql",
             "-- returns: one\nselect amount from prices where id = $1",
@@ -367,14 +349,13 @@ fn render_tests(version: Int) {
         ])
 
       // Act
-      let text =
-        model.render(unit, "abc") |> result.map(function_text(_, "amount"))
+      let text = generate_model(unit) |> result.map(function_text(_, "amount"))
 
       // Assert
       text
       |> should
       |> be_equal(Ok(
-        "pub fn amount(connection: Connection, id: Int) -> Result(String, Error(PostgresError)) {\n  query(\"select amount from prices where id = $1\")\n  |> named(\"price.amount\")\n  |> parameter(int, id)\n  |> one(single(numeric), connection)\n}",
+        "pub fn amount(\n  id: Int,\n  connection: Connection,\n) -> Result(String, Error(PostgresError)) {\n  query(\"select amount from prices where id = $1\")\n  |> named(\"price.amount\")\n  |> parameter(int, id)\n  |> one(single(numeric), connection)\n}",
       ))
       |> or_fail_with("Expected the amount function")
     }),
@@ -383,7 +364,7 @@ fn render_tests(version: Int) {
       fn() {
         // Arrange
         let unit =
-          make_unit(version, "app/models/price", [
+          Project(version, "app/models/price", [
             #(
               "cheaper.sql",
               "-- returns: none\nupdate prices set cost = $2 where amount < $1",
@@ -392,13 +373,13 @@ fn render_tests(version: Int) {
 
         // Act
         let text =
-          model.render(unit, "abc") |> result.map(function_text(_, "cheaper"))
+          generate_model(unit) |> result.map(function_text(_, "cheaper"))
 
         // Assert
         text
         |> should
         |> be_equal(Ok(
-          "pub fn cheaper(connection: Connection, amount: String, cost: Option(String)) -> Result(Int, Error(PostgresError)) {\n  query(\"update prices set cost = $2 where amount < $1\")\n  |> named(\"price.cheaper\")\n  |> parameter(numeric, amount)\n  |> parameter(nullable(numeric), cost)\n  |> affected(connection)\n}",
+          "pub fn cheaper(\n  amount: String,\n  cost: Option(String),\n  connection: Connection,\n) -> Result(Int, Error(PostgresError)) {\n  query(\"update prices set cost = $2 where amount < $1\")\n  |> named(\"price.cheaper\")\n  |> parameter(numeric, amount)\n  |> parameter(nullable(numeric), cost)\n  |> affected(connection)\n}",
         ))
         |> or_fail_with("Expected the cheaper function")
       },
@@ -406,7 +387,7 @@ fn render_tests(version: Int) {
     it("reads the promised elements of an array column as never NULL", fn() {
       // Arrange
       let unit =
-        make_unit(version, "app/models/price", [
+        Project(version, "app/models/price", [
           #(
             "tags.sql",
             "-- returns: one\n-- not null elements: labels\nselect labels from prices where id = $1",
@@ -414,21 +395,20 @@ fn render_tests(version: Int) {
         ])
 
       // Act
-      let text =
-        model.render(unit, "abc") |> result.map(function_text(_, "tags"))
+      let text = generate_model(unit) |> result.map(function_text(_, "tags"))
 
       // Assert
       text
       |> should
       |> be_equal(Ok(
-        "pub fn tags(connection: Connection, id: Int) -> Result(Option(List(String)), Error(PostgresError)) {\n  query(\"select labels from prices where id = $1\")\n  |> named(\"price.tags\")\n  |> parameter(int, id)\n  |> one(single(nullable(array(text))), connection)\n}",
+        "pub fn tags(\n  id: Int,\n  connection: Connection,\n) -> Result(Option(List(String)), Error(PostgresError)) {\n  query(\"select labels from prices where id = $1\")\n  |> named(\"price.tags\")\n  |> parameter(int, id)\n  |> one(single(nullable(array(text))), connection)\n}",
       ))
       |> or_fail_with("Expected the tags function")
     }),
     it("reads the promised elements in the reader of a record", fn() {
       // Arrange
       let unit =
-        make_unit(version, "app/models/price", [
+        Project(version, "app/models/price", [
           #(
             "find.sql",
             "-- returns: one\n-- not null elements: tags\nselect id, tags, history from prices where id = $1",
@@ -437,7 +417,7 @@ fn render_tests(version: Int) {
 
       // Act
       let text =
-        model.render(unit, "abc")
+        generate_model(unit)
         |> result.map(function_text(_, "price_row"))
 
       // Assert
@@ -451,7 +431,7 @@ fn render_tests(version: Int) {
     it("imports Option for a NOT NULL array of Option elements", fn() {
       // Arrange
       let unit =
-        make_unit(version, "app/models/price", [
+        Project(version, "app/models/price", [
           #(
             "tags.sql",
             "-- returns: one\nselect tags from prices where id = $1",
@@ -459,7 +439,7 @@ fn render_tests(version: Int) {
         ])
 
       // Act
-      let text = model.render(unit, "abc") |> result.unwrap("")
+      let text = generate_model(unit) |> unwrap("")
 
       // Assert
       import_lines(text)
@@ -471,7 +451,7 @@ fn render_tests(version: Int) {
     it("imports Option for an array parameter with nullable elements", fn() {
       // Arrange
       let unit =
-        make_unit(version, "app/models/price", [
+        Project(version, "app/models/price", [
           #(
             "set_tags.sql",
             "-- returns: none\n-- params: tags, id\n-- nullable elements: tags\nupdate prices set tags = $1 where id = $2",
@@ -479,7 +459,7 @@ fn render_tests(version: Int) {
         ])
 
       // Act
-      let text = model.render(unit, "abc") |> result.unwrap("")
+      let text = generate_model(unit) |> unwrap("")
 
       // Assert
       import_lines(text)
@@ -493,7 +473,7 @@ fn render_tests(version: Int) {
       fn() {
         // Arrange
         let unit =
-          make_unit(version, "app/models/price", [
+          Project(version, "app/models/price", [
             #(
               "set_tags.sql",
               "-- returns: none\n-- params: tags, id\n-- nullable elements: tags\nupdate prices set tags = $1 where id = $2",
@@ -501,10 +481,10 @@ fn render_tests(version: Int) {
           ])
 
         // Act
-        let text = model.render(unit, "abc") |> result.unwrap("")
+        let text = generate_model(unit) |> unwrap("")
 
         // Assert
-        string.contains(text, "|> parameter(array(nullable(text)), tags)")
+        contains(text, "|> parameter(array(nullable(text)), tags)")
         |> should
         |> be_equal(True)
         |> or_fail_with("Expected array(nullable(text)), tags")
@@ -513,7 +493,7 @@ fn render_tests(version: Int) {
     it("imports the generated types from database_types of the folder", fn() {
       // Arrange
       let unit =
-        make_unit(version, "app/models/sample", [
+        Project(version, "app/models/sample", [
           #(
             "feeling.sql",
             "-- returns: one\nselect feeling from samples where id = $1",
@@ -521,7 +501,7 @@ fn render_tests(version: Int) {
         ])
 
       // Act
-      let text = model.render(unit, "abc") |> result.unwrap("")
+      let text = generate_model(unit) |> unwrap("")
 
       // Assert
       import_lines(text)
@@ -532,23 +512,28 @@ fn render_tests(version: Int) {
     }),
     it("types_module gives database_types for a model folder in src", fn() {
       // Act
-      let found = model.types_module("src/user")
+      let assert Ok(text) =
+        generate_model(
+          Project(version, "user", [#("get.sql", "select feeling from samples")]),
+        )
+      let found =
+        contains(text, "import database_types.{type Mood, mood_codec}")
 
       // Assert
       found
       |> should
-      |> be_equal("database_types")
+      |> be_equal(True)
       |> or_fail_with("Expected database_types")
     }),
     it("imports no row module for a module with no result columns", fn() {
       // Arrange
       let unit =
-        make_unit(version, "app/models/post", [
+        Project(version, "app/models/post", [
           #("delete.sql", "delete from posts where id = $1"),
         ])
 
       // Act
-      let text = model.render(unit, "abc") |> result.unwrap("")
+      let text = generate_model(unit) |> unwrap("")
 
       // Assert
       import_lines(text)
@@ -560,7 +545,7 @@ fn render_tests(version: Int) {
     it("lists the check of each query, with a placeholder for each value", fn() {
       // Arrange
       let unit =
-        make_unit(version, "app/models/post", [
+        Project(version, "app/models/post", [
           #("delete.sql", "delete from posts where id = $1"),
           #(
             "find.sql",
@@ -569,21 +554,20 @@ fn render_tests(version: Int) {
         ])
 
       // Act
-      let text =
-        model.render(unit, "abc") |> result.map(function_text(_, "queries"))
+      let text = generate_model(unit) |> result.map(function_text(_, "queries"))
 
       // Assert
       text
       |> should
       |> be_equal(Ok(
-        "pub fn queries() -> List(QueryCheck) {\n  [\n    query(\"delete from posts where id = $1\")\n    |> named(\"post.delete\")\n    |> parameter(int, get_codec_placeholder(int))\n    |> command_check,\n    query(\"select id, title from posts where id = $1\")\n    |> named(\"post.find\")\n    |> parameter(int, get_codec_placeholder(int))\n    |> query_check(post_row())\n  ]\n}",
+        "pub fn queries() -> List(QueryCheck) {\n  [\n    query(\"delete from posts where id = $1\")\n      |> named(\"post.delete\")\n      |> parameter(int, get_codec_placeholder(int))\n      |> command_check,\n    query(\"select id, title from posts where id = $1\")\n      |> named(\"post.find\")\n      |> parameter(int, get_codec_placeholder(int))\n      |> query_check(post_row()),\n  ]\n}",
       ))
       |> or_fail_with("Expected a command check and a query check")
     }),
     it("refuses a function name that the module uses itself", fn() {
       // Arrange
       let unit =
-        make_unit(version, "app/models/user", [
+        Project(version, "app/models/user", [
           #(
             "queries.sql",
             "-- returns: one\nselect count(*) as total from users",
@@ -591,7 +575,7 @@ fn render_tests(version: Int) {
         ])
 
       // Act
-      let text = model.render(unit, "abc")
+      let text = generate_model(unit)
 
       // Assert
       text
@@ -610,7 +594,7 @@ fn render_tests(version: Int) {
     it("refuses a function name that a row reader of the module has", fn() {
       // Arrange
       let unit =
-        make_unit(version, "app/models/user", [
+        Project(version, "app/models/user", [
           #("find.sql", "-- returns: one\nselect id, email from users"),
           #(
             "user_row.sql",
@@ -619,7 +603,7 @@ fn render_tests(version: Int) {
         ])
 
       // Act
-      let text = model.render(unit, "abc")
+      let text = generate_model(unit)
 
       // Assert
       text
@@ -640,7 +624,7 @@ fn render_tests(version: Int) {
       fn() {
         // Arrange
         let unit =
-          make_unit(version, "app/models/user", [
+          Project(version, "app/models/user", [
             #(
               "find.sql",
               "-- returns: one\n-- params: user_row\nselect id, email from users where id = $1",
@@ -648,7 +632,7 @@ fn render_tests(version: Int) {
           ])
 
         // Act
-        let text = model.render(unit, "abc")
+        let text = generate_model(unit)
 
         // Assert
         text
@@ -665,11 +649,14 @@ fn render_tests(version: Int) {
         |> or_fail_with("Expected the refused parameter name")
       },
     ),
-    it("refuses an import whose alias another import uses", fn() {
+    it("reports the importing file even when a scalar query precedes it", fn() {
       // Arrange
       let unit =
-        make_unit(version, "app/models/thing", [
-          #("count.sql", "-- returns: one\nselect count(*) as total from users"),
+        Project(version, "app/models/thing", [
+          #(
+            "account_count.sql",
+            "-- returns: one\nselect count(*) as total from users",
+          ),
           #(
             "authors.sql",
             "-- returns: many app/models/user.User\nselect id, email, nickname from users",
@@ -680,8 +667,15 @@ fn render_tests(version: Int) {
           ),
         ])
 
+      let admin =
+        Project(version, "admin/codec", [#("list.sql", "select id from users")])
+
       // Act
-      let text = model.render(unit, "abc")
+      let text =
+        generate_file(
+          [unit, user_model(version), admin],
+          unit.module <> ".gleam",
+        )
 
       // Assert
       text
@@ -700,7 +694,7 @@ fn render_tests(version: Int) {
     it("refuses a field with the name of an imported module", fn() {
       // Arrange
       let unit =
-        make_unit(version, "app/models/post", [
+        Project(version, "app/models/post", [
           #(
             "authors.sql",
             "-- returns: many app/models/user.User\nselect id, email as user from users",
@@ -708,7 +702,11 @@ fn render_tests(version: Int) {
         ])
 
       // Act
-      let text = model.render(unit, "abc")
+      let users =
+        Project(version, "app/models/user", [
+          #("find.sql", "select id, email as user from users"),
+        ])
+      let text = generate_file([unit, users], unit.module <> ".gleam")
 
       // Assert
       text
@@ -728,6 +726,7 @@ fn render_tests(version: Int) {
       version,
       "refuses a type name that the module imports",
       "app/models/user",
+      [],
       [#("find.sql", "-- returns: one Error\nselect id, email from users")],
       [
         Problem(
@@ -741,6 +740,7 @@ fn render_tests(version: Int) {
       version,
       "refuses the type name of a folder named list",
       "app/models/list",
+      [],
       [#("all.sql", "\n-- returns: many\nselect id, email from users")],
       [
         Problem(
@@ -754,8 +754,12 @@ fn render_tests(version: Int) {
       version,
       "refuses two types that would get one row reader",
       "app/models/post",
+      [user_model(version)],
       [
-        #("local.sql", "-- returns: many UserUser\nselect id, email from users"),
+        #(
+          "a_local.sql",
+          "-- returns: many UserUser\nselect id, email from users",
+        ),
         #(
           "imported.sql",
           "-- returns: many app/models/user.User\nselect id, email, nickname from users",
@@ -772,7 +776,7 @@ fn render_tests(version: Int) {
     it("writes a constructor for each constraint that a file hints", fn() {
       // Arrange
       let unit =
-        make_unit(version, "app/models/user", [
+        Project(version, "app/models/user", [
           #(
             "create.sql",
             "-- returns: one\n-- unique: users_email_key\ninsert into users (email) values ($1) returning id",
@@ -785,20 +789,20 @@ fn render_tests(version: Int) {
 
       // Act
       let text =
-        model.render(unit, "abc") |> result.map(type_text(_, "UserConstraint"))
+        generate_model(unit) |> result.map(type_text(_, "UserConstraint"))
 
       // Assert
       text
       |> should
       |> be_equal(Ok(
-        "pub type UserConstraint {\n  UsersEmailKey\n  UsersPkey\n}",
+        "pub type UserConstraint {\n  /// PostgreSQL reported a violation of \"users_email_key\".\n  UsersEmailKey\n  /// PostgreSQL reported a violation of \"users_pkey\".\n  UsersPkey\n}",
       ))
       |> or_fail_with("Expected a constructor for each hinted constraint")
     }),
     it("writes violated, which names each hinted constraint of an error", fn() {
       // Arrange
       let unit =
-        make_unit(version, "app/models/user", [
+        Project(version, "app/models/user", [
           #(
             "create.sql",
             "-- returns: one\n-- unique: users_email_key\ninsert into users (email) values ($1) returning id",
@@ -811,27 +815,27 @@ fn render_tests(version: Int) {
 
       // Act
       let text =
-        model.render(unit, "abc") |> result.map(function_text(_, "violated"))
+        generate_model(unit) |> result.map(function_text(_, "violated"))
 
       // Assert
       text
       |> should
       |> be_equal(Ok(
-        "pub fn violated(\n  error: Error(PostgresError),\n) -> Option(UserConstraint) {\n  case get_constraint_name(error) {\n    Some(\"users_email_key\") -> Some(UsersEmailKey)\n    Some(\"users_pkey\") -> Some(UsersPkey)\n    Some(_) | None -> None\n  }\n}",
+        "pub fn violated(error: Error(PostgresError)) -> Option(UserConstraint) {\n  case get_constraint_name(error) {\n    Some(\"users_email_key\") -> Some(UsersEmailKey)\n    Some(\"users_pkey\") -> Some(UsersPkey)\n    Some(_) | None -> None\n  }\n}",
       ))
       |> or_fail_with("Expected a branch for each hinted constraint")
     }),
     it("writes no constraint type for a model with no hint", fn() {
       // Arrange
       let unit =
-        make_unit(version, "app/models/user", [
+        Project(version, "app/models/user", [
           #("count.sql", "-- returns: one\nselect count(*) as total from users"),
         ])
 
       // Act
       let text =
-        model.render(unit, "abc")
-        |> result.map(string.contains(_, "UserConstraint"))
+        generate_model(unit)
+        |> result.map(contains(_, "UserConstraint"))
 
       // Assert
       text
@@ -842,14 +846,14 @@ fn render_tests(version: Int) {
     it("writes no violated function for a model with no hint", fn() {
       // Arrange
       let unit =
-        make_unit(version, "app/models/user", [
+        Project(version, "app/models/user", [
           #("count.sql", "-- returns: one\nselect count(*) as total from users"),
         ])
 
       // Act
       let text =
-        model.render(unit, "abc")
-        |> result.map(string.contains(_, "fn violated("))
+        generate_model(unit)
+        |> result.map(contains(_, "fn violated("))
 
       // Assert
       text
@@ -861,6 +865,7 @@ fn render_tests(version: Int) {
       version,
       "refuses a constraint name that gives no Gleam name",
       "app/models/user",
+      [],
       [
         #(
           "add.sql",
@@ -879,6 +884,7 @@ fn render_tests(version: Int) {
       version,
       "refuses a constraint that gives a constructor of the prelude",
       "app/models/user",
+      [],
       [
         #(
           "add.sql",
@@ -897,6 +903,7 @@ fn render_tests(version: Int) {
       version,
       "refuses a constraint that gives the name of a record type",
       "app/models/user",
+      [],
       [
         #(
           "add.sql",
@@ -915,6 +922,7 @@ fn render_tests(version: Int) {
       version,
       "refuses two constraints that give one constructor",
       "app/models/user",
+      [],
       [
         #(
           "add.sql",
@@ -937,6 +945,7 @@ fn render_tests(version: Int) {
       version,
       "refuses a record type with the name of the constraint type",
       "app/models/user",
+      [],
       [
         #(
           "find.sql",
@@ -953,22 +962,36 @@ fn render_tests(version: Int) {
     ),
     it("string_literal escapes quotes and backslashes", fn() {
       // Act
-      let text = model.string_literal("a \"b\" \\c")
-
+      let assert Ok(text) =
+        generate_model(
+          Project(version, "user", [
+            #("get.sql", "select 'a \"b\" \\c'::text as value"),
+          ]),
+        )
       // Assert
-      text
+      contains(text, "query(\"select 'a \\\"b\\\" \\\\c'::text as value\")")
       |> should
-      |> be_equal("\"a \\\"b\\\" \\\\c\"")
+      |> be_equal(True)
       |> or_fail_with("Expected the escaped literal")
     }),
   ])
+}
+
+fn get_users_hash(version: Int) -> String {
+  let connection = connect(version, database())
+  let assert Ok(hash) =
+    load_schema_fingerprint(["public.users"], [], connection)
+  close(connection)
+  hash
 }
 
 const count_module =
   "//// Generated by dream_model from src/app/models/user/*.sql. Do not edit.
 
 import dream_errors.{type Error}
-import dream_postgres/boot_check.{type QueryCheck, SchemaFingerprint, query_check}
+import dream_postgres/boot_check.{
+  type QueryCheck, SchemaFingerprint, query_check,
+}
 import dream_postgres/codec.{int}
 import dream_postgres/error.{type PostgresError}
 import dream_postgres/pool.{type Connection}
@@ -977,17 +1000,26 @@ import dream_postgres/row.{single}
 
 /// The tables that the functions of this module read and write, the
 /// types that they use, and the fingerprint of their schema when dream_model
-/// generated the module. Give it to `boot_check.check_schema` when the
+/// generated the module. Give it to `boot_check.validate_schema` when the
 /// application starts, to stop with a clear message when the schema changed
 /// after the generation.
-pub const schema_fingerprint = SchemaFingerprint(
-  module: \"app/models/user\",
-  tables: [\"public.users\"],
-  types: [],
-  hash: \"abc\",
-)
+pub const schema_fingerprint =
+  SchemaFingerprint(
+    module: \"app/models/user\",
+    tables: [\"public.users\"],
+    types: [],
+    hash: \"EXPECTED_HASH\",
+  )
 
 /// Generated from count.sql.
+///
+/// ```gleam
+/// import app/models/user.{count}
+///
+/// pub fn example(connection) {
+///   count(connection)
+/// }
+/// ```
 pub fn count(connection: Connection) -> Result(Int, Error(PostgresError)) {
   query(\"select count(*) as total from users\")
   |> named(\"user.count\")
@@ -995,14 +1027,22 @@ pub fn count(connection: Connection) -> Result(Int, Error(PostgresError)) {
 }
 
 /// The check of each query of this module. Give the checks of every
-/// model to `boot_check.verify_queries` when the application starts. It runs
+/// model to `boot_check.validate_queries` when the application starts. It runs
 /// no query. It stops with a message that names the query and the column
 /// when a query no longer fits the schema.
+///
+/// ```gleam
+/// import app/models/user.{queries}
+///
+/// pub fn example() {
+///   queries()
+/// }
+/// ```
 pub fn queries() -> List(QueryCheck) {
   [
     query(\"select count(*) as total from users\")
     |> named(\"user.count\")
-    |> query_check(single(int))
+    |> query_check(single(int)),
   ]
 }
 "
@@ -1010,14 +1050,7 @@ pub fn queries() -> List(QueryCheck) {
 /// The text of the function `name` of a module, from its `fn` line to its
 /// closing brace.
 fn function_text(module: String, name: String) -> String {
-  let start = case split_once(module, "pub fn " <> name <> "(") {
-    Ok(#(_, rest)) -> "pub fn " <> name <> "(" <> rest
-    Error(Nil) ->
-      case split_once(module, "fn " <> name <> "(") {
-        Ok(#(_, rest)) -> "fn " <> name <> "(" <> rest
-        Error(Nil) -> ""
-      }
-  }
+  let start = find_function_body(module, name)
   case split_once(start, "\n}") {
     Ok(#(body, _)) -> body <> "\n}"
     Error(Nil) -> start
@@ -1027,26 +1060,51 @@ fn function_text(module: String, name: String) -> String {
 /// The text of the type `name` of a module, from its `pub type` line to
 /// its closing brace.
 fn type_text(module: String, name: String) -> String {
-  case split_once(module, "pub type " <> name <> " {") {
-    Ok(#(_, rest)) ->
-      case split_once(rest, "\n}") {
-        Ok(#(body, _)) -> "pub type " <> name <> " {" <> body <> "\n}"
-        Error(Nil) -> rest
-      }
-    Error(Nil) -> ""
-  }
+  find_type_body(module, name)
 }
 
 /// The last line of a function before its closing brace.
 fn last_line_of(text: String) -> String {
   split(text, "\n")
-  |> list.reverse
-  |> list.drop(1)
-  |> list.first
-  |> result.unwrap("")
+  |> reverse
+  |> drop(1)
+  |> first
+  |> unwrap("")
 }
 
 fn import_lines(text: String) -> List(String) {
   split(text, "\n")
   |> filter(starts_with(_, "import "))
+}
+
+fn find_function_body(module: String, name: String) -> String {
+  case split_once(module, "pub fn " <> name <> "(") {
+    Ok(#(_, rest)) -> "pub fn " <> name <> "(" <> rest
+    Error(Nil) -> find_private_body(module, name)
+  }
+}
+
+fn find_private_body(module: String, name: String) -> String {
+  case split_once(module, "fn " <> name <> "(") {
+    Ok(#(_, rest)) -> "fn " <> name <> "(" <> rest
+    Error(Nil) -> ""
+  }
+}
+
+fn find_type_body(module: String, name: String) -> String {
+  case split_once(module, "pub type " <> name <> " {") {
+    Ok(#(_, rest)) -> read_type_body(rest, name)
+    Error(Nil) -> ""
+  }
+}
+
+fn read_type_body(rest: String, name: String) -> String {
+  case split_once(rest, "\n}") {
+    Ok(#(body, _)) -> "pub type " <> name <> " {" <> body <> "\n}"
+    Error(Nil) -> rest
+  }
+}
+
+fn user_model(version: Int) -> project.Project {
+  Project(version, "app/models/user", [find_user])
 }

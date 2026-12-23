@@ -63,9 +63,12 @@ The generated code and the schema stay in step. [Read more](https://github.com/T
 
 | Feature                   | What you get                                                           |
 | ------------------------- | ---------------------------------------------------------------------- |
+| **[`--explain`](https://github.com/TrustBound/dream_model/blob/main/docs/guides/why-option.md)** | Shows why each field or parameter can be NULL without changing files |
 | ✅ **`--check` for CI**   | Fails when a module differs from its `.sql` files                      |
 | 🧷 **Schema fingerprint** | The app stops at start-up when the schema changed after the generation |
 | 🐘 **Tested on 16 to 19** | PostgreSQL 16, 17, 18 and 19                                           |
+
+Gleam tools can also [explain a SQL string](docs/guides/why-option.md#explain-sql-from-a-gleam-app) with `dream_model/explanation`. The result includes column and placeholder decisions, their reasons, and the tables the statement reads or writes.
 
 ## A Quick Example
 
@@ -105,7 +108,7 @@ The generated modules import `dream_postgres` and `dream_errors`, so the app nee
 - Gleam 1.19.2 or newer, with the `gleam` program on the `PATH` to format the modules.
 - Erlang/OTP 28 (the version CI uses).
 - PostgreSQL 16, 17, 18 or 19. Dream Model refuses PostgreSQL 15 and older.
-- `dream_postgres` 3.0.0 or newer and `dream_errors` 1.0.0 or newer in the app, because the generated modules use them.
+- `dream_postgres` 3.x and `dream_errors` 2.x in the app, because the generated modules use them.
 
 ## About Dream
 

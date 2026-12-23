@@ -32,12 +32,6 @@ pub fn next(random: Random) -> #(Int, Random) {
   #(value, Random(state))
 }
 
-fn mix(value: Int, shift: Int, multiplier: Int) -> Int {
-  bitwise_exclusive_or(value, bitwise_shift_right(value, shift))
-  |> multiply(multiplier)
-  |> bitwise_and(mask)
-}
-
 /// Returns an integer from `low` to `high`, both included.
 pub fn between(random: Random, low: Int, high: Int) -> #(Int, Random) {
   let #(bits, random) = next(random)
@@ -81,14 +75,6 @@ pub fn weighted(
   #(pick_weighted(items, value *. total, fallback), random)
 }
 
-fn pick_weighted(items: List(#(Float, a)), left: Float, fallback: a) -> a {
-  case items {
-    [] -> fallback
-    [#(weight, item), ..] if weight >. 0.0 && left <. weight -> item
-    [#(weight, _), ..rest] -> pick_weighted(rest, left -. weight, fallback)
-  }
-}
-
 /// Returns `count` different items of a list, in a random order, or every
 /// item when the list is shorter.
 pub fn sample(
@@ -119,4 +105,18 @@ pub fn shuffle(random: Random, items: List(a)) -> #(List(a), Random) {
 pub fn numbers(low: Int, high: Int) -> List(Int) {
   repeat(Nil, max(high - low + 1, 0))
   |> index_map(fn(_, index) { low + index })
+}
+
+fn mix(value: Int, shift: Int, multiplier: Int) -> Int {
+  bitwise_exclusive_or(value, bitwise_shift_right(value, shift))
+  |> multiply(multiplier)
+  |> bitwise_and(mask)
+}
+
+fn pick_weighted(items: List(#(Float, a)), left: Float, fallback: a) -> a {
+  case items {
+    [] -> fallback
+    [#(weight, item), ..] if weight >. 0.0 && left <. weight -> item
+    [#(weight, _), ..rest] -> pick_weighted(rest, left -. weight, fallback)
+  }
 }
