@@ -1,5 +1,7 @@
 # Dependency Compatibility Analysis Report
 
+This is the historical Rangefinder measurement. The release branch now pins Dream Postgres and Dream Quality to the commits in `gleam.toml`. Remeasure both against Hex before promotion to `main`.
+
 Rangefinder ran `gleam build` with development dependencies. The search ran 20 builds, including the combined minimum. These results describe compilation only. The Postgres Git revision stayed fixed during the search.
 
 **Project**: `.`

@@ -34,7 +34,7 @@ dream_postgres = { git = "https://github.com/TrustBound/dream_postgres.git", ref
 dream_errors = ">= 2.0.0 and < 3.0.0"
 
 [dev-dependencies]
-dream_quality = ">= 1.0.0 and < 2.0.0"
+dream_quality = { git = "https://github.com/TrustBound/dream_quality.git", ref = "69b0f3457b337b7169fd76923c1d34a97e0654eb" }
 dream_standards = ">= 1.0.0 and < 2.0.0"
 dream_test = ">= 3.1.0 and < 4.0.0"
 dream_snippets = ">= 1.0.0 and < 2.0.0"

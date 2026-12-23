@@ -13,11 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Pin Dream Postgres 3 and the development checker to full commits on the release branch. CI checks both sources against the lock and uses the pull request destination to enforce Hex on main.
 - Run the release checks on main in a separate verification job. The publishing job checks the tag and commit again and records the checksum returned by Hex.
 - Rename the test server for query tree responses to distinguish it from the retired PostgreSQL driver.
 - Distinguish old, new and unreadable PostgreSQL versions in SQL explanations. Preserve missing or malformed notices, rejected tokens and query counts as [typed causes](docs/guides/errors.md#sql-explanation-errors). Update pre-release matches on `InvalidResponse` and `UnsupportedVersion`.
 
-- Require `gleam_erlang` from 1.1.0, `simplifile` from 2.7.0 and `tom` from 2.1.0. Allow 1.x releases of the two development checkers. [Rangefinder](COMPATIBILITY.md) compiled the ten Hex minimums together with the existing Postgres revision.
+- Require `gleam_erlang` from 1.1.0, `simplifile` from 2.7.0 and `tom` from 2.1.0. [Rangefinder](COMPATIBILITY.md) compiled the ten Hex minimums together with the existing Postgres revision.
 
 - Run the mutation suite against the codec generator and current NULL rules. Nightly checks include PostgreSQL 19 and reject missing or ambiguous mutation targets.
 

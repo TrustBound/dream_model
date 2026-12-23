@@ -156,7 +156,7 @@ Follow these rules in each change to the package `dream_model`. `gleam run -m ou
 - `Git.ForbiddenFiles`: No secret file is in Git. `patterns` is `**/.env; **/.env.*; **/*.pem; **/*.key; **/*.p12`. `allowed` is `**/.env.example; test/**/*.pem; test/**/*.key; test/**/*.p12`. `path_case` is `any`.
 - `Git.ForbiddenFilesIgnored`: Git ignores secret files. `patterns` is `**/.env; **/.env.*; **/*.pem; **/*.key; **/*.p12`. `allowed` is `**/.env.example; test/**/*.pem; test/**/*.key; test/**/*.p12`. `path_case` is `any`.
 - `Docs.ReleaseNoteMissingSection`: Each release note has each section of the list. `sections` is `Key Highlights; What's New; Testing; Upgrading; Documentation; Community`.
-- `Imports.NoGitDependency`: A package on Hex has no dependency with a Git address.
+- `Imports.NoGitDependency`: Only a release branch can use a Git dependency, pinned to a full commit ID.
 - `Imports.NoPathDependency`: A package on Hex has no dependency with a path.
 - `Imports.DependencyLevels`: Each package under `[dependencies]` is at a lower level than the package.
   - `levels`, in order:

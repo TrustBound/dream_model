@@ -9,7 +9,7 @@
 packages = [
   { name = "dream_errors", version = "2.0.0", build_tools = ["gleam"], requirements = ["gleam_stdlib"], otp_app = "dream_errors", source = "hex", outer_checksum = "C156AE0A5C17294790B5B98C7823945481A1A928979D80F9F0A6B44188403B0A" },
   { name = "dream_postgres", version = "3.0.0", build_tools = ["gleam"], requirements = ["dream_errors", "dream_uuid", "gleam_erlang", "gleam_json", "gleam_otp", "gleam_stdlib", "gleam_time", "opentelemetry_api"], source = "git", repo = "https://github.com/TrustBound/dream_postgres.git", commit = "1ef5bf28a14b24e9a42a2734c16011d3c5dbcdf6" },
-  { name = "dream_quality", version = "1.0.0", build_tools = ["gleam"], requirements = ["dream_errors", "glance", "gleam_json", "gleam_stdlib", "glexer", "simplifile", "tom"], otp_app = "dream_quality", source = "hex", outer_checksum = "954FAD9EDE56AC10AF5FADC8826253A83717D8979CEF1F313B04C6BDF9BA2A60" },
+  { name = "dream_quality", version = "1.0.1", build_tools = ["gleam"], requirements = ["dream_errors", "glance", "gleam_json", "gleam_stdlib", "glexer", "simplifile", "tom"], source = "git", repo = "https://github.com/TrustBound/dream_quality.git", commit = "69b0f3457b337b7169fd76923c1d34a97e0654eb" },
   { name = "dream_snippets", version = "1.0.0", build_tools = ["gleam"], requirements = ["gleam_stdlib", "simplifile", "tom"], otp_app = "dream_snippets", source = "hex", outer_checksum = "77912484128E2B5791115E920FA651B78D0D7139A0BD9C222EECD1CC8372EDFC" },
   { name = "dream_standards", version = "1.0.0", build_tools = ["gleam"], requirements = ["dream_quality", "gleam_stdlib"], otp_app = "dream_standards", source = "hex", outer_checksum = "3458CBC48143B9A0F1059CB1ADA8439F1EE510856C177CC0FBFC13CC79DE6036" },
   { name = "dream_test", version = "3.1.0", build_tools = ["gleam"], requirements = ["gleam_erlang", "gleam_json", "gleam_otp", "gleam_regexp", "gleam_stdlib"], otp_app = "dream_test", source = "hex", outer_checksum = "A2B0A75410D010F51CC7F8CC89C4CB1B5112FC9E8BB4A83D296067F69A761525" },
@@ -32,7 +32,7 @@ packages = [
 [requirements]
 dream_errors = { version = ">= 2.0.0 and < 3.0.0" }
 dream_postgres = { git = "https://github.com/TrustBound/dream_postgres.git", ref = "1ef5bf28a14b24e9a42a2734c16011d3c5dbcdf6" }
-dream_quality = { version = ">= 1.0.0 and < 2.0.0" }
+dream_quality = { git = "https://github.com/TrustBound/dream_quality.git", ref = "69b0f3457b337b7169fd76923c1d34a97e0654eb" }
 dream_snippets = { version = ">= 1.0.0 and < 2.0.0" }
 dream_standards = { version = ">= 1.0.0 and < 2.0.0" }
 dream_test = { version = ">= 3.1.0 and < 4.0.0" }
